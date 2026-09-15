@@ -3049,6 +3049,10 @@ def main():
             while fixed_ts_acc >= fixed_step_ms - 1e-9 and sim_steps < fixed_ts_max_steps:
                 fixed_ts_acc -= fixed_step_ms
                 sim_steps += 1
+            # spiral break: 상한에 걸리면 남은 빚을 버린다.
+            # (남기면 다음 프레임도 즉시 max_steps → FOLLOW 다수 move() 나선)
+            if sim_steps >= fixed_ts_max_steps and fixed_ts_acc >= fixed_step_ms:
+                fixed_ts_acc = 0.0
             dt = int(round(dt_real_ms))
             dt_sim_ms = fixed_step_ms
             dt_sec = (float(sim_steps) * float(dt_sim_ms)) / 1000.0
@@ -4757,16 +4761,26 @@ def main():
         except Exception:
             _freeze_field = False
         for _sim_i in range(max(0, int(sim_steps))):
-            # event_zones[].block 조건이 참이면 해당 rect 를 벽처럼 취급
+            # event_zones[].block 조건이 참이면 해당 rect 를 벽처럼 취급.
+            # 데모·컷신(active_event / boot_phase<2) 중에는 끄기 — FOLLOW·연출 MOVE 가
+            # 스토리 차단벽에 걸려 멈추는 것을 막음. 본편 자유이동에서만 적용.
             try:
-                _zone_blocks = collect_active_zone_blocks(
-                    flow.world_data,
-                    map_id,
-                    flow.save_data,
-                    session_vars=eval_session_vars(flow),
-                )
+                _bp = int(getattr(flow, "boot_phase", 2) or 2)
             except Exception:
+                _bp = 2
+            _suppress_zone_blocks = bool(getattr(ev_mgr, "active_event", None)) or (_bp < 2)
+            if _suppress_zone_blocks:
                 _zone_blocks = []
+            else:
+                try:
+                    _zone_blocks = collect_active_zone_blocks(
+                        flow.world_data,
+                        map_id,
+                        flow.save_data,
+                        session_vars=eval_session_vars(flow),
+                    )
+                except Exception:
+                    _zone_blocks = []
             try:
                 player._event_zone_blocks = _zone_blocks
             except Exception:
@@ -7024,24 +7038,32 @@ def main():
             if zones:
                 # lazy load frames (루프 밖 zone_prompt_frames 재사용)
                 if zone_prompt_frames is None:
+                    # 기본 세트(pushbutton01/0~3) — load_interact_prompt_frames 와 동일 경로
                     try:
-                        pre = str(CONFIG.get("ZONE_CONFIRM_PROMPT_PREFIX", "assets/images/ui/pushbutton") or "").strip()
+                        frs = engine_mod.load_interact_prompt_frames("", None)
                     except Exception:
-                        pre = "assets/images/ui/pushbutton"
-                    try:
-                        nfr = int(CONFIG.get("ZONE_CONFIRM_PROMPT_FRAMES", 4) or 4)
-                    except Exception:
-                        nfr = 4
-                    nfr = max(1, min(32, nfr))
-                    _zone_prompt_paths = [f"{pre}{i}.png" for i in range(int(nfr))]
-                    frs = []
-                    for p in _zone_prompt_paths:
+                        frs = []
+                    if not frs:
                         try:
-                            img0 = engine_mod._load_image_cached(p)
-                            if img0 is not None:
-                                frs.append(img0)
+                            pre = str(
+                                CONFIG.get("ZONE_CONFIRM_PROMPT_PREFIX", "assets/images/ui/pushbutton01/")
+                                or ""
+                            ).strip()
                         except Exception:
-                            pass
+                            pre = "assets/images/ui/pushbutton01/"
+                        try:
+                            nfr = int(CONFIG.get("ZONE_CONFIRM_PROMPT_FRAMES", 4) or 4)
+                        except Exception:
+                            nfr = 4
+                        nfr = max(1, min(32, nfr))
+                        frs = []
+                        for i in range(int(nfr)):
+                            try:
+                                img0 = engine_mod._load_image_cached(f"{pre}{i}.png")
+                                if img0 is not None:
+                                    frs.append(img0)
+                            except Exception:
+                                pass
                     zone_prompt_frames = frs if frs else None
 
                 img = None
@@ -7426,28 +7448,6 @@ def main():
         if perf_enabled and t_ui is not None:
             _padd("ui_overlay_chrome", _pnow() - t_ui)
 
-        # 이벤트 피커 모달 (논리 해상도 — chrome 위, 페이드/대화 아래)
-        try:
-            if event_picker_is_open():
-                draw_event_picker(
-                    render_surf,
-                    font_title=get_ui_font(scale_ui_text_px(12), "ui"),
-                    font_row=get_ui_font(scale_ui_text_px(10), "ui"),
-                )
-        except Exception:
-            pass
-
-        # 디버그 설정 패널 (안드로이드 터치용)
-        try:
-            if debug_panel_is_open():
-                draw_debug_panel(
-                    render_surf,
-                    font_title=get_ui_font(scale_ui_text_px(12), "ui"),
-                    font_row=get_ui_font(scale_ui_text_px(10), "ui"),
-                )
-        except Exception:
-            pass
-
         # [추가] SCREEN 오버레이 (인트로/슬라이드) — 비·exit 위, 페이드·대화 아래
         t0 = _pnow() if perf_enabled else None
         ev_mgr.draw_screen_overlay(render_surf)
@@ -7473,6 +7473,26 @@ def main():
         ev_mgr.draw_ui_overlays(render_surf, head_ctx, layer="dialog")
         if perf_enabled and t_ui is not None:
             _padd("ui_overlay_dialog", _pnow() - t_ui)
+
+        # 이벤트 피커 / 디버그 패널 — SAY·모달 확인창보다 위(최상단)
+        try:
+            if event_picker_is_open():
+                draw_event_picker(
+                    render_surf,
+                    font_title=get_ui_font(scale_ui_text_px(12), "ui"),
+                    font_row=get_ui_font(scale_ui_text_px(10), "ui"),
+                )
+        except Exception:
+            pass
+        try:
+            if debug_panel_is_open():
+                draw_debug_panel(
+                    render_surf,
+                    font_title=get_ui_font(scale_ui_text_px(12), "ui"),
+                    font_row=get_ui_font(scale_ui_text_px(10), "ui"),
+                )
+        except Exception:
+            pass
 
         # 월드 후단: 대화·디버그 블릿·존 박스·커서 등
         t_wtail0 = _pnow() if perf_detail else None

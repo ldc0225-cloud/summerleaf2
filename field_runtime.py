@@ -1628,17 +1628,17 @@ def install_game_exit_button(ev_mgr) -> None:
         ev_mgr,
         _persist_overlay_ui_step(
             content="button",
-            text="exit",
+            text="x",
             font="default",
-            size=10,
+            size=8,
             pad_x=6,
             pad_y=3,
             color="235,220,210",
             bg_color="48,42,42",
             overlay_id=GAME_EXIT_BTN_ID,
             anchor="top_right",
-            margin_x=6,
-            margin_y=6,
+            margin_x=5,
+            margin_y=5,
             clickable=True,
             click_action="game_exit_open",
         ),
@@ -1820,9 +1820,9 @@ def install_game_options_button(ev_mgr) -> None:
         ev_mgr,
         _persist_overlay_ui_step(
             content="button",
-            text="option",
+            text="x",
             font="default",
-            size=10,
+            size=8,
             pad_x=6,
             pad_y=3,
             color="230,225,210",
@@ -2389,7 +2389,7 @@ def install_game_debug_button(ev_mgr) -> None:
             content="button",
             text="debug",
             font="default",
-            size=10,
+            size=8,
             pad_x=6,
             pad_y=3,
             color="210,230,255",
@@ -2709,6 +2709,17 @@ SELECTBOX_IDS = (
     "selectbox_yes",    # 예 버튼
     "selectbox_no",     # 아니오 버튼
 )
+
+# SAY/페이드보다 위에 그려야 하는 모달 OVERLAY_UI id
+# (chrome 은 대화창 아래라서, 확인창·설정창이 대화에 가려지지 않게 dialog 레이어 마지막에 그림)
+_MODAL_OVERLAY_IDS = frozenset(
+    GAME_EXIT_CONFIRM_IDS + GAME_OPTIONS_MENU_IDS + GAME_OPTIONS_CONFIRM_IDS + SELECTBOX_IDS
+)
+
+
+def is_modal_ui_overlay_id(oid) -> bool:
+    """exit/option 확인·설정 메뉴·SELECTBOX 등 — SAY 대화창 위에 그릴 오버레이."""
+    return str(oid or "").strip() in _MODAL_OVERLAY_IDS
 
 
 def selectbox_open(ev_mgr) -> bool:

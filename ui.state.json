@@ -8,7 +8,7 @@
       "label": "대화 본문",
       "desc": "SAY 대사 텍스트(텍스트박스 안)",
       "font_key": "dialog",
-      "size_320": 10.0,
+      "size_320": 12.0,
       "color": [
         255,
         255,
@@ -196,16 +196,16 @@
   },
   "say": {
     "SAY_TEXTBOX_RECT_320": [
-      30,
-      182,
-      284,
-      52
+      20,
+      178,
+      275,
+      60
     ],
     "SAY_TEXTBOX_RECT_TOP_320": [
-      48,
-      38,
-      302,
-      70
+      20,
+      49,
+      275,
+      60
     ],
     "SAY_TEXTBOX_TOP_BLIT_Y_PX_320": 14,
     "SAY_LINE_GAP_PX_320": 2,

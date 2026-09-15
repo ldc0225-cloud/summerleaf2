@@ -53,8 +53,11 @@ CONFIG = {
 
     # None이면 FPS와 동일 Hz로 시뮬 스텝 길이를 잡음
     "FIXED_TIMESTEP_HZ": 60,
-    "FIXED_TIMESTEP_MAX_STEPS": 12,
-    "FIXED_TIMESTEP_MAX_FRAME_MS": 250.0,
+    # 캐치업 상한. 예전 12는 FOLLOW 다수(데모 등)에서 move()×캐릭 나선 → 수 초간 5fps 붕괴.
+    # 2면 살짝 밀린 프레임만 보정하고, 나머지는 버려 FPS를 회복한다(main spiral break).
+    "FIXED_TIMESTEP_MAX_STEPS": 2,
+    # 한 프레임에 acc로 넣을 실경과 상한(ms). 크면 hitch 한 번에 스텝이 잔뜩 쌓임.
+    "FIXED_TIMESTEP_MAX_FRAME_MS": 50.0,
     "EMBEDDED_LIGHTWEIGHT": False,
 
     # 메모리 워치독: RSS 증가 시 변환 캐시 정리. 전량 clear+gc는 주기적 멈칫 원인이 되기 쉬움.
@@ -180,12 +183,16 @@ CONFIG = {
     "UI_CURSOR_SIZE": 4,
 
     # --- 이벤트 SAY 텍스트박스 (320x240 베이스) ---
-    # - textbox 이미지는 OBJ_ASSETS(UI) 키로 로드 (기본: textbox01, 320x240 PNG)
+    # - textbox 이미지는 OBJ_ASSETS(UI) 키로 로드 (320x240 PNG, 풀스크린)
     # - 640x480에서는 2배로 스케일되어 위치/비율은 동일하게 유지
+    # - 하단: SAY_TEXTBOX_ASSET / 상단(가림 폴백): SAY_TEXTBOX_ASSET_TOP
+    # - 글자 위치는 이미지와 별도 — RECT_320(하단) · RECT_TOP_320(상단)
     "SAY_USE_TEXTBOX_UI": True,
     "SAY_TEXTBOX_ASSET": "textbox01",
-    # 320x240 기준 텍스트 영역 (x, y, w, h)
-    "SAY_TEXTBOX_RECT_320": [10, 182, 270, 52],
+    # 상단 대화창 이미지. 비우거나 로드 실패 시 SAY_TEXTBOX_ASSET 사용
+    "SAY_TEXTBOX_ASSET_TOP": "textbox02",
+    # 320x240 기준 하단 텍스트 영역 (x, y, w, h) — x↓=왼쪽, y↓=위
+    "SAY_TEXTBOX_RECT_320": [0, 182, 270, 52],
     # 폰트 (UI_FONT_FILES 키)
     "SAY_FONT_KEY": "dialog",
     "SAY_FONT_SIZE_320": 10,
@@ -226,14 +233,14 @@ CONFIG = {
     "SAY_BOX_TOP_FALLBACK": True,
     # 카메라로 못 메우는 양(320 기준 px)이 이보다 크면 상단 박스
     "SAY_BOX_TOP_FALLBACK_SLACK_PX_320": 10,
-    # 상단 텍스트 영역 [x,y,w,h]. null 이면 하단 RECT 대칭(y≈6 → 너무 위에 붙을 수 있음)
-    # y 를 키우면 글자가 아래로, 줄이면 위로. (예: [30, 20, 284, 52])
-    "SAY_TEXTBOX_RECT_TOP_320": [10, 38, 270, 70],
-    # 상단 폴백일 때 뒤집은 textbox 이미지를 화면 위쪽에서 얼마나 내릴지(320 기준 px)
-    # 0=맨 위 붙임. 글자 RECT 와 비슷하게 맞추려면 14~20 권장.
-    "SAY_TEXTBOX_TOP_BLIT_Y_PX_320": 14,
-    # 상단일 때 textbox 풀스크린 이미지를 세로 뒤집기 (하단용 아트 재사용)
-    "SAY_TEXTBOX_FLIP_FOR_TOP": True,
+    # 상단 텍스트 영역 [x,y,w,h]. null 이면 하단 RECT 대칭
+    # x↓=왼쪽, y↑=아래로, w/h=글자 박스 크기. (예: [8, 20, 280, 52])
+    "SAY_TEXTBOX_RECT_TOP_320": [0, 38, 270, 70],
+    # 상단 이미지 전체 Y 오프셋(320 기준 px). +내림 / -올림. textbox02 는 보통 0
+    "SAY_TEXTBOX_TOP_BLIT_Y_PX_320": 0,
+    # 상단 전용 에셋이 없을 때만: 하단 이미지를 세로 뒤집어 재사용
+    # (SAY_TEXTBOX_ASSET_TOP 이 있으면 기본으로 뒤집지 않음)
+    "SAY_TEXTBOX_FLIP_FOR_TOP": False,
     # 색상 — 게임 텍스트 통일: 검정 글자 + 흰 테두리 (가독성)
     "SAY_NAME_COLOR": (0, 0, 0),
     "SAY_TEXT_COLOR": (0, 0, 0),
@@ -321,17 +328,18 @@ CONFIG = {
     # ZONE_BLOCK_SAY_PAD_PX: 벽에서 떨어져도 '같은 접촉'으로 볼 여유(px) — 떨어지면 대사 재발동 가능
     "ZONE_BLOCK_SAY_PAD_PX": 10,
     "ZONE_CONFIRM_PROMPT_ENABLED": True,
-    # assets/images/ui/pushbutton0.png ... pushbutton3.png
-    "ZONE_CONFIRM_PROMPT_PREFIX": "assets/images/ui/pushbutton",
+    # assets/images/ui/pushbutton01/0.png ... 3.png (폴더형; 끝 / 필수)
+    "ZONE_CONFIRM_PROMPT_PREFIX": "assets/images/ui/pushbutton01/",
     "ZONE_CONFIRM_PROMPT_FRAMES": 4,
     "ZONE_CONFIRM_PROMPT_FRAME_MS": 110,
     # 존 중앙 기준 오프셋 (월드 px)
     "ZONE_CONFIRM_PROMPT_OFFSET_Y_PX": -6,
 
     # --- 엔티티(캐릭터·오브젝트) 상호작용 안내 아이콘 ---
-    # assets/images/ui/{이름}/{prompt_set}0.png → 없으면 assets/images/ui/pushbutton/{prompt_set}0.png
+    # 기본: assets/images/ui/{prompt_set}/0.png (예: pushbutton01/0~3.png)
+    # 폴백: ui/{이름}/{set}/… · ui/pushbutton/{set}* · 구형 ui/pushbutton0.png
     "INTERACT_PROMPT_ENABLED": True,
-    "INTERACT_PROMPT_DEFAULT_SET": "pushbutton",
+    "INTERACT_PROMPT_DEFAULT_SET": "pushbutton01",
     "INTERACT_PROMPT_FRAMES": 4,
     "INTERACT_PROMPT_FRAME_MS": 110,
     "INTERACT_PROMPT_OFFSET_Y_PX": -28,
@@ -950,8 +958,13 @@ CONFIG = {
 #     "ally1_parent"…"ally5_parent" → 해당 조력자의 부모
 #     "summer_k_parent" 등 → PLAYABLE_KIDS/PLAYER_PARENTS 키의 부모
 #   같은 name 복제 NPC(예: frog01×3): target 에 instance_id 사용
-#     world_data npcs[].instance_id 예) "frog01@64_416"
-#     → MOVE/PLACE/TUNE 등에서 그 개체만 지정
+#     world_data npcs[].instance_id 예) "frog01_1" / "frog01_2" 또는 "frog01@64_416"
+#     → MOVE/PLACE/TUNE/SAY 등에서 그 개체만 지정
+#     PLACE 는 맵에 없으면 타입(frog01)으로 스폰하고 instance_id 를 붙임
+#     PLACE visible:true/false — is_visible 설정(비우면 등장 시 보이게). persist 시 세이브에도 저장
+#     PLACE zoom:0.5~2 (ENTITY_ZOOM) — entity_def_zoom 스프라이트 크기. 맵 objects[].zoom / ZOOM 스텝과 동일 계열
+#     TUNE visible 과 같고, PLACE action:remove(맵에서 제거) 와는 다름
+#       (토큰 frog01_1 을 타입명으로 쓰지 않음 — char_defs 키는 frog01)
 #     world_data npcs[].talk — 그 개체만 다른 대사 (에디터: NPC 맵 인스턴스 → 상호작용(대화))
 #       비우면 char_defs 타입 talk. 있으면 build_npc_def 가 타입 talk 에 병합
 #       클릭 bindings 는 npcs[].interact (같은 모달의 상호작용(이벤트) 탭)

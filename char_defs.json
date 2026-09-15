@@ -26,7 +26,7 @@
     "behavior": {
       "mode": "idle"
     }
-  },  
+  },
   "babydino": {
     "type": "animal",
     "jump_max_gap": 30,
@@ -160,7 +160,7 @@
     "behavior": {
       "mode": "idle"
     }
-  },    
+  },
   "summer_k": {
     "type": "kid",
     "jump_max_gap": 30,
@@ -175,7 +175,7 @@
     "behavior": {
       "mode": "randomplay"
     }
-  },  
+  },
   "rockie_k": {
     "type": "kid",
     "jump_max_gap": 30,
@@ -258,9 +258,20 @@
     "display_name": "들꽃요정",
     "name": "들꽃요정",
     "interact": {
-      "enabled": false,
-      "range": 48.0,
-      "face_player_on_talk": true
+      "enabled": true,
+      "range": 20.0,
+      "face_player_on_talk": true,
+      "bindings": [
+        {
+          "event_id": "ev_char_fairy1",
+          "priority": 100,
+          "condition": "progress_flower1_1==1008"
+        }
+      ],
+      "offset": [
+        0.0,
+        -20.0
+      ]
     },
     "behavior": {
       "mode": "idle"
@@ -314,9 +325,9 @@
   "flower_fairy1": {
     "type": "kid",
     "jump_max_gap": 0,
-    "mask_nav": true,    
+    "mask_nav": true,
     "name": "들꽃요정",
-    "display_name": "들꽃요정",    
+    "display_name": "들꽃요정",
     "spawn_state": {
       "dir": "left"
     },
@@ -327,13 +338,12 @@
         0.0,
         -10.0
       ],
-      "bindings": [
-      ],
+      "bindings": [],
       "face_player_on_talk": true
     },
     "behavior": {
       "mode": "idle"
-    }    
+    }
   },
   "lotusleaf1": {
     "jump_max_gap": 30

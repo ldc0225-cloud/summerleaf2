@@ -5,6 +5,12 @@
     "collision": false,
     "category": "UI"
   },
+  "textbox02": {
+    "path": "images/ui/textbox02.png",
+    "is_holdable": false,
+    "collision": false,
+    "category": "UI"
+  },
   "slot_toybox": {
     "type": "slot",
     "match_id": "TOY",
@@ -969,6 +975,12 @@
   "light01": {
     "path": "images/fx/light01",
     "is_holdable": false,
+    "collision": false,
+    "category": "들 수 있는 물건"
+  },
+  "light02": {
+    "path": "images/fx/light02",
+    "is_holdable": true,
     "collision": false,
     "category": "들 수 있는 물건"
   },

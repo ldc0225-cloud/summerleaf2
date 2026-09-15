@@ -1253,7 +1253,7 @@ def _interact_range_offset_rows() -> list:
         ),
         ("안내 아이콘 애니 세트", "interact_prompt_set", "text"),
         (
-            "  ui/{이름}/{세트}0.png · 없으면 ui/pushbutton/{세트} · 비우면 pushbutton",
+            "  ui/{세트}/0.png · ui/{이름}/{세트}/… · 비우면 pushbutton01",
             "_hint_interact_prompt",
             "hint",
         ),

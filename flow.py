@@ -2244,15 +2244,21 @@ def entity_interact_asset_key(entity) -> str:
 
 def interact_prompt_set_from_spec(spec) -> str:
     """interact.prompt_set (또는 prompt.set) → 애니 세트 이름."""
+    try:
+        default = str(CONFIG.get("INTERACT_PROMPT_DEFAULT_SET", "pushbutton01") or "pushbutton01").strip()
+    except Exception:
+        default = "pushbutton01"
+    if not default:
+        default = "pushbutton01"
     if not isinstance(spec, dict):
-        return "pushbutton"
+        return default
     raw = spec.get("prompt_set")
     if raw is None:
         raw = spec.get("prompt")
     if isinstance(raw, dict):
         raw = raw.get("set")
-    ps = str(raw or "pushbutton").strip()
-    return ps or "pushbutton"
+    ps = str(raw or default).strip()
+    return ps or default
 
 
 def entity_interact_prompt_world_xy(entity):
@@ -2753,6 +2759,8 @@ def upsert_placed_entity(
     layer=None,
     radius=None,
     interval_ms=None,
+    visible=None,
+    zoom=None,
 ) -> dict:
     """
     PLACE persist / FOLLOW persist 공통 — save_data['placed'] 에 upsert.
@@ -2824,6 +2832,18 @@ def upsert_placed_entity(
             entry["layer"] = int(float(layer))
         except (TypeError, ValueError):
             pass
+    if visible is not None:
+        entry["visible"] = bool(visible)
+    if zoom is not None:
+        try:
+            from engine import clamp_entity_def_zoom
+
+            entry["zoom"] = float(clamp_entity_def_zoom(zoom))
+        except Exception:
+            try:
+                entry["zoom"] = float(zoom)
+            except (TypeError, ValueError):
+                pass
     return entry
 
 
@@ -2944,6 +2964,19 @@ def persist_active_followers_to_save(
                 save_data, [f.get("follower") for f in prev]
             )
         return
+
+    # 목록에서 빠진 동행(예: fairy1 FOLLOW_STOP 후 ally만 재등록)은
+    # event_followers 만 갱신하고 placed travel 잔여를 두면 재시작 때 다시 따라다님.
+    keep = {str(f.get("follower") or "").strip() for f in cleaned if f.get("follower")}
+    dropped = [
+        str(f.get("follower") or "").strip()
+        for f in prev
+        if str(f.get("follower") or "").strip() and str(f.get("follower") or "").strip() not in keep
+    ]
+    if dropped:
+        clear_event_followers_from_save(save_data, dropped)
+        # clear 가 event_followers 도 건드림 → 활성 목록 복구
+        save_data["event_followers"] = cleaned
 
     mid = str(map_id or save_data.get("current_map") or "").strip()
     # 좌표는 저장 의미 없음 — load 시 prepare_traveling_placed 가 플레이어 옆으로 옮김
@@ -3598,11 +3631,14 @@ def _spawn_one_placed_entity(entry: dict, objs: list, npcs: list, save_data=None
         except Exception as e:
             print(f"[placed action_anim restore] {e}")
     mark_entity_placed_persist(ent, str(entry.get("name") or "").strip() or nm_res)
-    # PLACE persist 복원 = 맵에 다시 등장. world_data 인스턴스가 spawn_state 로
-    # 먼저 숨겨진 뒤 placed 가 같은 이름을 덮을 때도 보이게 한다.
+    # PLACE persist 복원. visible 키가 있으면 그 값, 없으면 True
+    # (world_data spawn_state 로 숨긴 뒤 placed 가 덮을 때 다시 보이게).
     if hasattr(ent, "is_visible"):
         try:
-            ent.is_visible = True
+            if "visible" in entry:
+                ent.is_visible = bool(entry.get("visible"))
+            else:
+                ent.is_visible = True
         except Exception:
             pass
     if hasattr(ent, "alpha"):

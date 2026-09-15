@@ -24,19 +24,37 @@
             { "name": "EVENT 호숫가낚시(테스트용)", "rect": [736, 2288, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_jjangpu_fishing" },
             { "name": "EVENT 야구장 입장(테스트용)", "rect": [864, 2288, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_baseball_enter" },
             { "name": "EVENT 레이스 입장(테스트용)", "rect": [800, 2288, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_racing_enter" },
-            { "name": "EVENT 황소개구리 보스(테스트용)", "rect": [976, 2384, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_bullfrog_enter" },
+            { "name": "EVENT 황소개구리 보스(테스트용)", "rect": [1232, 2304, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_bullfrog_enter" },
             { "name": "EVENT 요정1 들꽃요정 위치", "rect": [640, 2112, 48, 48], "trigger": "contact_confirm", "conditions": { "progress_flower1_ground": 1 },
                 "event_id": "ev_flower1_talk"
             },
             { "name": "DOOR 짱짱실내", "rect": [543, 1896, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_jjangpu_inside" },
             { "name": "DOOR 짱짱실내2층", "rect": [542, 1822, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_jjangpu_inside2" },
-            { "name": "DOOR 연못가", "rect": [1344, 2416, 16, 144], "trigger": "contact_player", "conditions": {}, "event_id": "ev_gotothepond00", "block": { "var": "progress_flower1_1", "op": "!=", "val": 1006, "say": "너무 멀리 가지는 말자", "who": "player" }
+            { "name": "DOOR 연못가", "rect": [1344, 2416, 16, 144], "trigger": "contact_player", "conditions": {}, "event_id": "ev_gotothepond00", "block": { "var": "progress_flower1_1", "op": "<=", "val": 1006, "say": "너무 멀리 가지는 말자", "who": "player" }
             },
-            { "name": "BLOCK 이벤트중1", "rect": [976, 2032, 16, 80], "trigger": "contact_player", "conditions": {}, "event_id": "", "block": { "var": "block02", "op": "==", "val": 1, "say": "아직 할 일이 남았어.", "who": "player" }
+            { "name": "BLOCK 이벤트중1", "rect": [1136, 1632, 48, 48], "trigger": "contact_player", "conditions": {}, "event_id": "", "block": { "var": "block02", "op": "==", "val": 1, "say": "아직 할 일이 남았어.", "who": "player" }
             },
             { "name": "BLOCK 이벤트중2", "rect": [528, 2448, 16, 96], "trigger": "contact_player", "conditions": {}, "event_id": "", "block": { "var": "block02", "op": "==", "val": 1, "say": "아직 할 일이 남았어.", "who": "player" }
             },
-            { "name": "EVENT 물뿌리개", "rect": [736, 1920, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_wateringcan" }
+            { "name": "EVENT 물뿌리개", "rect": [736, 1920, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_wateringcan" },
+            { "name": "EVENT 요정2", "rect": [1008, 1792, 48, 48], "trigger": "contact_confirm", "conditions": { "when": "progress_flower2_1 >= 1" },
+                "event_id": "ev_flower2_talk"
+            },
+            { "name": "EVENT 요정3", "rect": [1008, 1856, 48, 48], "trigger": "contact_confirm", "conditions": { "when": "progress_flower3_1 >= 1" },
+                "event_id": "ev_flower3_talk"
+            },
+            { "name": "EVENT 요정4", "rect": [1008, 1920, 48, 48], "trigger": "contact_confirm", "conditions": { "when": "progress_flower4_1 >= 1" },
+                "event_id": "ev_flower4_talk"
+            },
+            { "name": "EVENT 요정5", "rect": [1008, 2176, 48, 48], "trigger": "contact_confirm", "conditions": { "when": "progress_flower5_1 >= 1" },
+                "event_id": "ev_flower5_talk"
+            },
+            { "name": "EVENT 요정6", "rect": [1008, 2240, 48, 48], "trigger": "contact_confirm", "conditions": { "when": "progress_flower6_1 >= 1" },
+                "event_id": "ev_flower6_talk"
+            },
+            { "name": "EVENT 요정7", "rect": [1008, 2304, 48, 48], "trigger": "contact_confirm", "conditions": { "when": "progress_flower7_1 >= 1" },
+                "event_id": "ev_flower7_talk"
+            }
         ],
         "objects": [
             { "name": "jjangpu2_house", "pos": [676, 1916], "sprite_tilt": 1.0, "height": 0, "ysort": "ground", "layer": 0 },
@@ -1732,7 +1750,7 @@
                 },
                 "spawn_state": {
                     "entity_fx": {
-                        "mode": "pulse",
+                        "mode": "off",
                         "zoom": 1.5
                     }
                 }
@@ -1745,6 +1763,16 @@
                 "ysort": "ground",
                 "layer": 0,
                 "instance_id": "frog01_3",
+                "interact": {
+                    "enabled": true,
+                    "face_player_on_talk": true,
+                    "bindings": [
+                        {
+                            "event_id": "ev_char_frog01_3",
+                            "priority": 100
+                        }
+                    ]
+                },
                 "spawn_state": {
                     "entity_fx": {
                         "zoom": 1.5
@@ -1802,7 +1830,8 @@
             "shear_on": false,
             "screen_fx": {
                 "rain": {
-                    "speed": 1.0,
+                    "density": 0.5,
+                    "speed": 100.0,
                     "angle": 10.0
                 }
             },

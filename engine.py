@@ -6363,8 +6363,16 @@ class MaskWalkingCharacter(BaseCharacter):
                 return
             self._follow_reconnect_ms = int(now_ms)
             self._follow_target = (float(tx), float(ty))
+            preserve = bool(getattr(self, "_anim_override", None))
             if mask_img:
-                self.set_new_target(tx, ty, mask_img, objects or [], npcs or [])
+                self.set_new_target(
+                    tx,
+                    ty,
+                    mask_img,
+                    objects or [],
+                    npcs or [],
+                    preserve_path_anim=preserve,
+                )
             else:
                 self.path = [(float(tx), float(ty), 0)]
 
@@ -6381,7 +6389,11 @@ class MaskWalkingCharacter(BaseCharacter):
             if getattr(self, "_path_plan_job", None) or path:
                 sm = getattr(self, "stop_moving", None)
                 if callable(sm):
-                    sm()
+                    # falldown 등 ACTION_ANIM hold 보호
+                    try:
+                        sm(preserve_anim_override=bool(getattr(self, "_anim_override", None)))
+                    except TypeError:
+                        sm()
             return
         if short_trail:
             tx, ty = _radial_slot()
@@ -9662,7 +9674,7 @@ def _parse_carry_step_wait(step) -> bool:
 def _entity_matches_event_target(ent, tn: str) -> bool:
     """
     이벤트 target 토큰 ↔ 엔티티 매칭.
-    - world_data npcs[].instance_id 우선 (같은 name 복제 구분: frog01@64_416)
+    - world_data npcs[].instance_id 우선 (같은 name 복제 구분: frog01_1 / frog01@64_416)
     - 그다음 name (기존 동작: 동일 name 여러 마리면 목록 첫 개체)
     """
     t = str(tn or "").strip()
@@ -9687,9 +9699,48 @@ def _entity_matches_event_target(ent, tn: str) -> bool:
     return bool(save_nm) and save_nm == t
 
 
+def _resolve_place_type_and_instance(token: str):
+    """PLACE 스폰용: (타입 name, instance_id|None).
+
+    target 이 instance_id 이면 타입 키로 스폰하고 instance_id 를 붙인다.
+    - frog01_1 / tadpole01_2 → (frog01, frog01_1)  (char/obj 키에 _N 없을 때)
+    - frog01@64_416 → (frog01, frog01@64_416)
+    - frog01 / summer_k (타입 키 그대로) → (frog01, None)
+    """
+    t = str(token or "").strip()
+    if not t:
+        return "", None
+    try:
+        char_keys = CHAR_ASSETS if isinstance(CHAR_ASSETS, dict) else {}
+    except Exception:
+        char_keys = {}
+    try:
+        obj_keys = OBJ_ASSETS if isinstance(OBJ_ASSETS, dict) else {}
+    except Exception:
+        obj_keys = {}
+
+    def _is_type_key(k: str) -> bool:
+        return bool(k) and (k in char_keys or k in obj_keys)
+
+    if _is_type_key(t):
+        return t, None
+    # instance_id: name@x_y
+    if "@" in t:
+        base = t.split("@", 1)[0].strip()
+        if _is_type_key(base):
+            return base, t
+    # instance_id: name_1 / name_2 … (타입 키에 숫자 접미가 없을 때만)
+    if "_" in t:
+        base, _, suf = t.rpartition("_")
+        if base and suf.isdigit() and _is_type_key(base):
+            return base, t
+    # 미지 키 — 예전처럼 토큰 자체를 name 으로 스폰 (실패 시 이미지 없음)
+    return t, None
+
+
 def _event_resolve_entity(name, player, npcs, objs):
     """이벤트 스텝 target/holder → player | FieldItem | BaseCharacter | None.
-    name 또는 instance_id (예: frog01@64_416) 로 찾음."""
+    name 또는 instance_id (예: frog01_1 / frog01@64_416) 로 찾음."""
     tn = (name or "").strip()
     if not tn:
         return None
@@ -11252,19 +11303,24 @@ def _sanitize_ui_emotion_token(s) -> str:
 def load_interact_prompt_frames(entity_key: str, prompt_set: str = None, *, max_frames: int = None):
     """
     상호작용 안내 아이콘 프레임 로드.
-    1) assets/images/ui/{entity_key}/{set}0.png …
-    2) assets/images/ui/pushbutton/{set}0.png …
-    3) 구형 존 프롬프트: assets/images/ui/pushbutton0.png …
-    각 경로에서 {set}{i}.png 와 {set}_{i}.png 를 순서대로 시도.
+    폴더형(우선):
+      1) assets/images/ui/{entity_key}/{set}/{i}.png · {set}_{i}.png · pushbutton_{i}.png
+      2) assets/images/ui/{set}/{i}.png … (기본 pushbutton01/0~3.png)
+    접두사형(구형):
+      3) assets/images/ui/{entity_key}/{set}{i}.png · {set}_{i}.png
+      4) assets/images/ui/pushbutton/{set}{i}.png …
+      5) assets/images/ui/pushbutton{i}.png (set == pushbutton)
     """
     try:
         ps = str(
-            prompt_set or CONFIG.get("INTERACT_PROMPT_DEFAULT_SET", "pushbutton") or "pushbutton"
+            prompt_set
+            or CONFIG.get("INTERACT_PROMPT_DEFAULT_SET", "pushbutton01")
+            or "pushbutton01"
         ).strip()
     except Exception:
-        ps = "pushbutton"
+        ps = "pushbutton01"
     if not ps:
-        ps = "pushbutton"
+        ps = "pushbutton01"
     try:
         nfr = int(
             max_frames
@@ -11276,30 +11332,68 @@ def load_interact_prompt_frames(entity_key: str, prompt_set: str = None, *, max_
         nfr = 4
     nfr = max(1, min(32, nfr))
     ek = str(entity_key or "").strip().replace("\\", "/").strip("/")
-    prefixes = []
-    if ek:
-        prefixes.append(os.path.join("assets", "images", "ui", ek.replace("/", os.sep), ps))
-    prefixes.append(os.path.join("assets", "images", "ui", "pushbutton", ps))
-    if ps == "pushbutton":
-        prefixes.append(os.path.join("assets", "images", "ui", "pushbutton"))
-    seen = set()
-    for pre in prefixes:
-        pre_n = os.path.normpath(pre)
-        if pre_n in seen:
-            continue
-        seen.add(pre_n)
+
+    def _frames_from_dir(dir_path: str):
         frames = []
+        base = os.path.normpath(dir_path)
         for i in range(nfr):
             found = None
-            for suffix in (f"{i}.png", f"_{i}.png"):
-                p = os.path.normpath(pre_n + suffix)
-                surf = _load_image_cached(p)
+            for name in (
+                f"{i}.png",
+                f"_{i}.png",
+                f"{ps}_{i}.png",
+                f"pushbutton_{i}.png",
+            ):
+                surf = _load_image_cached(os.path.join(base, name))
                 if surf is not None:
                     found = surf
                     break
             if found is None:
                 break
             frames.append(found)
+        return frames
+
+    def _frames_from_prefix(prefix: str):
+        frames = []
+        pre_n = os.path.normpath(prefix)
+        for i in range(nfr):
+            found = None
+            for suffix in (f"{i}.png", f"_{i}.png"):
+                surf = _load_image_cached(pre_n + suffix)
+                if surf is not None:
+                    found = surf
+                    break
+            if found is None:
+                break
+            frames.append(found)
+        return frames
+
+    dir_candidates = []
+    if ek:
+        dir_candidates.append(os.path.join("assets", "images", "ui", ek.replace("/", os.sep), ps))
+    dir_candidates.append(os.path.join("assets", "images", "ui", ps))
+    seen = set()
+    for d in dir_candidates:
+        d_n = os.path.normpath(d)
+        if d_n in seen:
+            continue
+        seen.add(d_n)
+        frames = _frames_from_dir(d_n)
+        if frames:
+            return frames
+
+    prefixes = []
+    if ek:
+        prefixes.append(os.path.join("assets", "images", "ui", ek.replace("/", os.sep), ps))
+    prefixes.append(os.path.join("assets", "images", "ui", "pushbutton", ps))
+    if ps == "pushbutton":
+        prefixes.append(os.path.join("assets", "images", "ui", "pushbutton"))
+    for pre in prefixes:
+        pre_n = os.path.normpath(pre)
+        if pre_n in seen:
+            continue
+        seen.add(pre_n)
+        frames = _frames_from_prefix(pre_n)
         if frames:
             return frames
     return []
@@ -12496,6 +12590,22 @@ class EventManager:
                 if save_nm and save_nm != nm:
                     remove_placed_entity(sd, save_nm)
                 clear_entity_placed_persist(target)
+                # PLACE remove 만으로도 동행 목록에서 빼기 (FOLLOW_STOP 누락 대비)
+                try:
+                    from flow import clear_event_followers_from_save
+
+                    names = [nm]
+                    if save_nm and save_nm != nm:
+                        names.append(save_nm)
+                    clear_event_followers_from_save(sd, names)
+                    # 런타임 _followers 도 정리
+                    self._followers = [
+                        x
+                        for x in (getattr(self, "_followers", None) or [])
+                        if str((x or {}).get("follower") or "").strip() not in set(names)
+                    ]
+                except Exception:
+                    pass
                 continue
             if not want_persist:
                 continue
@@ -12509,6 +12619,17 @@ class EventManager:
                 "look_player",
             ):
                 dir_s = getattr(target, "direction", None)
+            vis_kw = {}
+            if "visible" in step:
+                vb = parse_step_bool(step.get("visible"), None)
+                if vb is not None:
+                    vis_kw["visible"] = bool(vb)
+            zoom_kw = {}
+            if "zoom" in step:
+                try:
+                    zoom_kw["zoom"] = clamp_entity_def_zoom(step.get("zoom"))
+                except Exception:
+                    pass
             upsert_placed_entity(
                 sd,
                 name=nm,
@@ -12525,6 +12646,8 @@ class EventManager:
                 layer=step.get("layer") if "layer" in step else None,
                 radius=step.get("radius"),
                 interval_ms=step.get("interval_ms"),
+                **vis_kw,
+                **zoom_kw,
             )
             mark_entity_placed_persist(target, nm)
 
@@ -12603,7 +12726,7 @@ class EventManager:
         - 'c10,c11' / 'c10;c11'
         - all_npcs → 현재 맵 NPC 전원 (player 제외)
         - 스토리 별칭(resolve_story_target_id) 지원
-        - instance_id (world_data): 같은 name 복제 NPC를 각각 지정 (frog01@64_416)
+        - instance_id (world_data): 같은 name 복제 NPC를 각각 지정 (frog01_1 / frog01@64_416)
         """
         tokens = _split_event_target_tokens(raw)
         if not tokens and default_to_player:
@@ -13024,11 +13147,50 @@ class EventManager:
 
         layer:
           all — chrome + dialog (기본)
-          chrome — OVERLAY_UI(exit 버튼 등), SCREEN 아래
-          dialog — 말풍선·SAY 텍스트박스, SCREEN 위
+          chrome — OVERLAY_UI(exit/option/debug 버튼 등), SCREEN 아래
+          dialog — 말풍선·SAY 텍스트박스 + 모달(확인/설정/SELECTBOX), SCREEN 위
         """
         draw_chrome = layer in ("all", "chrome")
         draw_dialog = layer in ("all", "dialog")
+
+        def _blit_overlay_list(overlays):
+            for ov in overlays:
+                if ov.get("phase") == "done":
+                    continue
+                surf = ov.get("surf")
+                if not surf:
+                    continue
+                try:
+                    alpha = int(ov.get("draw_alpha", 255))
+                except Exception:
+                    alpha = 255
+                alpha = max(0, min(255, alpha))
+                if alpha <= 0:
+                    continue
+                x = int(float(ov.get("rest_x", 0)) + float(ov.get("draw_dx", 0)))
+                y = int(float(ov.get("rest_y", 0)) + float(ov.get("draw_dy", 0)))
+                if alpha >= 255:
+                    screen.blit(surf, (x, y))
+                else:
+                    tmp = surf.copy()
+                    tmp.set_alpha(alpha)
+                    screen.blit(tmp, (x, y))
+
+        def _split_overlays():
+            """일반 chrome / SAY 위 모달 분리."""
+            try:
+                from field_runtime import is_modal_ui_overlay_id
+            except Exception:
+                def is_modal_ui_overlay_id(oid):  # noqa: F811
+                    return False
+            chrome_ovs = []
+            modal_ovs = []
+            for ov in list(self._ui_overlays or []):
+                if is_modal_ui_overlay_id(ov.get("id")):
+                    modal_ovs.append(ov)
+                else:
+                    chrome_ovs.append(ov)
+            return chrome_ovs, modal_ovs
 
         if draw_dialog:
             try:
@@ -13075,28 +13237,49 @@ class EventManager:
                     say_alpha = 0
 
             # 1) textbox image (320x240 asset) → logical resolution
-            #    상단 앵커면 세로 뒤집어 하단용 아트를 재사용 (SAY_TEXTBOX_FLIP_FOR_TOP)
-            try:
-                key = str(CONFIG.get("SAY_TEXTBOX_ASSET", "textbox01") or "textbox01").strip()
-            except Exception:
-                key = "textbox01"
+            #    하단: SAY_TEXTBOX_ASSET / 상단: SAY_TEXTBOX_ASSET_TOP (없으면 하단+FLIP)
             try:
                 anchor = str(getattr(self, "_say_box_anchor", "bottom") or "bottom").strip().lower()
             except Exception:
                 anchor = "bottom"
             try:
+                key_bot = str(CONFIG.get("SAY_TEXTBOX_ASSET", "textbox01") or "textbox01").strip()
+            except Exception:
+                key_bot = "textbox01"
+            key = key_bot
+            used_top_asset = False
+            if anchor == "top":
+                try:
+                    key_top = str(CONFIG.get("SAY_TEXTBOX_ASSET_TOP", "") or "").strip()
+                except Exception:
+                    key_top = ""
+                if key_top:
+                    key = key_top
+                    used_top_asset = True
+            try:
                 tb = _load_obj_surface_ui(key) if key else None
+                # 상단 전용 로드 실패 시 하단 에셋으로 폴백
+                if tb is None and used_top_asset and key_bot:
+                    tb = _load_obj_surface_ui(key_bot)
+                    used_top_asset = False
+                    key = key_bot
                 if tb is not None:
                     if tb.get_width() != w or tb.get_height() != h:
                         tb2 = pygame.transform.scale(tb, (w, h))
                     else:
                         tb2 = tb
-                    if anchor == "top" and bool(CONFIG.get("SAY_TEXTBOX_FLIP_FOR_TOP", True)):
+                    # 전용 상단 이미지가 없을 때만 세로 뒤집기 옵션 적용
+                    do_flip = (
+                        anchor == "top"
+                        and (not used_top_asset)
+                        and bool(CONFIG.get("SAY_TEXTBOX_FLIP_FOR_TOP", False))
+                    )
+                    if do_flip:
                         try:
                             tb2 = pygame.transform.flip(tb2, False, True)
                         except Exception:
                             pass
-                    # 상단 폴백: 박스가 너무 위에 붙으면 BLIT_Y 로 이미지 전체를 살짝 내림
+                    # 상단: BLIT_Y 로 이미지 전체 오프셋 (+내림 / -올림)
                     blit_y = 0
                     if anchor == "top":
                         try:
@@ -13258,29 +13441,12 @@ class EventManager:
                 except Exception:
                     break
 
-        if not draw_chrome:
-            return
-        for ov in list(self._ui_overlays or []):
-            if ov.get("phase") == "done":
-                continue
-            surf = ov.get("surf")
-            if not surf:
-                continue
-            try:
-                alpha = int(ov.get("draw_alpha", 255))
-            except Exception:
-                alpha = 255
-            alpha = max(0, min(255, alpha))
-            if alpha <= 0:
-                continue
-            x = int(float(ov.get("rest_x", 0)) + float(ov.get("draw_dx", 0)))
-            y = int(float(ov.get("rest_y", 0)) + float(ov.get("draw_dy", 0)))
-            if alpha >= 255:
-                screen.blit(surf, (x, y))
-            else:
-                tmp = surf.copy()
-                tmp.set_alpha(alpha)
-                screen.blit(tmp, (x, y))
+        # chrome: 모달 제외. dialog: SAY 그린 뒤 모달을 최상단에.
+        chrome_ovs, modal_ovs = _split_overlays()
+        if draw_chrome:
+            _blit_overlay_list(chrome_ovs)
+        if draw_dialog:
+            _blit_overlay_list(modal_ovs)
 
     def _tick_say_typewriter(self):
         if not (
@@ -14243,6 +14409,13 @@ class EventManager:
             lead = ent.get(f.get("leader"))
             if not fol or not lead:
                 continue
+            # ACTION_ANIM/MOVE 등 이벤트 연출 중에는 추종 재경로가
+            # stop_moving/set_new_target → clear_anim_override 로 falldown 등을 깨지 않게 스킵.
+            # (PLACE behavior:idle 만으로는 event_followers 목록이 안 지워짐)
+            if getattr(fol, "_bh_event_hold", False):
+                continue
+            if getattr(fol, "_anim_override", None) is not None:
+                continue
             try:
                 dist = float(f.get("dist", 40))
             except Exception:
@@ -14306,7 +14479,12 @@ class EventManager:
                 except Exception:
                     pass
                 try:
-                    fol.set_new_target(lead.pos[0], lead.pos[1])
+                    # 연출 애니 보호 (위 continue 와 이중 방어)
+                    fol.set_new_target(
+                        lead.pos[0],
+                        lead.pos[1],
+                        preserve_path_anim=bool(getattr(fol, "_anim_override", None)),
+                    )
                 except Exception:
                     pass
 
@@ -16007,6 +16185,9 @@ class EventManager:
                 print("[CALL_EVENT] max call depth exceeded")
                 self.next_step()
                 return
+            # 부모 SELECTBOX 점프표·스킵 상태를 스택에 보관.
+            # (예전엔 loop 표만 재빌드하고 selectbox 표는 start_event 시점 부모 그대로라
+            #  CALL_EVENT 자식 안 SELECTBOX 가 jump miss → A 후 B까지 연속 실행되던 버그)
             self._event_call_stack.append(
                 {
                     "event_list": self.active_event,
@@ -16015,6 +16196,15 @@ class EventManager:
                     "return_idx": int(self.step_idx) + 1,
                     "skip_depth": int(getattr(self, "_event_skip_depth", 0) or 0),
                     "if_taken": bool(getattr(self, "_event_if_taken", False)),
+                    "selectbox_jump": getattr(self, "_selectbox_jump", None),
+                    "selectbox_skip_to": getattr(self, "_selectbox_skip_to", None),
+                    "selectbox_skip_marker": getattr(self, "_selectbox_skip_marker", None),
+                    "selectbox_pending_step_idx": getattr(
+                        self, "_selectbox_pending_step_idx", None
+                    ),
+                    "selectbox_is_selecting": bool(
+                        getattr(self, "_selectbox_is_selecting", False)
+                    ),
                 }
             )
             self._fragment_call_depth += 1
@@ -16033,6 +16223,12 @@ class EventManager:
             self.is_talking = False
             self._say_ui_fade_phase = None
             self._loop_end_to_head, self._loop_pairs = _parse_loop_jump_table(self.active_event)
+            # 자식 steps 기준으로 SELECTBOX / END_ROUTE_* 점프표 재빌드
+            self._selectbox_jump = _parse_selectbox_jump_table(self.active_event)
+            self._selectbox_skip_to = None
+            self._selectbox_skip_marker = None
+            self._selectbox_pending_step_idx = None
+            self._selectbox_is_selecting = False
             sec = callee.get("_call_event_section", "?")
             print(f"[CALL_EVENT] -> {call_id} [{sec}]")
             return
@@ -16340,25 +16536,42 @@ class EventManager:
                     layer_place = int(float(step.get("layer")))
                 except Exception:
                     layer_place = 0
+            has_place_zoom = "zoom" in step
+            zoom_place = None
+            if has_place_zoom:
+                try:
+                    zoom_place = clamp_entity_def_zoom(step.get("zoom"))
+                except Exception:
+                    zoom_place = None
             pos = step.get("pos", [0, 0])
             try:
                 pos_xy = [float(pos[0]), float(pos[1])]
             except Exception:
                 pos_xy = [0.0, 0.0]
 
-            def _spawn_named(target_name):
-                if target_name in OBJ_ASSETS:
+            def _spawn_named(target_token):
+                # instance_id(frog01_1) → 타입 frog01 + instance_id 유지
+                type_name, inst_id = _resolve_place_type_and_instance(target_token)
+                if not type_name:
+                    return None
+                if type_name in OBJ_ASSETS:
                     ent = FieldItem(
-                        target_name,
+                        type_name,
                         pos_xy[0],
                         pos_xy[1],
                         sprite_tilt=st_place if st_place is not None else 1.0,
                         height=h_place,
                         ysort_mode=ysort_place,
                         layer=layer_place,
+                        zoom=zoom_place,
                     )
+                    if inst_id:
+                        try:
+                            ent.instance_id = inst_id
+                        except Exception:
+                            pass
                     objs.append(ent)
-                    print(f"[PLACE] {target_name} 생성됨")
+                    print(f"[PLACE] {type_name} 생성됨" + (f" (iid={inst_id})" if inst_id else ""))
                     return ent
                 ch_info = {}
                 if st_place is not None:
@@ -16370,7 +16583,9 @@ class EventManager:
                 if has_place_layer:
                     ch_info["layer"] = layer_place
                 from char_behavior import attach_npc_from_entry, spawn_as_mask_walker
-                entry = {"name": target_name, "pos": list(pos_xy)[:2]}
+                entry = {"name": type_name, "pos": list(pos_xy)[:2]}
+                if inst_id:
+                    entry["instance_id"] = inst_id
                 beh0 = step.get("behavior") or step.get("behavior_mode") or step.get("mode")
                 if isinstance(beh0, dict):
                     entry["behavior"] = dict(beh0)
@@ -16380,21 +16595,30 @@ class EventManager:
                         entry["behavior"]["radius"] = step.get("radius")
                     if step.get("interval_ms") is not None:
                         entry["behavior"]["interval_ms"] = step.get("interval_ms")
-                if spawn_as_mask_walker(target_name, entry):
-                    ent = MaskWalkingCharacter(target_name, pos_xy, ch_info)
+                if spawn_as_mask_walker(type_name, entry):
+                    ent = MaskWalkingCharacter(type_name, pos_xy, ch_info)
                 else:
-                    ent = BaseCharacter(target_name, pos_xy, ch_info)
+                    ent = BaseCharacter(type_name, pos_xy, ch_info)
+                if zoom_place is not None and hasattr(ent, "entity_def_zoom"):
+                    try:
+                        ent.entity_def_zoom = float(zoom_place)
+                    except Exception:
+                        pass
                 try:
                     attach_npc_from_entry(ent, entry)
                 except Exception:
                     pass
                 npcs.append(ent)
-                print(f"[PLACE] {target_name} 생성됨")
+                print(f"[PLACE] {type_name} 생성됨" + (f" (iid={inst_id})" if inst_id else ""))
                 return ent
 
             # 토큰 → 엔티티 목록 (없으면 스폰; all_npcs 는 기존만)
+            # 찾기: MOVE/SAY 와 동일하게 name + instance_id 매칭
+            # action:remove 인데 맵에 없어도 세이브 placed / event_followers 는 정리
+            is_remove = step.get("action") == "remove"
             place_targets = []
             seen_ids = set()
+            remove_save_names = []
             for tok in tokens:
                 if _is_all_npcs_token(tok):
                     for n in npcs or []:
@@ -16413,20 +16637,38 @@ class EventManager:
                         place_targets.append(player)
                     continue
                 found = next(
-                    (x for x in (npcs + objs) if getattr(x, "name", "") == target_name),
+                    (
+                        x
+                        for x in (npcs + objs)
+                        if _entity_matches_event_target(x, target_name)
+                    ),
                     None,
                 )
                 if found is None:
+                    if is_remove:
+                        # 씬에 없어도 세이브에서 지워야 함 (스폰했다가 지우지 않음)
+                        remove_save_names.append(target_name)
+                        continue
                     found = _spawn_named(target_name)
                 if found is not None and id(found) not in seen_ids:
                     seen_ids.add(id(found))
                     place_targets.append(found)
 
+            if is_remove and remove_save_names:
+                try:
+                    from flow import remove_placed_entity, clear_event_followers_from_save
+
+                    sd = self._story_save_data()
+                    for nm in remove_save_names:
+                        remove_placed_entity(sd, nm)
+                    clear_event_followers_from_save(sd, remove_save_names)
+                except Exception as e:
+                    print(f"[PLACE remove save] {e}")
+
             if not place_targets:
                 self.next_step()
                 return
 
-            is_remove = step.get("action") == "remove"
             do_fade = step.get("appear") == "fade"
             beh = step.get("behavior") or step.get("behavior_mode")
             spacing = _event_group_spacing_px(step)
@@ -16442,6 +16684,16 @@ class EventManager:
                     target.ysort_mode = ysort_place
                 if has_place_layer and hasattr(target, "layer"):
                     target.layer = layer_place
+                if has_place_zoom and zoom_place is not None and hasattr(target, "entity_def_zoom"):
+                    try:
+                        target.entity_def_zoom = float(zoom_place)
+                        # PLACE zoom 은 맵 배치 크기(entity_def_zoom). 이벤트 배율은 1 로 맞춤.
+                        target.event_entity_zoom = 1.0
+                        target.event_entity_zoom_target = 1.0
+                        if hasattr(target, "event_entity_zoom_timed"):
+                            target.event_entity_zoom_timed = None
+                    except Exception:
+                        pass
 
                 if is_remove:
                     if "dir" in step or "face" in step:
@@ -16512,9 +16764,24 @@ class EventManager:
                                 pass
                     _event_apply_step_dir(target, step, player=player)
 
-                # PLACE(등장/이동) 시 다시 보이게 — 이전 remove 로 숨겨진 player 복구
+                # PLACE(등장/이동) 시 가시성:
+                # - visible 키 있으면 그 값 적용 (숨긴 채 배치·다시 보이기)
+                # - 없으면 True — 이전 remove/TUNE 로 숨겨진 player 등 복구
                 if hasattr(target, "is_visible"):
-                    target.is_visible = True
+                    if "visible" in step:
+                        try:
+                            from field_runtime import parse_step_bool
+
+                            vb = parse_step_bool(step.get("visible"), None)
+                            if vb is not None:
+                                target.is_visible = bool(vb)
+                        except Exception:
+                            try:
+                                target.is_visible = bool(step.get("visible"))
+                            except Exception:
+                                pass
+                    else:
+                        target.is_visible = True
 
                 if do_fade:
                     target.alpha = 0
@@ -16935,6 +17202,11 @@ class EventManager:
             return
         info = (getattr(self, "_selectbox_jump", {}) or {}).get(sb_idx)
         if not info:
+            # CALL_EVENT 진입 시 점프표 미갱신 등 → 현재 이벤트 기준으로 한 번 더 시도
+            self._selectbox_jump = _parse_selectbox_jump_table(self.active_event)
+            info = (self._selectbox_jump or {}).get(sb_idx)
+        if not info:
+            print(f"[SELECTBOX] jump table miss at step {sb_idx}; falling through")
             self.next_step()
             return
 
@@ -17517,6 +17789,20 @@ class EventManager:
             self._notice_auto = False
             self._say_ui_fade_phase = None
             self._loop_end_to_head, self._loop_pairs = _parse_loop_jump_table(self.active_event)
+            # 부모 SELECTBOX 점프표·스킵 상태 복구 (없으면 현재 active_event 로 재빌드)
+            saved_jump = frame.get("selectbox_jump", None)
+            if isinstance(saved_jump, dict):
+                self._selectbox_jump = saved_jump
+            else:
+                self._selectbox_jump = _parse_selectbox_jump_table(self.active_event)
+            self._selectbox_skip_to = frame.get("selectbox_skip_to", None)
+            self._selectbox_skip_marker = frame.get("selectbox_skip_marker", None)
+            self._selectbox_pending_step_idx = frame.get(
+                "selectbox_pending_step_idx", None
+            )
+            self._selectbox_is_selecting = bool(
+                frame.get("selectbox_is_selecting", False)
+            )
             self._event_skip_depth = int(frame.get("skip_depth", 0) or 0)
             self._event_if_taken = bool(frame.get("if_taken", False))
             print(f"[CALL_EVENT] return -> {self.active_event_id}")
