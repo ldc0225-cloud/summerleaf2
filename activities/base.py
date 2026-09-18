@@ -91,6 +91,40 @@ class BaseFieldActivity:
         """True면 뒤 월드(이동·애니·오토스크롤)를 정지. 기본은 활동만 입력 차단."""
         return False
 
+    def field_sim_npc_allowlist(self):
+        """월드 NPC move 허용 목록.
+
+        None  — 전원(기본)
+        set()/list — 여기 있는 엔티티만 move (나머지는 정지)
+        빈 컨테이너 — NPC move 없음
+        야구처럼 수비 추격만 필요할 때 ambient·동행 NPC 비용을 줄인다.
+        """
+        return None
+
+    def suppresses_event_followers(self) -> bool:
+        """True면 활동 시작 시 동행 NPC 숨김 + follow 틱 중지 (미니게임 공통)."""
+        return True
+
+    def follow_suppress_fade_sec(self) -> float:
+        """0이면 즉시 숨김/복구. 징검다리 등은 follow_fade_sec."""
+        return 0.0
+
+    def follow_suppress_reposition_on_restore(self) -> bool:
+        """종료 시 플레이어 근처로 동행 재배치·persist 좌표 갱신."""
+        return False
+
+    def follow_suppress_restore_deferred(self) -> bool:
+        """True면 활동이 is_finished 되기 전에 직접 fadein 복구 (징검다리)."""
+        return False
+
+    def pauses_event_followers(self) -> bool:
+        """True면 EventManager 동행(FOLLOW) 틱을 잠시 멈춤."""
+        return bool(self.suppresses_event_followers()) and bool(self.is_active)
+
+    def pauses_ambient_npc_ai(self) -> bool:
+        """True면 tick_npc_behaviors(ambient AI) 스킵."""
+        return False
+
     def blocks_zone_confirm(self) -> bool:
         return True
 

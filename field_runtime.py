@@ -628,7 +628,8 @@ def apply_map_default_music(map_id, music_mgr, world_data=None, *, ev_mgr=None, 
 
     이벤트 진행 중(force=False)이면 재생은 미루고 키만 기억한다.
     이벤트 MUSIC_* persist=false 종료 시 restore_map_default_music → force 재생.
-    같은 곡이 이미 나오면 처음부터 다시 감기지 않음.
+    같은 곡이 이미 나오면 처음부터 다시 감기지 않음(MusicManager.play_if_changed).
+    곡 교체는 하드 stop 대신 MUSIC_CROSSFADE_OUT_MS 페이드아웃 후 load.
     fade_in_ms=None 이면 CONFIG MUSIC_MAP_FADE_IN_MS (소프트웨어 볼륨 페이드).
     """
     if fade_in_ms is None:
@@ -1747,13 +1748,14 @@ def hide_game_exit_confirm(ev_mgr) -> None:
 # =============================================================================
 # 게임 설정(option) 버튼 (OVERLAY_UI) — GAME_EXIT_BUTTON 과 동일 파이프라인
 # 이벤트 스텝 GAME_OPTIONS_BUTTON 으로 표시. 클릭 시 설정창:
-#   음악 끄고켜기 / 새로 시작하기(확인) / 끝내기(확인)
+#   음악 끄고켜기 / 화면(일반·부드럽게·정수배) / 새로 시작하기(확인) / 끝내기(확인)
 # =============================================================================
 
 GAME_OPTIONS_BTN_ID = "game_options_btn"
 GAME_OPTIONS_MENU_IDS = (
     "game_options_menu_title",
     "game_options_menu_music",
+    "game_options_menu_display",
     "game_options_menu_restart",
     "game_options_menu_quit",
     "game_options_menu_close",
@@ -1808,6 +1810,83 @@ def _options_music_button_label(ev_mgr) -> str:
     except Exception:
         muted = False
     return "음악 켜기" if muted else "음악 끄기"
+
+
+# 화면 출력 모드 — 옵션 버튼에서 순환 (세이브 display_present_mode)
+_DISPLAY_PRESENT_MODE_ORDER = ("fit", "smooth", "integer")
+_DISPLAY_PRESENT_MODE_LABELS = {
+    "fit": "화면: 일반",
+    "smooth": "화면: 부드럽게",
+    "integer": "화면: 정수배",
+}
+
+
+def normalize_display_present_mode(raw) -> str:
+    s = str(raw or "").strip().lower()
+    if s in ("smooth", "부드럽게", "soft", "smoothscale"):
+        return "smooth"
+    if s in ("integer", "int", "정수배", "pixel", "pixelperfect"):
+        return "integer"
+    return "fit"
+
+
+def get_display_present_mode() -> str:
+    return normalize_display_present_mode(CONFIG.get("DISPLAY_PRESENT_MODE", "fit"))
+
+
+def _options_display_button_label() -> str:
+    return _DISPLAY_PRESENT_MODE_LABELS.get(get_display_present_mode(), "화면: 일반")
+
+
+def apply_display_present_mode(mode, *, ev_mgr=None, persist: bool = True) -> str:
+    """DISPLAY_PRESENT_MODE 적용 + (옵션) 세이브 + present 레이아웃 즉시 갱신."""
+    mode_n = normalize_display_present_mode(mode)
+    try:
+        CONFIG["DISPLAY_PRESENT_MODE"] = mode_n
+    except Exception:
+        pass
+    if persist and ev_mgr is not None:
+        try:
+            flow = getattr(ev_mgr, "flow", None)
+            sd = getattr(flow, "save_data", None) if flow is not None else None
+            if isinstance(sd, dict):
+                sd["display_present_mode"] = mode_n
+        except Exception:
+            pass
+    # main 이 붙여 둔 갱신 훅 (물리 해상도 기준 letterbox 재계산)
+    try:
+        fn = getattr(ev_mgr, "refresh_display_present", None) if ev_mgr is not None else None
+        if callable(fn):
+            fn()
+    except Exception:
+        pass
+    return mode_n
+
+
+def cycle_display_present_mode(*, ev_mgr=None) -> str:
+    """일반 → 부드럽게 → 정수배 → 일반."""
+    cur = get_display_present_mode()
+    try:
+        ix = _DISPLAY_PRESENT_MODE_ORDER.index(cur)
+    except ValueError:
+        ix = 0
+    nxt = _DISPLAY_PRESENT_MODE_ORDER[(ix + 1) % len(_DISPLAY_PRESENT_MODE_ORDER)]
+    return apply_display_present_mode(nxt, ev_mgr=ev_mgr, persist=True)
+
+
+def load_display_present_mode_from_save(ev_mgr=None) -> str:
+    """세이브 → CONFIG. 부트 직후 1회."""
+    mode = "fit"
+    try:
+        flow = getattr(ev_mgr, "flow", None) if ev_mgr is not None else None
+        sd = getattr(flow, "save_data", None) if flow is not None else None
+        if isinstance(sd, dict) and sd.get("display_present_mode") is not None:
+            mode = sd.get("display_present_mode")
+        else:
+            mode = CONFIG.get("DISPLAY_PRESENT_MODE", "fit")
+    except Exception:
+        mode = CONFIG.get("DISPLAY_PRESENT_MODE", "fit")
+    return apply_display_present_mode(mode, ev_mgr=ev_mgr, persist=False)
 
 
 def install_game_options_button(ev_mgr) -> None:
@@ -1869,7 +1948,10 @@ def set_game_options_button_visible(
 
 
 def show_game_options_menu(ev_mgr) -> None:
-    """설정 메뉴: 음악 끄고켜기 / 새로 시작하기 / 끝내기 / 닫기."""
+    """설정 메뉴: 음악 / 화면출력 / 새로시작 / 끝내기 / 닫기.
+
+    항목이 늘어 세로 간격(margin_y)을 약 32px 로 좁힘.
+    """
     if not _game_exit_overlay_enabled():
         return
     hide_game_exit_confirm(ev_mgr)
@@ -1884,7 +1966,7 @@ def show_game_options_menu(ev_mgr) -> None:
             color="245,245,250",
             overlay_id=GAME_OPTIONS_MENU_IDS[0],
             anchor="center",
-            margin_y=-78,
+            margin_y=-80,
         ),
     )
     _apply_overlay_ui_step_dict(
@@ -1893,14 +1975,14 @@ def show_game_options_menu(ev_mgr) -> None:
             content="button",
             text=_options_music_button_label(ev_mgr),
             font="default",
-            size=12,
+            size=11,
             color="255,255,255",
             bg_color="48,72,88",
-            pad_x=14,
-            pad_y=6,
+            pad_x=12,
+            pad_y=5,
             overlay_id=GAME_OPTIONS_MENU_IDS[1],
             anchor="center",
-            margin_y=-36,
+            margin_y=-48,
             clickable=True,
             click_action="game_options_music",
         ),
@@ -1909,16 +1991,34 @@ def show_game_options_menu(ev_mgr) -> None:
         ev_mgr,
         _persist_overlay_ui_step(
             content="button",
-            text="새로 시작하기",
+            text=_options_display_button_label(),
             font="default",
-            size=12,
+            size=11,
             color="255,255,255",
-            bg_color="72,68,48",
-            pad_x=14,
-            pad_y=6,
+            bg_color="48,64,80",
+            pad_x=12,
+            pad_y=5,
             overlay_id=GAME_OPTIONS_MENU_IDS[2],
             anchor="center",
-            margin_y=4,
+            margin_y=-16,
+            clickable=True,
+            click_action="game_options_display",
+        ),
+    )
+    _apply_overlay_ui_step_dict(
+        ev_mgr,
+        _persist_overlay_ui_step(
+            content="button",
+            text="새로 시작하기",
+            font="default",
+            size=11,
+            color="255,255,255",
+            bg_color="72,68,48",
+            pad_x=12,
+            pad_y=5,
+            overlay_id=GAME_OPTIONS_MENU_IDS[3],
+            anchor="center",
+            margin_y=16,
             clickable=True,
             click_action="game_options_restart",
         ),
@@ -1929,14 +2029,14 @@ def show_game_options_menu(ev_mgr) -> None:
             content="button",
             text="끝내기",
             font="default",
-            size=12,
+            size=11,
             color="255,255,255",
             bg_color="90,58,58",
-            pad_x=14,
-            pad_y=6,
-            overlay_id=GAME_OPTIONS_MENU_IDS[3],
+            pad_x=12,
+            pad_y=5,
+            overlay_id=GAME_OPTIONS_MENU_IDS[4],
             anchor="center",
-            margin_y=44,
+            margin_y=48,
             clickable=True,
             click_action="game_options_quit",
         ),
@@ -1952,9 +2052,9 @@ def show_game_options_menu(ev_mgr) -> None:
             bg_color="54,54,60",
             pad_x=12,
             pad_y=5,
-            overlay_id=GAME_OPTIONS_MENU_IDS[4],
+            overlay_id=GAME_OPTIONS_MENU_IDS[5],
             anchor="center",
-            margin_y=84,
+            margin_y=80,
             clickable=True,
             click_action="game_options_close",
         ),
@@ -2910,8 +3010,15 @@ def event_picker_hotkey_code():
 
 
 def build_event_picker_rows(event_data) -> list:
-    """events.json 섹션별 이벤트 목록 (표시용)."""
+    """events.json 섹션별 이벤트 목록 (표시용). STORY_ENABLED 면 이야기 장면을 앞에 붙인다."""
     rows = []
+    try:
+        from story import story_enabled, story_picker_rows
+
+        if story_enabled():
+            rows.extend(story_picker_rows())
+    except Exception:
+        pass
     if not isinstance(event_data, dict):
         return rows
     for section in ("LOCAL", "GLOBAL", "SYNC", "FRAGMENTS"):
@@ -3042,6 +3149,21 @@ def _event_picker_run_selected(
     eid = str(rows[sel].get("id") or "").strip()
     if not eid:
         return False
+    if str(rows[sel].get("kind") or "") == "story" or str(rows[sel].get("section") or "") == "STORY":
+        from story import start_story_scene
+
+        if getattr(ev_mgr, "active_event", None):
+            try:
+                ev_mgr.end_event()
+            except Exception:
+                pass
+        ok = start_story_scene(ev_mgr, eid, field_tilt_snapshot=field_tilt_snapshot)
+        if ok:
+            event_picker_close()
+            print(f"[EventPicker] story {eid}")
+        else:
+            print(f"[EventPicker] story failed {eid}")
+        return ok
     from flow import start_system_event
 
     # 진행 중 이벤트 있으면 끊고 실행 (디버그 피커)
@@ -3345,6 +3467,13 @@ def handle_overlay_ui_click_action(
             except Exception:
                 pass
             # 버튼 문구(끄기/켜기) 갱신
+            show_game_options_menu(ev_mgr)
+            return "consumed"
+        if act == "game_options_display":
+            try:
+                cycle_display_present_mode(ev_mgr=ev_mgr)
+            except Exception:
+                pass
             show_game_options_menu(ev_mgr)
             return "consumed"
         if act == "game_options_restart":

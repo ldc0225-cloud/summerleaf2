@@ -10,9 +10,16 @@ import re
 import pygame
 from data import CONFIG, OBJ_ASSETS, CHAR_ASSETS, UI_FONT_FILES, music_track_ids
 from entity_defs import (
+    CHAR_ADD_BEHAVIORS,
+    CHAR_ADD_TYPES,
     FLOW_EVENT_LINKED_HEADER,
+    OBJECT_ADD_CATEGORIES,
     build_editor_flow_catalog_rows,
     build_editor_placed_list_rows,
+    unregister_catalog_asset,
+    register_character_from_path,
+    register_object_from_path,
+    _safe_asset_id,
 )
 from char_editor_ui import (
     any_char_modal_open,
@@ -2785,14 +2792,118 @@ def _editor_right_map_lines(categories, collapsed_keys):
     return lines
 
 
+def _editor_right_add_resource_btn_rect(panel_x, panel_w):
+    """우측 상단 '+ 리소스' — 썸네일 토글 바로 아래."""
+    return pygame.Rect(int(panel_x) + 4, 44, int(panel_w) - 8, 28)
+
+
 def _editor_right_map_list_top():
-    """우측 MAP 에셋 리스트 — 썸네일 토글(34px) 아래부터."""
-    return 45
+    """우측 MAP 에셋 리스트 — 썸네일 토글(34px) + 리소스 추가(28px) 아래부터."""
+    return 76
+
+
+def _editor_pick_disk_path(*, folders=False, title=""):
+    """tkinter 파일/폴더 선택. pygame 루프에서 한 번만 연다."""
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.wm_attributes("-topmost", 1)
+        except Exception:
+            pass
+        if folders:
+            path = filedialog.askdirectory(parent=root, title=title or "폴더 선택")
+        else:
+            path = filedialog.askopenfilename(
+                parent=root,
+                title=title or "PNG 선택",
+                filetypes=[("PNG", "*.png"), ("All files", "*.*")],
+            )
+        try:
+            root.destroy()
+        except Exception:
+            pass
+        return str(path or "").strip()
+    except Exception as e:
+        print(f"[editor] path pick failed: {e}")
+        return ""
+
+
+def _editor_cycle_choice(cur, options):
+    opts = list(options)
+    if not opts:
+        return str(cur or "")
+    s = str(cur or "")
+    try:
+        i = opts.index(s)
+    except ValueError:
+        return opts[0]
+    return opts[(i + 1) % len(opts)]
+
+
+def _editor_add_resource_layout(screen_w, screen_h, kind="obj"):
+    """리소스 추가 모달 좌표. kind: obj | npc."""
+    is_npc = str(kind) == "npc"
+    mw, mh = 560, 412 if is_npc else 388
+    mr = pygame.Rect(screen_w // 2 - mw // 2, screen_h // 2 - mh // 2, mw, mh)
+    kind_obj = pygame.Rect(mr.x + 20, mr.y + 14, 108, 28)
+    kind_npc = pygame.Rect(kind_obj.right + 8, mr.y + 14, 108, 28)
+    y = mr.y + 54
+    id_r = pygame.Rect(mr.x + 148, y, 380, 28)
+    y += 36
+    title_r = None
+    if is_npc:
+        title_r = pygame.Rect(mr.x + 148, y, 380, 28)
+        y += 36
+    cat_r = pygame.Rect(mr.x + 148, y, 380, 28)
+    y += 36
+    behavior_r = None
+    if is_npc:
+        behavior_r = pygame.Rect(mr.x + 148, y, 380, 28)
+        y += 36
+    src_r = pygame.Rect(mr.x + 148, y, 236, 28)
+    file_btn = pygame.Rect(src_r.right + 6, y, 66, 28)
+    folder_btn = pygame.Rect(file_btn.right + 6, y, 66, 28)
+    y += 40
+    collision_cb = None
+    holdable_cb = None
+    if not is_npc:
+        collision_cb = pygame.Rect(mr.x + 148, y, 22, 22)
+        holdable_cb = pygame.Rect(mr.x + 330, y, 22, 22)
+        y += 32
+    replace_cb = pygame.Rect(mr.x + 148, y, 22, 22)
+    save_btn = pygame.Rect(mr.centerx - 112, mr.bottom - 50, 104, 34)
+    cancel_btn = pygame.Rect(mr.centerx + 8, mr.bottom - 50, 104, 34)
+    return {
+        "mr": mr,
+        "kind_obj": kind_obj,
+        "kind_npc": kind_npc,
+        "id": id_r,
+        "title": title_r,
+        "category": cat_r,
+        "behavior": behavior_r,
+        "src": src_r,
+        "file_btn": file_btn,
+        "folder_btn": folder_btn,
+        "collision": collision_cb,
+        "holdable": holdable_cb,
+        "replace": replace_cb,
+        "save": save_btn,
+        "cancel": cancel_btn,
+    }
 
 
 def _editor_right_map_side_btn_rect(panel_x, panel_w, row_y, line_h):
-    """NPC/Evt 타입·interact 버튼 — 그리기·클릭 좌표 공통."""
-    return pygame.Rect(int(panel_x) + int(panel_w) - 58, int(row_y) + 2, 48, int(line_h) - 6)
+    """NPC/Evt 타입 버튼 — 삭제(×) 왼쪽."""
+    return pygame.Rect(int(panel_x) + int(panel_w) - 78, int(row_y) + 2, 48, int(line_h) - 6)
+
+
+def _editor_right_map_del_btn_rect(panel_x, panel_w, row_y, line_h):
+    """목록에서 빼기. 이미지 파일은 건드리지 않음."""
+    return pygame.Rect(int(panel_x) + int(panel_w) - 26, int(row_y) + 4, 20, int(line_h) - 8)
 
 
 def _editor_modal_label_wrap_width():
@@ -3264,6 +3375,7 @@ def _step_field_rows(step_type, step_fields=None):
             ("layer (int, 비우면 유지/기본)", "layer"),
             ("visible (true/false, 비우면 등장 시 보이게)", "visible"),
             ("zoom (스프라이트 배율, 1=기본·0.8=80%, 비우면 유지/object_defs)", "zoom"),
+            ("hide_feet_shadow (true/false, 발밑 그림자 on/off)", "hide_feet_shadow"),
             ("이벤트 종료 후 유지 (persist) — remove 전까지 맵·세이브", "persist"),
             ("맵 이동 시 동행 (travel) — follow면 자동", "travel"),
         ]
@@ -4007,7 +4119,7 @@ def _step_dropdown_field_options(step_type, field_key, *, map_list, steps_ref, b
         return ["", "ground", "visual"]
     if fk == "visible" and t in ("TUNE", "PLACE"):
         return ["", "true", "false"]
-    if fk == "hide_feet_shadow" and t == "TUNE":
+    if fk == "hide_feet_shadow" and t in ("TUNE", "PLACE"):
         return ["", "true", "false"]
     if fk == "action" and t == "PLACE":
         return ["", "remove"]
@@ -4599,6 +4711,7 @@ def _editor_wants_text_input(
     font_settings_active=False,
     dialog_mgr_active=False,
     obj_merge_active=False,
+    obj_add_active=False,
 ):
     return bool(
         (show_event_config and active_field)
@@ -4621,6 +4734,7 @@ def _editor_wants_text_input(
         or font_settings_active
         or dialog_mgr_active
         or obj_merge_active
+        or obj_add_active
     )
 
 
@@ -5824,6 +5938,7 @@ def _editor_sidebar_list_tooltip_ok(
     show_bgzone_config,
     show_step_config,
     show_multi_delete_confirm=False,
+    show_catalog_delete_confirm=False,
 ):
     return not (
         show_event_config
@@ -5831,6 +5946,7 @@ def _editor_sidebar_list_tooltip_ok(
         or show_bgzone_config
         or show_step_config
         or show_multi_delete_confirm
+        or show_catalog_delete_confirm
         or any_char_modal_open()
     )
 
@@ -5972,6 +6088,15 @@ def _sidebar_asset_thumbnail(kind, name, cache: dict, use_smooth_scale: bool = F
 
 def editor_main():
     pygame.init()
+    # studio.py --map / --event / --cam 으로 이 에디터를 연 경우 (이야기 장면 ↔ 맵 존)
+    try:
+        from story import consume_argv_option, launch_pc_tool
+    except Exception:
+        consume_argv_option = None
+        launch_pc_tool = None
+    open_map = consume_argv_option("--map") if consume_argv_option else ""
+    open_event = consume_argv_option("--event") if consume_argv_option else ""
+    open_cam = consume_argv_option("--cam") if consume_argv_option else ""
     # 에디터 전체 창 크기
     SCREEN_W, SCREEN_H = 1500, 900
     screen = pygame.display.set_mode((SCREEN_W, SCREEN_H), pygame.RESIZABLE)
@@ -6144,6 +6269,134 @@ def editor_main():
             categories[cat_name].append(name)
         categories["CHAR (NPC)"] = list(CHAR_ASSETS.keys())
         cat_list = sorted(list(categories.keys()))
+
+    def _open_add_resource_modal(kind="obj"):
+        nonlocal show_add_resource_modal, add_res_fields, add_res_active_field, add_res_msg
+        nonlocal show_obj_merge_modal
+        close_all_char_modals()
+        show_obj_merge_modal = False
+        add_res_fields = {
+            "kind": "npc" if str(kind) == "npc" else "obj",
+            "id": "",
+            "title": "",
+            "category": "건축물류",
+            "char_type": "kid",
+            "behavior": "idle",
+            "src": "",
+            "collision": "false",
+            "holdable": "false",
+            "replace": "false",
+        }
+        add_res_active_field = "id"
+        add_res_msg = ""
+        show_add_resource_modal = True
+        text_edit.focus("")
+
+    def _add_res_fill_id_from_src(path):
+        if str(add_res_fields.get("id") or "").strip():
+            return
+        p = str(path or "").strip()
+        if not p:
+            return
+        base = os.path.basename(p.rstrip("\\/"))
+        stem, _ext = os.path.splitext(base)
+        add_res_fields["id"] = _safe_asset_id(stem or base)
+
+    def _pick_add_resource_path(*, folders=False):
+        nonlocal add_res_msg, add_res_active_field
+        title = "캐릭터 폴더" if folders else "PNG 파일"
+        if str(add_res_fields.get("kind") or "obj") == "npc":
+            title = "캐릭터 폴더 (idle_left 등)" if folders else "캐릭터 PNG"
+        path = _editor_pick_disk_path(folders=folders, title=title)
+        if not path:
+            return
+        add_res_fields["src"] = path
+        _add_res_fill_id_from_src(path)
+        add_res_msg = ""
+        add_res_active_field = "id"
+        text_edit.focus(str(add_res_fields.get("id") or ""))
+
+    def _submit_add_resource():
+        nonlocal add_res_msg, show_add_resource_modal, selected_asset
+        nonlocal last_export_msg, last_export_msg_t
+        kind = str(add_res_fields.get("kind") or "obj")
+        replace = str(add_res_fields.get("replace") or "").lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+        if kind == "npc":
+            res, err = register_character_from_path(
+                add_res_fields.get("id"),
+                add_res_fields.get("src"),
+                display_name=add_res_fields.get("title"),
+                char_type=add_res_fields.get("char_type"),
+                behavior=add_res_fields.get("behavior"),
+                replace=replace,
+            )
+        else:
+            res, err = register_object_from_path(
+                add_res_fields.get("id"),
+                add_res_fields.get("src"),
+                category=add_res_fields.get("category") or "건축물류",
+                collision=str(add_res_fields.get("collision") or "").lower()
+                in ("1", "true", "yes", "on"),
+                is_holdable=str(add_res_fields.get("holdable") or "").lower()
+                in ("1", "true", "yes", "on"),
+                replace=replace,
+            )
+        if err:
+            add_res_msg = err
+            return False
+        _rebuild_asset_categories()
+        _flow_refresh_entity_list()
+        sidebar_thumb_cache.clear()
+        selected_asset = (res or {}).get("name")
+        last_export_msg = f"ADD: {selected_asset}"
+        last_export_msg_t = pygame.time.get_ticks()
+        show_add_resource_modal = False
+        return True
+
+    def _ask_catalog_delete(kind, name):
+        nonlocal show_catalog_delete_confirm, catalog_delete_target
+        nm = str(name or "").strip()
+        if not nm:
+            return
+        show_catalog_delete_confirm = True
+        catalog_delete_target = {
+            "kind": "npc" if str(kind) == "npc" else "obj",
+            "name": nm,
+        }
+
+    def _submit_catalog_delete():
+        nonlocal show_catalog_delete_confirm, catalog_delete_target, selected_asset
+        nonlocal last_export_msg, last_export_msg_t
+        tgt = dict(catalog_delete_target or {})
+        kind = str(tgt.get("kind") or "obj")
+        name = str(tgt.get("name") or "").strip()
+        show_catalog_delete_confirm = False
+        catalog_delete_target = None
+        if not name:
+            return False
+        res, err = unregister_catalog_asset(name, kind=kind)
+        if err:
+            last_export_msg = err
+            last_export_msg_t = pygame.time.get_ticks()
+            return False
+        if kind == "npc":
+            if char_def_modal.show and str(char_def_modal.target_name or "") == name:
+                char_def_modal.close()
+        elif obj_def_modal.show and str(obj_def_modal.target_name or "") == name:
+            obj_def_modal.close()
+        if selected_asset == name:
+            selected_asset = None
+        _rebuild_asset_categories()
+        _flow_refresh_entity_list()
+        sidebar_thumb_cache.clear()
+        last_export_msg = f"목록에서 뺌: {name} (파일은 그대로)"
+        last_export_msg_t = pygame.time.get_ticks()
+        return True
 
     def _on_char_def_saved(char_name):
         _flow_refresh_entity_list()
@@ -6501,6 +6754,8 @@ def editor_main():
 
     map_list = list(flow.world_data.keys())
     cur_idx = 0
+    if open_map and open_map in map_list:
+        cur_idx = map_list.index(open_map)
     map_tab_scroll_x = 0  # 상단 맵 탭 가로 스크롤(px)
     map_tab_bar_ui = {}
     # 초기 맵 로드 (세이브 동행/placed 는 에디터 맵에 합치지 않음)
@@ -6535,6 +6790,13 @@ def editor_main():
 
     cam_x = bg_w / 2
     cam_y = bg_h / 2
+    if open_cam:
+        try:
+            _cp = [p.strip() for p in str(open_cam).replace(" ", "").split(",")]
+            cam_x = float(_cp[0])
+            cam_y = float(_cp[1])
+        except (TypeError, ValueError, IndexError):
+            pass
 
     # 키 입력 디버그: 터미널 대신 화면/파일 로그로 확인
     debug_last_key = ""
@@ -6576,6 +6838,23 @@ def editor_main():
     }
     obj_merge_active_field = "name"
     obj_merge_msg = ""
+    show_add_resource_modal = False
+    add_res_fields = {
+        "kind": "obj",
+        "id": "",
+        "title": "",
+        "category": "건축물류",
+        "char_type": "kid",
+        "behavior": "idle",
+        "src": "",
+        "collision": "false",
+        "holdable": "false",
+        "replace": "false",
+    }
+    add_res_active_field = "id"
+    add_res_msg = ""
+    show_catalog_delete_confirm = False
+    catalog_delete_target = None
     box_select_start = None  # (wx, wy) 월드
     box_select_current = None
     multi_drag_leader = None
@@ -6679,6 +6958,28 @@ def editor_main():
     is_presence_dragging = False
     presence_drag_offset = (0, 0)
 
+    if open_event:
+        _zones_open = flow.world_data.get(map_id, {}).get("event_zones") or []
+        _hit = None
+        for _i, _z in enumerate(_zones_open):
+            if isinstance(_z, dict) and str(_z.get("event_id") or "") == open_event:
+                _hit = _i
+                break
+        if _hit is not None:
+            map_tool = "ZONES"
+            _open_zone_config_at(_hit)
+            _zr = (_zones_open[_hit] or {}).get("rect") or []
+            if isinstance(_zr, (list, tuple)) and len(_zr) >= 4:
+                try:
+                    cam_x = float(_zr[0]) + float(_zr[2]) * 0.5
+                    cam_y = float(_zr[1]) + float(_zr[3]) * 0.5
+                except (TypeError, ValueError):
+                    pass
+            print(f"[editor] studio → zone {open_event} idx={_hit}")
+        else:
+            _open_interact_event_in_editor(open_event)
+            print(f"[editor] studio → EVENT {open_event}")
+
 
 
 
@@ -6727,6 +7028,28 @@ def editor_main():
             last_export_msg = "EXPORT FAIL (콘솔·export_log 확인)"
         last_export_msg_t = ts0
 
+    def _open_studio_from_editor():
+        """이야기 스튜디오. 선택 존/이벤트 ID 와 현재 맵을 넘긴다."""
+        if launch_pc_tool is None:
+            print("[editor] studio launch unavailable")
+            return
+        eid = str(current_event_id or "").strip()
+        if not eid and selected_zone_idx is not None:
+            try:
+                _zs = flow.world_data.get(map_id, {}).get("event_zones") or []
+                _z = _zs[int(selected_zone_idx)]
+                eid = str((_z or {}).get("event_id") or "").strip()
+            except (TypeError, ValueError, IndexError):
+                eid = ""
+        args = ["--map", str(map_id or "")]
+        if eid:
+            args.extend(["--select", eid])
+        try:
+            launch_pc_tool("studio.py", args)
+            print(f"[editor] studio {args}")
+        except Exception as e:
+            print(f"[editor] studio launch failed: {e}")
+
     running = True
     baseball_bb_ui = {}
     racing_rc_ui = {}
@@ -6744,8 +7067,9 @@ def editor_main():
         font_settings_btn = pygame.Rect(export_map_btn.x - 84, 10, 76, 38)
         dialog_mgr_btn = pygame.Rect(font_settings_btn.x - 98, 10, 90, 38)
         merge_obj_btn = pygame.Rect(dialog_mgr_btn.x - 84, 10, 76, 38)
+        studio_btn = pygame.Rect(merge_obj_btn.x - 84, 10, 76, 38)
         map_tab_bar_ui = _editor_map_tab_bar_layout(
-            sidebar_w, merge_obj_btn.x, len(map_list), map_tab_scroll_x
+            sidebar_w, studio_btn.x, len(map_list), map_tab_scroll_x
         )
         map_tab_scroll_x = int(map_tab_bar_ui.get("scroll_x") or 0)
         pygame.event.pump()
@@ -6787,6 +7111,10 @@ def editor_main():
                 obj_merge_active=bool(
                     show_obj_merge_modal
                     and obj_merge_active_field in ("name", "category", "type", "layer")
+                ),
+                obj_add_active=bool(
+                    show_add_resource_modal
+                    and add_res_active_field in ("id", "title")
                 ),
             )
         )
@@ -7253,6 +7581,121 @@ def editor_main():
                 if event.type in (pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION, pygame.MOUSEWHEEL):
                     continue
 
+            if show_add_resource_modal:
+                kind = str(add_res_fields.get("kind") or "obj")
+                ui = _editor_add_resource_layout(SCREEN_W, SCREEN_H, kind)
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        show_add_resource_modal = False
+                        continue
+                    if event.key == pygame.K_RETURN:
+                        _submit_add_resource()
+                        continue
+                    if add_res_active_field in ("id", "title"):
+                        if _te_key_store(add_res_fields, add_res_active_field, event):
+                            pass
+                        else:
+                            ch = getattr(event, "unicode", "")
+                            if ch and ch.isprintable() and not (pygame.key.get_mods() & pygame.KMOD_CTRL):
+                                add_res_fields[add_res_active_field] = text_edit.insert(
+                                    str(add_res_fields.get(add_res_active_field) or ""), ch
+                                )
+                        continue
+                    continue
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    pos = event.pos
+                    if ui["save"].collidepoint(pos):
+                        _submit_add_resource()
+                        continue
+                    if ui["cancel"].collidepoint(pos) or not ui["mr"].collidepoint(pos):
+                        show_add_resource_modal = False
+                        continue
+                    if ui["kind_obj"].collidepoint(pos):
+                        add_res_fields["kind"] = "obj"
+                        add_res_active_field = "id"
+                        text_edit.focus(str(add_res_fields.get("id") or ""))
+                        continue
+                    if ui["kind_npc"].collidepoint(pos):
+                        add_res_fields["kind"] = "npc"
+                        add_res_active_field = "id"
+                        text_edit.focus(str(add_res_fields.get("id") or ""))
+                        continue
+                    if ui["file_btn"].collidepoint(pos):
+                        _pick_add_resource_path(folders=False)
+                        continue
+                    if ui["folder_btn"].collidepoint(pos):
+                        _pick_add_resource_path(folders=True)
+                        continue
+                    if ui.get("src") is not None and ui["src"].collidepoint(pos):
+                        _pick_add_resource_path(folders=False)
+                        continue
+                    if ui.get("replace") is not None and ui["replace"].collidepoint(pos):
+                        on = str(add_res_fields.get("replace") or "").lower() in (
+                            "1", "true", "yes", "on",
+                        )
+                        add_res_fields["replace"] = "false" if on else "true"
+                        continue
+                    if ui.get("collision") is not None and ui["collision"].collidepoint(pos):
+                        on = str(add_res_fields.get("collision") or "").lower() in (
+                            "1", "true", "yes", "on",
+                        )
+                        add_res_fields["collision"] = "false" if on else "true"
+                        continue
+                    if ui.get("holdable") is not None and ui["holdable"].collidepoint(pos):
+                        on = str(add_res_fields.get("holdable") or "").lower() in (
+                            "1", "true", "yes", "on",
+                        )
+                        add_res_fields["holdable"] = "false" if on else "true"
+                        continue
+                    if ui.get("category") is not None and ui["category"].collidepoint(pos):
+                        if kind == "npc":
+                            add_res_fields["char_type"] = _editor_cycle_choice(
+                                add_res_fields.get("char_type"), CHAR_ADD_TYPES
+                            )
+                        else:
+                            add_res_fields["category"] = _editor_cycle_choice(
+                                add_res_fields.get("category"), OBJECT_ADD_CATEGORIES
+                            )
+                        continue
+                    if ui.get("behavior") is not None and ui["behavior"].collidepoint(pos):
+                        add_res_fields["behavior"] = _editor_cycle_choice(
+                            add_res_fields.get("behavior"), CHAR_ADD_BEHAVIORS
+                        )
+                        continue
+                    if ui.get("id") is not None and ui["id"].collidepoint(pos):
+                        add_res_active_field = "id"
+                        text_edit.focus(str(add_res_fields.get("id") or ""))
+                        continue
+                    if ui.get("title") is not None and ui["title"].collidepoint(pos):
+                        add_res_active_field = "title"
+                        text_edit.focus(str(add_res_fields.get("title") or ""))
+                        continue
+                    add_res_active_field = None
+                    continue
+                if event.type in (pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION, pygame.MOUSEWHEEL):
+                    continue
+
+            if show_catalog_delete_confirm:
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    show_catalog_delete_confirm = False
+                    catalog_delete_target = None
+                    continue
+                if event.type == pygame.MOUSEBUTTONDOWN:
+                    ex, ey = event.pos
+                    cw, ch = 460, 188
+                    confirm_rect = pygame.Rect(
+                        SCREEN_W // 2 - cw // 2, SCREEN_H // 2 - ch // 2, cw, ch
+                    )
+                    yes_btn = pygame.Rect(confirm_rect.x + 28, confirm_rect.bottom - 48, 160, 36)
+                    no_btn = pygame.Rect(confirm_rect.right - 188, confirm_rect.bottom - 48, 160, 36)
+                    if yes_btn.collidepoint(ex, ey):
+                        _submit_catalog_delete()
+                    elif no_btn.collidepoint(ex, ey) or not confirm_rect.collidepoint(ex, ey):
+                        show_catalog_delete_confirm = False
+                        catalog_delete_target = None
+                    continue
+                continue
+
             if show_multi_delete_confirm:
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     show_multi_delete_confirm = False
@@ -7425,6 +7868,9 @@ def editor_main():
                     obj_layer_active = False
 
             if event.type == pygame.TEXTINPUT:
+                if show_add_resource_modal and add_res_active_field in ("id", "title"):
+                    _te_type_store(add_res_fields, add_res_active_field, event.text)
+                    continue
                 if show_obj_merge_modal and obj_merge_active_field in (
                     "name",
                     "category",
@@ -8752,6 +9198,9 @@ def editor_main():
                                             new_step["zoom"] = float(clamp_entity_def_zoom(zm))
                                         except Exception:
                                             new_step["zoom"] = float(zm)
+                                    hfs = parse_bool(step_fields.get("hide_feet_shadow"))
+                                    if hfs is not None:
+                                        new_step["hide_feet_shadow"] = hfs
                                     if parse_bool(step_fields.get("persist")) is True:
                                         new_step["persist"] = True
                                     trv = parse_bool(step_fields.get("travel"))
@@ -9782,6 +10231,9 @@ def editor_main():
                         active_step_field = None
                         dlg_ed.open_modal(dlg_ed_state, all_events)
                         continue
+                    if studio_btn.collidepoint(mx, my):
+                        _open_studio_from_editor()
+                        continue
                     if merge_obj_btn.collidepoint(mx, my):
                         only_objs = [o for o in selected_nodes if o in objs]
                         if edit_mode == "MAP" and map_tool == "OBJECTS" and only_objs and len(only_objs) == len(selected_nodes):
@@ -10223,9 +10675,12 @@ def editor_main():
                     if edit_mode in ("MAP", "BASEBALL"):
                         _tx = SCREEN_W - right_panel_w
                         _thumb_toggle_rect = pygame.Rect(_tx + 4, 6, right_sidebar_w - 8, 34)
+                        _add_res_btn = _editor_right_add_resource_btn_rect(_tx, right_sidebar_w)
                         if _thumb_toggle_rect.collidepoint(mx, my):
                             editor_smooth_sidebar_thumbs = not editor_smooth_sidebar_thumbs
                             sidebar_thumb_cache.clear()
+                        elif _add_res_btn.collidepoint(mx, my):
+                            _open_add_resource_modal("obj")
                         else:
                             _rt_clk = _editor_right_map_list_top()
                             _vb_clk = _editor_right_sidebar_view_bottom(
@@ -10250,6 +10705,16 @@ def editor_main():
                                     _panel_x, row_y_abs, right_sidebar_w, LINE_H
                                 )
                                 if line["kind"] == "item":
+                                    del_btn = _editor_right_map_del_btn_rect(
+                                        _panel_x, right_sidebar_w, row_y_abs, LINE_H
+                                    )
+                                    if del_btn.collidepoint(mx, my):
+                                        _ask_catalog_delete(
+                                            "npc" if line.get("cat") == "CHAR (NPC)" else "obj",
+                                            line["name"],
+                                        )
+                                        found_asset = None
+                                        break
                                     side_btn = _editor_right_map_side_btn_rect(
                                         _panel_x, right_sidebar_w, row_y_abs, LINE_H
                                     )
@@ -11501,6 +11966,10 @@ def editor_main():
                     editor_smooth_sidebar_thumbs = not editor_smooth_sidebar_thumbs
                     sidebar_thumb_cache.clear()
 
+                if event.key == pygame.K_F6:
+                    _open_studio_from_editor()
+                    continue
+
                 # OBJECTS: H = 선택 오브젝트 스프라이트 숨김↔이름칩 (편집 전용)
                 if (
                     event.key == pygame.K_h
@@ -11535,7 +12004,10 @@ def editor_main():
                         print(f">>> [ERROR] 이벤트 저장 중 오류 발생: {e}")
                 
                 if event.key == pygame.K_ESCAPE:
-                    if show_multi_delete_confirm:
+                    if show_catalog_delete_confirm:
+                        show_catalog_delete_confirm = False
+                        catalog_delete_target = None
+                    elif show_multi_delete_confirm:
                         show_multi_delete_confirm = False
                     elif any_char_modal_open():
                         close_all_char_modals()
@@ -12525,6 +12997,9 @@ def editor_main():
         merge_bg = (70, 75, 45) if merge_enabled else (45, 45, 45)
         merge_bd = (210, 190, 95) if merge_enabled else (95, 95, 95)
         merge_fg = (255, 240, 170) if merge_enabled else (145, 145, 145)
+        pygame.draw.rect(screen, (55, 50, 70), studio_btn, border_radius=5)
+        pygame.draw.rect(screen, (190, 170, 230), studio_btn, 2, border_radius=5)
+        screen.blit(font.render("STUDIO", True, (245, 235, 255)), (studio_btn.x + 6, studio_btn.y + 10))
         pygame.draw.rect(screen, merge_bg, merge_obj_btn, border_radius=5)
         pygame.draw.rect(screen, merge_bd, merge_obj_btn, 2, border_radius=5)
         screen.blit(font.render("MERGE", True, merge_fg), (merge_obj_btn.x + 12, merge_obj_btn.y + 10))
@@ -13030,6 +13505,15 @@ def editor_main():
             )
             _tl = "썸네일: 부드럽게 (F8)" if editor_smooth_sidebar_thumbs else "썸네일: 픽셀 (F8)"
             screen.blit(font.render(_tl, True, (230, 230, 235)), (_rbx + 8, 14))
+            add_res_draw = _editor_right_add_resource_btn_rect(_rbx, right_sidebar_w)
+            pygame.draw.rect(screen, (58, 72, 58), add_res_draw, border_radius=4)
+            pygame.draw.rect(screen, (140, 190, 130), add_res_draw, 1, border_radius=4)
+            screen.blit(
+                font.render("+ 리소스 (캐릭터·오브젝트)", True, (230, 245, 225)),
+                (add_res_draw.x + 8, add_res_draw.y + 5),
+            )
+            if add_res_draw.collidepoint(mx, my):
+                sidebar_list_tooltip = (mx, my, "PNG/폴더를 가져와 object_defs·char_defs 에 등록")
 
             _vb = _editor_right_sidebar_view_bottom(
                 screen_h=SCREEN_H,
@@ -13073,10 +13557,14 @@ def editor_main():
                     color = (0, 255, 0) if selected_asset == item else (200, 200, 200)
                     label_x = tx + _SIDEBAR_THUMB_PX + 5
                     def_w = 48
-                    max_item_w = max(24, SCREEN_W - 8 - label_x - def_w)
+                    del_w = 22
+                    max_item_w = max(24, SCREEN_W - 8 - label_x - def_w - del_w)
                     item_vis, _ic = _editor_truncate_text_to_width(font, item, max_item_w)
                     screen.blit(font.render(item_vis, True, color), (label_x, y_ptr + 4))
                     db = _editor_right_map_side_btn_rect(
+                        _rbx_list, right_sidebar_w, y_ptr, LINE_H
+                    )
+                    xb = _editor_right_map_del_btn_rect(
                         _rbx_list, right_sidebar_w, y_ptr, LINE_H
                     )
                     if cat == "CHAR (NPC)":
@@ -13087,12 +13575,18 @@ def editor_main():
                         pygame.draw.rect(screen, (55, 48, 30), db)
                         pygame.draw.rect(screen, (180, 150, 90), db, 1)
                         screen.blit(font.render("Evt", True, (255, 240, 210)), (db.x + 10, db.y + 2))
+                    pygame.draw.rect(screen, (90, 42, 42), xb, border_radius=3)
+                    pygame.draw.rect(screen, (200, 120, 120), xb, 1, border_radius=3)
+                    screen.blit(font.render("x", True, (255, 220, 220)), (xb.x + 5, xb.y + 2))
                     row_h = max(LINE_H, _SIDEBAR_THUMB_PX)
-                    row_rect = pygame.Rect(tx, y_ptr, right_sidebar_w - 10 - def_w, row_h)
+                    row_rect = pygame.Rect(tx, y_ptr, right_sidebar_w - 10 - def_w - del_w, row_h)
                     if _editor_sidebar_list_tooltip_ok(
-                        show_event_config, show_zone_config, show_bgzone_config, show_step_config, show_multi_delete_confirm
+                        show_event_config, show_zone_config, show_bgzone_config, show_step_config, show_multi_delete_confirm,
+                        show_catalog_delete_confirm,
                     ) and row_rect.collidepoint(mx, my):
                         sidebar_list_tooltip = (mx, my, item)
+                    elif xb.collidepoint(mx, my):
+                        sidebar_list_tooltip = (mx, my, "목록에서 빼기 (이미지 파일은 남음)")
                 y_ptr += LINE_H
 
             _rt_sb = _editor_right_map_list_top()
@@ -13390,7 +13884,7 @@ def editor_main():
         _thumb_st = "smooth" if editor_smooth_sidebar_thumbs else "pixel"
         status_txt = (
             f"[{edit_mode}] MAP: {map_id} | ZOOM: {zoom_level:.1f}x | POS: {int(wx)},{int(wy)}"
-            f" | THUMB:{_thumb_st} (F8)"
+            f" | THUMB:{_thumb_st} (F8) | F6:STUDIO"
         )
         if selected_nodes:
             if len(selected_nodes) == 1:
@@ -13506,6 +14000,120 @@ def editor_main():
             pygame.draw.rect(screen, (70, 55, 55), cancel_btn, border_radius=5)
             pygame.draw.rect(screen, (190, 130, 130), cancel_btn, 1, border_radius=5)
             screen.blit(font.render("취소", True, (255, 230, 230)), (cancel_btn.x + 34, cancel_btn.y + 8))
+
+        if show_add_resource_modal:
+            overlay = pygame.Surface((SCREEN_W, SCREEN_H), pygame.SRCALPHA)
+            overlay.fill((0, 0, 0, 170))
+            screen.blit(overlay, (0, 0))
+            kind = str(add_res_fields.get("kind") or "obj")
+            is_npc = kind == "npc"
+            ui = _editor_add_resource_layout(SCREEN_W, SCREEN_H, kind)
+            mr = ui["mr"]
+            pygame.draw.rect(screen, (28, 30, 36), mr, border_radius=8)
+            pygame.draw.rect(screen, (120, 165, 130), mr, 2, border_radius=8)
+
+            def _tab(rect, label, on):
+                pygame.draw.rect(screen, (70, 110, 80) if on else (42, 44, 50), rect, border_radius=4)
+                pygame.draw.rect(
+                    screen,
+                    (180, 230, 170) if on else (90, 95, 105),
+                    rect,
+                    1,
+                    border_radius=4,
+                )
+                screen.blit(
+                    font.render(label, True, (240, 255, 235) if on else (170, 175, 185)),
+                    (rect.x + 18, rect.y + 5),
+                )
+
+            _tab(ui["kind_obj"], "오브젝트", not is_npc)
+            _tab(ui["kind_npc"], "캐릭터", is_npc)
+
+            def _field(rect, val, active=False, hint=""):
+                pygame.draw.rect(screen, (14, 15, 19), rect)
+                pygame.draw.rect(
+                    screen,
+                    (245, 220, 140) if active else (105, 110, 125),
+                    rect,
+                    1,
+                )
+                vis = str(val or "")
+                ed_txt.blit_field_value(
+                    screen,
+                    font,
+                    vis,
+                    rect,
+                    active=active,
+                    session=text_edit if active else None,
+                    color=(245, 245, 245),
+                )
+
+            def _label(text, rect):
+                screen.blit(font.render(text, True, (220, 225, 235)), (mr.x + 24, rect.y + 5))
+
+            def _checkbox(rect, on, caption):
+                pygame.draw.rect(screen, (14, 15, 19), rect)
+                pygame.draw.rect(screen, (170, 170, 170), rect, 1)
+                if on:
+                    pygame.draw.line(
+                        screen, (255, 235, 120), (rect.x + 4, rect.centery), (rect.x + 9, rect.bottom - 5), 2
+                    )
+                    pygame.draw.line(
+                        screen, (255, 235, 120), (rect.x + 9, rect.bottom - 5), (rect.right - 4, rect.y + 5), 2
+                    )
+                screen.blit(font.render(caption, True, (220, 225, 235)), (rect.right + 8, rect.y + 2))
+
+            def _on(key):
+                return str(add_res_fields.get(key) or "").lower() in ("1", "true", "yes", "on")
+
+            _label("id", ui["id"])
+            _field(ui["id"], add_res_fields.get("id"), add_res_active_field == "id")
+            if is_npc:
+                _label("표시 이름", ui["title"])
+                _field(ui["title"], add_res_fields.get("title"), add_res_active_field == "title")
+                _label("타입", ui["category"])
+                _field(ui["category"], add_res_fields.get("char_type") or "kid")
+                _label("행동", ui["behavior"])
+                _field(ui["behavior"], add_res_fields.get("behavior") or "idle")
+            else:
+                _label("분류", ui["category"])
+                _field(ui["category"], add_res_fields.get("category") or "건축물류")
+            _label("스프라이트", ui["src"])
+            src_vis = str(add_res_fields.get("src") or "")
+            if src_vis:
+                src_vis, _c = _editor_truncate_text_to_width(font, src_vis, ui["src"].w - 10)
+            pygame.draw.rect(screen, (14, 15, 19), ui["src"])
+            pygame.draw.rect(screen, (105, 110, 125), ui["src"], 1)
+            screen.blit(
+                font.render(src_vis or "파일 또는 폴더…", True, (245, 245, 245) if src_vis else (130, 135, 145)),
+                (ui["src"].x + 6, ui["src"].y + 5),
+            )
+            pygame.draw.rect(screen, (55, 75, 100), ui["file_btn"], border_radius=4)
+            pygame.draw.rect(screen, (130, 160, 200), ui["file_btn"], 1, border_radius=4)
+            screen.blit(font.render("파일", True, (220, 230, 255)), (ui["file_btn"].x + 16, ui["file_btn"].y + 5))
+            pygame.draw.rect(screen, (55, 75, 100), ui["folder_btn"], border_radius=4)
+            pygame.draw.rect(screen, (130, 160, 200), ui["folder_btn"], 1, border_radius=4)
+            screen.blit(font.render("폴더", True, (220, 230, 255)), (ui["folder_btn"].x + 14, ui["folder_btn"].y + 5))
+            if not is_npc:
+                _checkbox(ui["collision"], _on("collision"), "충돌")
+                _checkbox(ui["holdable"], _on("holdable"), "들 수 있음")
+            _checkbox(ui["replace"], _on("replace"), "같은 id 덮어쓰기")
+            hint_y = mr.bottom - 82
+            if add_res_msg:
+                screen.blit(font.render(str(add_res_msg), True, (255, 120, 100)), (mr.x + 24, hint_y))
+            else:
+                hint = (
+                    "폴더: idle_left / walk_down 구조. PNG 하나면 서 있는 모습만."
+                    if is_npc
+                    else "PNG 한 장 또는 프레임 폴더. 상호작용·FX는 등록 후 오른쪽 Def."
+                )
+                screen.blit(font.render(hint, True, (145, 155, 170)), (mr.x + 24, hint_y))
+            pygame.draw.rect(screen, (64, 88, 54), ui["save"], border_radius=5)
+            pygame.draw.rect(screen, (140, 200, 120), ui["save"], 1, border_radius=5)
+            screen.blit(font.render("등록", True, (235, 255, 225)), (ui["save"].x + 34, ui["save"].y + 8))
+            pygame.draw.rect(screen, (70, 55, 55), ui["cancel"], border_radius=5)
+            pygame.draw.rect(screen, (190, 130, 130), ui["cancel"], 1, border_radius=5)
+            screen.blit(font.render("취소", True, (255, 230, 230)), (ui["cancel"].x + 34, ui["cancel"].y + 8))
 
 
 
@@ -14116,6 +14724,45 @@ def editor_main():
             pygame.draw.rect(screen, (55, 55, 65), no_btn)
             pygame.draw.rect(screen, (200, 200, 210), no_btn, 1)
             screen.blit(font.render("삭제", True, (255, 255, 255)), (yes_btn.x + 58, yes_btn.y + 10))
+            screen.blit(font.render("취소", True, (255, 255, 255)), (no_btn.x + 58, no_btn.y + 10))
+
+        if show_catalog_delete_confirm:
+            ov = pygame.Surface((SCREEN_W, SCREEN_H), pygame.SRCALPHA)
+            ov.fill((0, 0, 0, 185))
+            screen.blit(ov, (0, 0))
+            cw, ch = 460, 188
+            confirm_rect = pygame.Rect(SCREEN_W // 2 - cw // 2, SCREEN_H // 2 - ch // 2, cw, ch)
+            pygame.draw.rect(screen, (42, 42, 52), confirm_rect)
+            pygame.draw.rect(screen, (230, 160, 120), confirm_rect, 2)
+            tgt = catalog_delete_target or {}
+            nm = str(tgt.get("name") or "")
+            kind = str(tgt.get("kind") or "obj")
+            kind_label = "캐릭터" if kind == "npc" else "오브젝트"
+            nodes = npcs if kind == "npc" else objs
+            placed = sum(1 for n in nodes if getattr(n, "name", None) == nm)
+            screen.blit(
+                title_font.render("목록에서 빼기", True, (255, 255, 240)),
+                (confirm_rect.x + 22, confirm_rect.y + 16),
+            )
+            screen.blit(
+                font.render(f"{kind_label}  {nm}", True, (230, 210, 170)),
+                (confirm_rect.x + 22, confirm_rect.y + 50),
+            )
+            extra = f"이 맵에 {placed}개 놓여 있습니다. " if placed else ""
+            screen.blit(
+                font.render(
+                    f"{extra}defs에서만 뺍니다. 이미지 파일은 남습니다.",
+                    True,
+                    (210, 210, 215),
+                ),
+                (confirm_rect.x + 22, confirm_rect.y + 78),
+            )
+            yes_btn = pygame.Rect(confirm_rect.x + 28, confirm_rect.bottom - 48, 160, 36)
+            no_btn = pygame.Rect(confirm_rect.right - 188, confirm_rect.bottom - 48, 160, 36)
+            pygame.draw.rect(screen, (120, 40, 40), yes_btn)
+            pygame.draw.rect(screen, (55, 55, 65), no_btn)
+            pygame.draw.rect(screen, (200, 200, 210), no_btn, 1)
+            screen.blit(font.render("빼기", True, (255, 255, 255)), (yes_btn.x + 58, yes_btn.y + 10))
             screen.blit(font.render("취소", True, (255, 255, 255)), (no_btn.x + 58, no_btn.y + 10))
 
         if sidebar_list_tooltip:

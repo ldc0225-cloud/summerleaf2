@@ -12,6 +12,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 ZoneHit = Tuple[float, bool, str]  # (carry_px, is_foul, label)
 
+# draw_zone_ellipse_on_surface — 프레임마다 SRCALPHA 할당 방지
+_ZONE_ELLIPSE_FILL_CACHE: Dict[tuple, Any] = {}
+_ZONE_ELLIPSE_FILL_CACHE_MAX = 64
+
 
 def _safe_float(v, default=0.0) -> float:
     try:
@@ -295,7 +299,10 @@ def draw_zone_ellipse_on_surface(
     world_to_xy,
     selected: bool = False,
 ) -> Optional[pygame.Rect]:
-    """월드→서피스 좌표 변환 콜백으로 타원 그리기."""
+    """월드→서피스 좌표 변환 콜백으로 타원 그리기.
+
+    매 프레임 SRCALPHA 할당을 피하기 위해 (크기·색) 키로 fill 서피스를 캐시한다.
+    """
     import pygame
 
     if not zone_uses_ellipse_fallback(o):
@@ -309,8 +316,18 @@ def draw_zone_ellipse_on_surface(
     h = max(2, int(abs(bot_w - top_w)))
     rect = pygame.Rect(left, top, w, h)
     r, g, b, a = zone_color_rgba(o)
-    fill = pygame.Surface((w, h), pygame.SRCALPHA)
-    pygame.draw.ellipse(fill, (r, g, b, a), fill.get_rect())
+    global _ZONE_ELLIPSE_FILL_CACHE
+    key = (int(w), int(h), int(r), int(g), int(b), int(a))
+    fill = _ZONE_ELLIPSE_FILL_CACHE.get(key)
+    if fill is None:
+        fill = pygame.Surface((w, h), pygame.SRCALPHA)
+        pygame.draw.ellipse(fill, (r, g, b, a), fill.get_rect())
+        if len(_ZONE_ELLIPSE_FILL_CACHE) >= _ZONE_ELLIPSE_FILL_CACHE_MAX:
+            try:
+                _ZONE_ELLIPSE_FILL_CACHE.pop(next(iter(_ZONE_ELLIPSE_FILL_CACHE)))
+            except Exception:
+                _ZONE_ELLIPSE_FILL_CACHE.clear()
+        _ZONE_ELLIPSE_FILL_CACHE[key] = fill
     surf.blit(fill, (left, top))
     border = (255, 255, 80) if selected else (max(0, r - 30), max(0, g - 30), max(0, b - 30))
     pygame.draw.ellipse(surf, border, rect, 2 if selected else 1)

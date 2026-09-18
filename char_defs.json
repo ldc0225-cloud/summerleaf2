@@ -259,7 +259,7 @@
     "name": "들꽃요정",
     "interact": {
       "enabled": true,
-      "range": 20.0,
+      "range": 30.0,
       "face_player_on_talk": true,
       "bindings": [
         {

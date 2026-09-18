@@ -418,7 +418,8 @@ def _eval_condition_atom(expr: str, eval_ctx: dict) -> bool:
     key, op, rhs_raw = m.group(1), m.group(2).lower(), m.group(3).strip()
     lhs = eval_ctx.get(key)
     if lhs is None and str(key).startswith("progress_"):
-        lhs = 0
+        # progress_status 는 문장. 없으면 0 이 되면 != "" 가 참이 되어 이어하기 나레이션이 뜬다.
+        lhs = "" if key == "progress_status" else 0
     try:
         if op in ("in", "notin"):
             items = _parse_condition_list(rhs_raw, eval_ctx)
@@ -587,7 +588,8 @@ def evaluate_zone_block_condition(block, eval_ctx: dict) -> bool:
 
 def collect_active_zone_blocks(world_data, map_id, save_data, session_vars=None) -> list:
     """
-    현재 맵에서 block 조건이 참인 event_zones.
+    현재 맵에서 block 조건이 참인 event_zones — 연출 중 통로 봉인 등 순수 충돌.
+    스토리 거절·대사는 존 event_id 이벤트(CONDITION/SAY/MOVE)에 둔다. 예: ev_gotothepond00.
     반환: [{"rect":[x,y,w,h], "say":str, "who":str, "zone_index":int}, ...]
     """
     out = []
@@ -958,7 +960,15 @@ def pick_interact_binding(bindings, eval_ctx: dict, events_catalog: dict):
         eid = str(b.get("event_id") or "").strip()
         inline = binding_has_inline_action(b)
         if eid and eid not in events_catalog:
-            continue
+            story_ok = False
+            try:
+                from story import story_override_events, story_id_known
+
+                story_ok = story_override_events() and story_id_known(eid)
+            except Exception:
+                story_ok = False
+            if not story_ok:
+                continue
         if not eid and not inline:
             continue
         try:
@@ -2433,8 +2443,35 @@ def start_catalog_event(
     map_id=None,
 ) -> bool:
     """events_catalog 에서 ID 로 연출 시작(존/글로벌/상호작용 공통)."""
+    if ev_mgr.active_event:
+        return False
+    try:
+        from story import try_start_story_id
+
+        started = try_start_story_id(
+            ev_mgr,
+            event_id,
+            field_tilt_snapshot=field_tilt_snapshot,
+            is_sync=is_sync,
+            map_id=map_id,
+            player=player,
+            npcs=npcs,
+            objs=objs,
+            reset_zooms=True,
+        )
+        if started is not None:
+            return started
+    except Exception as e:
+        print(f"[Story] start_catalog_event: {e}")
+        try:
+            from story import story_override_events, story_id_known
+
+            if story_override_events() and story_id_known(event_id):
+                return False
+        except Exception:
+            pass
     ev = events_catalog.get(event_id)
-    if not ev or ev_mgr.active_event:
+    if not ev:
         return False
     ev_mgr.reset_entity_event_zooms(player, npcs, objs)
     pos = getattr(player, "pos", None) if player is not None else None
@@ -2543,11 +2580,30 @@ def start_system_event(
     field_tilt_snapshot=None,
 ) -> bool:
     """코드에서 직접 호출하는 시스템 이벤트 (메뉴, 게임오버 등)."""
+    if ev_mgr.active_event:
+        return False
+    try:
+        from story import try_start_story_id
+
+        started = try_start_story_id(
+            ev_mgr,
+            event_id,
+            field_tilt_snapshot=field_tilt_snapshot,
+        )
+        if started is not None:
+            return started
+    except Exception as e:
+        print(f"[Story] start_system_event: {e}")
+        try:
+            from story import story_override_events, story_id_known
+
+            if story_override_events() and story_id_known(event_id):
+                return False
+        except Exception:
+            pass
     ev = events_catalog.get(event_id)
     if not ev:
         print(f"[SystemEvent] unknown id: {event_id}")
-        return False
-    if ev_mgr.active_event:
         return False
     ev_mgr.start_event(ev.get("steps") or [], event_id, ev.get("result"), ev)
     # None이면 복원 안 함(핫키 한 스텝 DEV_CMD 등). 실제 연출 이벤트는 호출부에서 스냅샷을 넘길 것.
@@ -2571,8 +2627,10 @@ def start_system_event(
 #       "travel": true,             # optional — true면 맵 전환 시 플레이어 근처로 동행
 #                                   #   (미지정 시 behavior=follow 이면 자동 travel)
 #
-# save_data["event_followers"]: FOLLOW 동행 전용 목록 (복원 소스). world_data 가 아님.
+# save_data["event_followers"]: 파티 명단 (복원 소스). world_data 가 아님.
 #   [ {"follower":"ally1","leader":"player","dist":40,"speed":1.0}, ... ]
+#   · FOLLOW_START / FOLLOW_STOP 만 이 목록을 바꾼다.
+#   · PLACE·MAP·미니게임 숨김(follow_suppress)은 화면 연출일 뿐 명단을 지우지 않는다.
 #       "sprite_tilt"/"height"/"ysort"/"layer"/"zoom": optional 비주얼
 #         zoom: 스프라이트 배율 (ENTITY_ZOOM_MIN~MAX, 기본 1, 2=두 배)
 #       "entity_fx": optional — 세이브 시점 pulse/tint 등 (ENTITY_FX persist 결과)
@@ -2580,8 +2638,8 @@ def start_system_event(
 #     ...
 #   ]
 #   · persist 없는 PLACE: 기존처럼 런타임 전용(맵 리로드 시 소멸)
-#   · PLACE action:remove: 씬에서 제거 + placed 목록에서도 삭제
-#   · CHANGE persist:true: placed.name 을 to 키로 바꿈 (안 바꾸면 재시작 시 옛 외형으로 복구)
+#   · PLACE action:remove: 씬에서 제거 + placed 에서만 삭제 (event_followers 는 유지)
+#   · CHANGE persist:true: placed.name 을 to 키로 바꿈. 줌·그림자·entity_fx 는 기존 개체 값을 유지
 # ---------------------------------------------------------------------------
 
 
@@ -2761,6 +2819,7 @@ def upsert_placed_entity(
     interval_ms=None,
     visible=None,
     zoom=None,
+    hide_feet_shadow=None,
 ) -> dict:
     """
     PLACE persist / FOLLOW persist 공통 — save_data['placed'] 에 upsert.
@@ -2844,6 +2903,8 @@ def upsert_placed_entity(
                 entry["zoom"] = float(zoom)
             except (TypeError, ValueError):
                 pass
+    if hide_feet_shadow is not None:
+        entry["hide_feet_shadow"] = bool(hide_feet_shadow)
     return entry
 
 
@@ -2948,22 +3009,20 @@ def persist_active_followers_to_save(
     npcs=None,
 ) -> None:
     """
-    활성 FOLLOW 동행을 세이브에 남긴다.
+    활성 FOLLOW 동행을 세이브 메모리에 남긴다. 빈 목록은 무시(FOLLOW_STOP 만 비움).
     - save_data['event_followers']: 누가 따라다니는지 (복원 소스, 좌표 없음)
     - save_data['placed']: travel+follow 만 — 좌표는 로드 시 플레이어 옆으로 재배치
-    world_data.json 에는 쓰지 않는다.
+    world_data.json 에는 쓰지 않는다. 디스크 기록은 책갈피·필드 종료.
     """
     if not isinstance(save_data, dict):
         return
     cleaned = dump_event_followers_list(followers)
     prev = dump_event_followers_list(save_data.get("event_followers"))
-    save_data["event_followers"] = cleaned
+    # 빈 목록으로 persist 하면 미니게임 숨김·연출 PLACE 직후가 파티를 지운다.
+    # 전원 해제는 FOLLOW_STOP → clear_event_followers_from_save 만 쓴다.
     if not cleaned:
-        if prev:
-            clear_event_followers_from_save(
-                save_data, [f.get("follower") for f in prev]
-            )
         return
+    save_data["event_followers"] = cleaned
 
     # 목록에서 빠진 동행(예: fairy1 FOLLOW_STOP 후 ally만 재등록)은
     # event_followers 만 갱신하고 placed travel 잔여를 두면 재시작 때 다시 따라다님.
@@ -3138,6 +3197,20 @@ def build_event_followers_from_save(save_data, map_id=None):
     return build_event_followers_from_placed(save_data, map_id)
 
 
+def followers_for_save(ev_mgr):
+    """
+    디스크·맵 스냅샷에 넘길 파티.
+    런타임이 비어 있으면 None — 기존 event_followers 를 덮지 않음.
+    (follow_suppress 가 _followers 를 비운 채로 종료 저장하는 것 방지)
+    """
+    if ev_mgr is None:
+        return None
+    live = list(getattr(ev_mgr, "_followers", None) or [])
+    if dump_event_followers_list(live):
+        return live
+    return None
+
+
 def restore_event_followers_from_placed(
     ev_mgr, save_data, map_id=None, *, objs=None, npcs=None, player=None
 ) -> None:
@@ -3146,6 +3219,10 @@ def restore_event_followers_from_placed(
         return
     followers = build_event_followers_from_save(save_data, map_id)
     if not followers:
+        # 이벤트 중 MAP: 세이브가 비어도 방금 FOLLOW_START 한 런타임 파티를 지우지 않음.
+        # 필드 로드(이벤트 없음)만 빈 명단 = 혼자.
+        if getattr(ev_mgr, "active_event", None):
+            return
         try:
             ev_mgr._followers = []
         except Exception:
@@ -3271,6 +3348,10 @@ def _snapshot_placed_visual_from_entity(ent, entry: dict) -> None:
             entry.pop("zoom", None)
     except Exception:
         pass
+    if bool(getattr(ent, "_hide_feet_shadow", False)):
+        entry["hide_feet_shadow"] = True
+    else:
+        entry.pop("hide_feet_shadow", None)
     ser_fx = _serialize_entity_fx_for_save(getattr(ent, "entity_fx", None))
     if ser_fx:
         entry["entity_fx"] = ser_fx
@@ -3587,6 +3668,11 @@ def _spawn_one_placed_entity(entry: dict, objs: list, npcs: list, save_data=None
             ent.entity_def_zoom = clamp_entity_def_zoom(entry.get("zoom"))
         except Exception:
             pass
+    if "hide_feet_shadow" in entry:
+        try:
+            ent._hide_feet_shadow = bool(entry.get("hide_feet_shadow"))
+        except Exception:
+            pass
     d = str(entry.get("dir") or "").strip().lower()
     if d in ("left", "right") and hasattr(ent, "direction"):
         ent.direction = d
@@ -3719,6 +3805,8 @@ def merge_save_defaults(save_data: dict, config) -> dict:
         # 본편 부팅 auto(ev_gl_field_boot) 래치. 0이면 FADEIN·exit 등 필수 UI 1회 실행.
         # main() 이 매 실행 시작 시 0으로 리셋한다 (세션당 1회).
         "field_boot_ready": 0,
+        # 파티 명단. FOLLOW_START/STOP 만 갱신. PLACE remove 로 비우지 않음.
+        "event_followers": [],
     }
     for k, v in defaults.items():
         if k not in save_data:
@@ -4209,9 +4297,11 @@ class GameFlow:
         # 매 실행: 0=인트로, 1=데모, 15=캐릭터선택(세이브 없을 때), 2=본편
         # (세이브 없음 — pick_global 시 session_vars={"gamestart": boot_phase} 로만 전달)
         self.boot_phase = 0
+        # studio Jump-to-Game: True 면 디스크 세이브를 쓰지 않는다 (본편 세이브 보호)
+        self.studio_preview = False
         # 세이브 없이 데모 종료 후 캐릭터 선택→본편 스폰 대기
         self.pending_new_game_after_char_select = False
-        # 이벤트 시작 직전 세이브 스냅샷 (중도 종료 시 이벤트 맵으로 덮어쓰지 않음)
+        # 이벤트 중 종료 세이브 가드 (디스크는 마지막 책갈피 유지)
         self._pre_event_save_snapshot = None
         # contact_player: 존 안에 머무는 동안 매 프레임 재발동 방지 (진입 엣지에서만)
         self._zone_player_inside = {}
@@ -4483,15 +4573,17 @@ class GameFlow:
 
     def capture_pre_event_checkpoint(self, map_id=None, player_pos=None):
         """
-        이벤트 시작 직전 상태를 디스크에 고정.
-        이벤트 중 종료·크래시 시 이벤트용 맵이 세이브에 남지 않게 한다.
-        본편(boot_phase==2)에서만 동작. (캐릭터선택 15 등은 온보딩 세이브 오염 방지)
+        이벤트 중 종료 세이브를 막기 위한 메모리 가드만 연다.
+        디스크는 쓰지 않는다 — 마지막 책갈피(RESULT persist) 또는 필드 종료 세이브를 지킨다.
+        본편(boot_phase==2)에서만. (캐릭터선택 15 등은 온보딩 세이브 오염 방지)
         """
         try:
             bp = int(getattr(self, "boot_phase", 0) or 0)
         except (TypeError, ValueError):
             return
         if bp != 2:
+            return
+        if bool(getattr(self, "studio_preview", False)):
             return
         if not isinstance(self.save_data, dict):
             self.save_data = {}
@@ -4503,17 +4595,45 @@ class GameFlow:
                 self.save_data["player_pos"] = [int(player_pos[0]), int(player_pos[1])]
             except (TypeError, ValueError, IndexError):
                 pass
-        snap = copy.deepcopy(self.save_data)
-        self._pre_event_save_snapshot = snap
+        self._pre_event_save_snapshot = True
+        print(
+            "[save] event guard on (disk kept) "
+            f"{self.save_data.get('current_map')} @ {self.save_data.get('player_pos')}"
+        )
+
+    def commit_story_bookmark(self, ev_mgr=None, *, reason=""):
+        """
+        이야기 책갈피: persist RESULT 가 확정된 순간 디스크에 쓴다.
+        이벤트 가드를 무시한다. (컷신 한복판이 아니라 '페이지가 넘어간' 자리)
+        맵·좌표는 이미 save_data 에 있는 값 (MAP 스텝이 메모리 current_map 을 갱신).
+        """
         try:
-            with open(self.save_path, "w", encoding="utf-8") as f:
-                json.dump(snap, f, ensure_ascii=False, indent=4)
+            bp = int(getattr(self, "boot_phase", 0) or 0)
+        except (TypeError, ValueError):
+            bp = 0
+        if bp != 2:
+            return
+        if bool(getattr(self, "studio_preview", False)):
+            return
+        if not isinstance(self.save_data, dict):
+            return
+        live = followers_for_save(ev_mgr if ev_mgr is not None else None)
+        if live:
+            try:
+                persist_active_followers_to_save(
+                    self.save_data,
+                    live,
+                    map_id=str(self.save_data.get("current_map") or ""),
+                )
+            except Exception as e:
+                print(f"[save] bookmark followers failed: {e}")
+        if self._write_save_data_to_disk():
+            why = str(reason or "result").strip() or "result"
             print(
-                "[save] pre-event checkpoint → "
-                f"{snap.get('current_map')} @ {snap.get('player_pos')}"
+                f"[save] story bookmark ({why}) → "
+                f"{self.save_data.get('current_map')} @ {self.save_data.get('player_pos')} "
+                f"party={len(dump_event_followers_list(self.save_data.get('event_followers')))}"
             )
-        except Exception as e:
-            print(f"[save] pre-event checkpoint fail: {e}")
 
     def clear_pre_event_checkpoint(self):
         """최상위 이벤트 정상 종료 시 가드 해제 (이후 종료 세이브는 현재 위치 기록)."""
@@ -4542,9 +4662,12 @@ class GameFlow:
         npcs=None,
         event_followers=None,
     ):
-        # 이벤트 진행 중: 이벤트 맵·연출 좌표로 덮어쓰지 않음 (시작 시 체크포인트 유지)
+        # 이벤트 진행 중: 연출 맵·빈 파티로 덮지 않음. 디스크는 마지막 책갈피 유지.
         if self._pre_event_save_snapshot is not None and not ignore_event_guard:
-            print("[save] skipped — event in progress (pre-event checkpoint kept)")
+            print("[save] skipped — event in progress (last bookmark kept)")
+            return
+        if bool(getattr(self, "studio_preview", False)):
+            print("[save] skipped — studio Jump-to-Game (disk protected)")
             return
         # 미니게임 전용 맵(야구장·서킷 등)은 현재 좌표를 저장하지 않고 exit_map/exit_pos 로 저장.
         try:

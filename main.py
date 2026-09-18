@@ -17,6 +17,7 @@ from flow import (
     merge_fragment_catalog,
     pick_global_auto_event,
     pick_sync_events,
+    start_catalog_event,
     try_start_interact_event,
     resolve_continue_spawn,
     collect_active_zone_block_rects,
@@ -64,6 +65,7 @@ from field_runtime import (
     draw_event_picker,
     install_game_debug_button,
     install_game_options_button,
+    load_display_present_mode_from_save,
     debug_panel_is_open,
     debug_panel_handle,
     draw_debug_panel,
@@ -378,7 +380,12 @@ def _parse_fixed_physical_window():
 
 
 def _sync_display_fit_config(lw, lh, pw, ph):
-    """Android 등: 논리 해상도를 물리 화면에 비율 유지로 맞춘 present/입력 파라미터."""
+    """Android 등: 논리 해상도를 물리 화면에 맞춘 present/입력 파라미터.
+
+    DISPLAY_PRESENT_MODE:
+      fit / smooth — 비율 유지 최대 확대(비정수배 가능). smooth 는 present 시 smoothscale.
+      integer — 기기 해상도 안쪽 최대 정수배. 1배도 못 넣으면 fit 폴백.
+    """
     try:
         lw_i, lh_i = int(lw), int(lh)
         pw_i, ph_i = int(pw), int(ph)
@@ -397,16 +404,40 @@ def _sync_display_fit_config(lw, lh, pw, ph):
     )
     if not use_fit:
         CONFIG["_DISPLAY_FIT_ENABLED"] = False
+        CONFIG["_DISPLAY_PRESENT_SMOOTH"] = False
         return
-    scale = min(pw_i / float(lw_i), ph_i / float(lh_i))
-    sw = max(1, int(round(lw_i * scale)))
-    sh = max(1, int(round(lh_i * scale)))
+    mode = str(CONFIG.get("DISPLAY_PRESENT_MODE", "fit") or "fit").strip().lower()
+    if mode in ("smooth", "부드럽게", "soft"):
+        mode = "smooth"
+    elif mode in ("integer", "int", "정수배", "pixel"):
+        mode = "integer"
+    else:
+        mode = "fit"
+    CONFIG["DISPLAY_PRESENT_MODE"] = mode
+    smooth = mode == "smooth"
+    if mode == "integer":
+        iscale = min(pw_i // lw_i, ph_i // lh_i)
+        if iscale >= 1:
+            sw = int(lw_i * iscale)
+            sh = int(lh_i * iscale)
+            scale = float(iscale)
+        else:
+            # 논리 해상도보다 작은 기기 — 정수배 불가, fit 폴백
+            scale = min(pw_i / float(lw_i), ph_i / float(lh_i))
+            sw = max(1, int(round(lw_i * scale)))
+            sh = max(1, int(round(lh_i * scale)))
+            smooth = False
+    else:
+        scale = min(pw_i / float(lw_i), ph_i / float(lh_i))
+        sw = max(1, int(round(lw_i * scale)))
+        sh = max(1, int(round(lh_i * scale)))
     CONFIG["_DISPLAY_FIT_ENABLED"] = True
     CONFIG["_DISPLAY_FIT_SCALE"] = float(scale)
     CONFIG["_DISPLAY_OFFSET_X"] = int((pw_i - sw) // 2)
     CONFIG["_DISPLAY_OFFSET_Y"] = int((ph_i - sh) // 2)
     CONFIG["_DISPLAY_SCALED_W"] = sw
     CONFIG["_DISPLAY_SCALED_H"] = sh
+    CONFIG["_DISPLAY_PRESENT_SMOOTH"] = bool(smooth)
 
 
 def _embed_phys_to_logical_xy(px, py, *, scale_factor=1):
@@ -484,11 +515,23 @@ def _present_draw_surf_to_screen(screen, draw_surf, *, scale_factor, present_tmp
         if tmp is None or tmp.get_width() != sw or tmp.get_height() != sh:
             tmp = pygame.Surface((sw, sh))
             present_tmp[0] = tmp
+        use_smooth = bool(CONFIG.get("_DISPLAY_PRESENT_SMOOTH", False))
         try:
-            pygame.transform.scale(draw_surf, (sw, sh), tmp)
+            if use_smooth:
+                # 비정수배 확대 시 nearest 의 울퉁불퉁함을 완화
+                pygame.transform.smoothscale(draw_surf, (sw, sh), tmp)
+            else:
+                pygame.transform.scale(draw_surf, (sw, sh), tmp)
         except Exception:
-            tmp = pygame.transform.scale(draw_surf, (sw, sh))
-            present_tmp[0] = tmp
+            try:
+                if use_smooth:
+                    tmp = pygame.transform.smoothscale(draw_surf, (sw, sh))
+                else:
+                    tmp = pygame.transform.scale(draw_surf, (sw, sh))
+                present_tmp[0] = tmp
+            except Exception:
+                tmp = pygame.transform.scale(draw_surf, (sw, sh))
+                present_tmp[0] = tmp
         screen.blit(tmp, (ox, oy))
         return
     try:
@@ -507,6 +550,172 @@ def _present_draw_surf_to_screen(screen, draw_surf, *, scale_factor, present_tmp
         pygame.transform.scale(draw_surf, (pw, ph), screen)
     except Exception:
         screen.blit(pygame.transform.scale(draw_surf, (pw, ph)), (0, 0))
+
+
+def _boot_gate_should_run() -> bool:
+    """Android(또는 BOOT_GATE_FORCE)에서 네이티브 Loading 뒤 시뮬 시작을 막을지."""
+    if bool(CONFIG.get("BOOT_GATE_FORCE", False)):
+        return True
+    if not _is_android_runtime():
+        return False
+    return bool(CONFIG.get("ANDROID_BOOT_GATE_ENABLED", True))
+
+
+def _boot_gate_bg_rgb():
+    raw = CONFIG.get("BOOT_GATE_BG_COLOR", (0, 0, 0))
+    try:
+        if isinstance(raw, str):
+            parts = [int(x.strip()) for x in raw.replace(";", ",").split(",") if x.strip()]
+            if len(parts) >= 3:
+                return (
+                    max(0, min(255, parts[0])),
+                    max(0, min(255, parts[1])),
+                    max(0, min(255, parts[2])),
+                )
+        if isinstance(raw, (list, tuple)) and len(raw) >= 3:
+            return (
+                max(0, min(255, int(raw[0]))),
+                max(0, min(255, int(raw[1]))),
+                max(0, min(255, int(raw[2]))),
+            )
+    except Exception:
+        pass
+    return (0, 0, 0)
+
+
+def _load_boot_gate_splash_surface(lw: int, lh: int):
+    """BOOT_GATE_SPLASH_IMAGE → 논리 해상도 letterbox Surface. 없거나 실패 시 None."""
+    rel = str(CONFIG.get("BOOT_GATE_SPLASH_IMAGE", "") or "").strip()
+    if not rel:
+        return None
+    path = rel
+    try:
+        from android_fix import resolve_asset_path
+
+        path = resolve_asset_path(rel) or rel
+    except Exception:
+        pass
+    if not os.path.isfile(path):
+        # 프로젝트 루트 기준 상대경로
+        try:
+            root = os.path.dirname(os.path.abspath(__file__))
+            cand = os.path.join(root, rel.replace("/", os.sep))
+            if os.path.isfile(cand):
+                path = cand
+        except Exception:
+            pass
+    if not os.path.isfile(path):
+        print(f"[boot_gate] splash image missing: {rel}")
+        return None
+    try:
+        img = pygame.image.load(path).convert()
+    except Exception as e:
+        print(f"[boot_gate] splash load failed: {e}")
+        return None
+    try:
+        iw, ih = int(img.get_width()), int(img.get_height())
+    except Exception:
+        return img
+    if iw <= 0 or ih <= 0:
+        return img
+    scale = min(float(lw) / float(iw), float(lh) / float(ih))
+    tw = max(1, int(round(iw * scale)))
+    th = max(1, int(round(ih * scale)))
+    try:
+        scaled = pygame.transform.smoothscale(img, (tw, th))
+    except Exception:
+        scaled = pygame.transform.scale(img, (tw, th))
+    out = pygame.Surface((int(lw), int(lh)))
+    out.fill(_boot_gate_bg_rgb())
+    out.blit(scaled, ((int(lw) - tw) // 2, (int(lh) - th) // 2))
+    return out
+
+
+def _run_boot_present_gate(screen, draw_surf, *, scale_factor, present_tmp, clock=None):
+    """네이티브 Loading 을 flip 으로 내린 뒤, 인트로 시작 전 짧은 홀드.
+
+    반환: True=게이트 통과(또는 스킵), False=사용자가 종료.
+    """
+    if not _boot_gate_should_run():
+        return True
+    if screen is None or draw_surf is None:
+        return True
+    try:
+        min_flips = int(CONFIG.get("BOOT_GATE_MIN_FLIPS", 3) or 3)
+    except Exception:
+        min_flips = 3
+    min_flips = max(1, min(30, min_flips))
+    try:
+        hold_sec = float(CONFIG.get("BOOT_GATE_HOLD_SEC", 0.4) or 0.4)
+    except Exception:
+        hold_sec = 0.4
+    hold_sec = max(0.0, min(5.0, hold_sec))
+    try:
+        max_wait = float(CONFIG.get("BOOT_GATE_MAX_WAIT_SEC", 8.0) or 8.0)
+    except Exception:
+        max_wait = 8.0
+    max_wait = max(0.5, min(30.0, max_wait))
+
+    try:
+        lw, lh = int(draw_surf.get_width()), int(draw_surf.get_height())
+    except Exception:
+        lw, lh = int(CONFIG.get("WIDTH", 320) or 320), int(CONFIG.get("HEIGHT", 240) or 240)
+    splash = _load_boot_gate_splash_surface(lw, lh)
+    bg = _boot_gate_bg_rgb()
+    t0 = time.time()
+    first_flip_t = None
+    flips = 0
+    print(
+        f"[boot_gate] start android={_is_android_runtime()} "
+        f"min_flips={min_flips} hold={hold_sec}s splash={'yes' if splash is not None else 'no'}"
+    )
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                # Android 백키 매핑이 ESC 인 빌드도 있음 — 게이트 중엔 종료만
+                if _is_android_runtime():
+                    return False
+        try:
+            if splash is not None:
+                draw_surf.blit(splash, (0, 0))
+            else:
+                draw_surf.fill(bg)
+        except Exception:
+            try:
+                draw_surf.fill((0, 0, 0))
+            except Exception:
+                pass
+        try:
+            _present_draw_surf_to_screen(
+                screen, draw_surf, scale_factor=scale_factor, present_tmp=present_tmp
+            )
+            pygame.display.flip()
+            flips += 1
+            if first_flip_t is None:
+                first_flip_t = time.time()
+        except Exception as e:
+            print(f"[boot_gate] present failed: {e}")
+        if clock is not None:
+            try:
+                clock.tick(30)
+            except Exception:
+                pass
+        else:
+            try:
+                pygame.time.wait(16)
+            except Exception:
+                pass
+        now = time.time()
+        if flips >= min_flips and first_flip_t is not None:
+            if (now - first_flip_t) >= hold_sec:
+                break
+        if (now - t0) >= max_wait:
+            print("[boot_gate] max wait reached — releasing")
+            break
+    print(f"[boot_gate] ready flips={flips} elapsed={time.time() - t0:.2f}s")
+    return True
 
 
 def _blit_bg_view_scaled(dst, bg, cam_origin_x, cam_origin_y, zoom):
@@ -975,6 +1184,8 @@ def _is_onboarding_save_blocked(flow, field_activities=None) -> bool:
     bp = _onboarding_boot_phase(flow)
     if bp < 2:
         return True
+    if bool(getattr(flow, "studio_preview", False)):
+        return True
     if bp == _char_select_boot_phase():
         return True
     if bool(getattr(flow, "pending_new_game_after_char_select", False)):
@@ -1002,11 +1213,15 @@ def _save_game_with_activity_anchor(
     이벤트 가드는 호출부(종료 시)에서 이미 걸러진다. 활동 클리어 등 의도적 저장은
     ignore_event_guard 로 디스크에 반영한다.
     objs/npcs 를 넘기면 PLACE persist 엔티티 위치·behavior 도 함께 스냅샷.
-    ev_mgr 를 넘기면 FOLLOW persist 동행 리더·속도도 placed 에 기록.
+    ev_mgr 를 넘기면 FOLLOW 파티 명단도 기록. 런타임이 비면(미니게임 숨김)
+    기존 세이브 명단을 유지한다.
     """
     if _is_onboarding_save_blocked(flow, field_activities):
         print("[save] skipped — onboarding (intro/demo/char_select)")
         return
+    from flow import followers_for_save
+
+    _fol = followers_for_save(ev_mgr)
     ov = None
     try:
         ov = field_activities.get_save_location_override()
@@ -1023,11 +1238,7 @@ def _save_game_with_activity_anchor(
                     ignore_event_guard=True,
                     objs=objs,
                     npcs=npcs,
-                    event_followers=(
-                        list(getattr(ev_mgr, "_followers", None) or [])
-                        if ev_mgr is not None
-                        else None
-                    ),
+                    event_followers=_fol,
                 )
             else:
                 flow.save_game(
@@ -1036,19 +1247,9 @@ def _save_game_with_activity_anchor(
                     ignore_event_guard=True,
                     objs=objs,
                     npcs=npcs,
-                    event_followers=(
-                        list(getattr(ev_mgr, "_followers", None) or [])
-                        if ev_mgr is not None
-                        else None
-                    ),
+                    event_followers=_fol,
                 )
             return
-    _fol = None
-    if ev_mgr is not None:
-        try:
-            _fol = list(getattr(ev_mgr, "_followers", None) or [])
-        except Exception:
-            _fol = None
     flow.save_game(
         map_id,
         player_pos,
@@ -1683,15 +1884,42 @@ def main():
         flow.save_data["field_boot_ready"] = 0
     except Exception:
         pass
+    story_jump_id = ""
+    story_jump_stage = ""
+    try:
+        from story import consume_story_jump_argv, prepare_story_jump
+
+        story_jump_id, story_jump_stage = consume_story_jump_argv() or ("", "")
+        story_jump_id = story_jump_id or ""
+        story_jump_stage = story_jump_stage or ""
+    except Exception:
+        story_jump_id = ""
+        story_jump_stage = ""
+    story_jump_pending = ""
+    if story_jump_id:
+        try:
+            if prepare_story_jump(flow, story_jump_id, stage_id=story_jump_stage):
+                story_jump_pending = story_jump_id
+        except Exception as e:
+            print(f"[StoryJump] prepare failed: {e}")
     print(
         f"[온보딩] launch had_save={had_save_at_launch} "
         f"needs_char_select={needs_char_select_at_launch} "
         f"player_char_selected={flow.save_data.get('player_char_selected')!r} "
         f"mainprogress={flow.save_data.get('mainprogress')}"
+        + (f" story_jump={story_jump_pending}" if story_jump_pending else "")
+        + (f" story_stage={story_jump_stage}" if story_jump_stage else "")
     )
 
     # 매 실행 인트로→데모까지는 START_MAP만; 본편 맵/좌표는 데모 종료 후 스폰 블록에서 적용
-    initial_map_data = {"current_map": CONFIG["START_MAP"]}
+    # Jump-to-Game 은 인트로를 건너뛰고 play_from 맵으로 바로 들어간다.
+    if story_jump_pending:
+        initial_map_data = {
+            "current_map": flow.save_data.get("current_map") or CONFIG["START_MAP"],
+            "player_pos": flow.save_data.get("player_pos"),
+        }
+    else:
+        initial_map_data = {"current_map": CONFIG["START_MAP"]}
     map_id, bg, mask, player, objs, npcs = flow.load_map(save_data=initial_map_data)
 
     # 2. 카메라 및 매니저 설정
@@ -1701,10 +1929,61 @@ def main():
     music_mgr = MusicManager()
     ev_mgr = EventManager(flow, music_mgr=music_mgr)
     ev_mgr.set_fragment_catalog(fragment_catalog)
+
+    def _refresh_display_present():
+        """옵션 화면모드 변경 시 letterbox/정수배 레이아웃 즉시 재계산."""
+        try:
+            _sync_display_fit_config(
+                int(CONFIG.get("WIDTH", 320) or 320),
+                int(CONFIG.get("HEIGHT", 240) or 240),
+                int(physical_w),
+                int(physical_h),
+            )
+        except Exception:
+            pass
+
+    try:
+        ev_mgr.refresh_display_present = _refresh_display_present
+    except Exception:
+        pass
+    try:
+        load_display_present_mode_from_save(ev_mgr)
+    except Exception:
+        pass
     install_game_exit_button(ev_mgr)
     install_game_debug_button(ev_mgr)
     install_game_options_button(ev_mgr)
     _restore_followers_from_save(ev_mgr, flow, map_id, objs=objs, npcs=npcs, player=player)
+    if story_jump_pending:
+        ok = False
+        try:
+            from story import start_story_scene, story_enabled
+
+            if story_enabled():
+                ok = bool(
+                    start_story_scene(
+                        ev_mgr, story_jump_pending, map_id=map_id, player=player
+                    )
+                )
+        except Exception as e:
+            print(f"[StoryJump] story start failed: {e}")
+        if not ok:
+            try:
+                ok = bool(
+                    start_catalog_event(
+                        ev_mgr,
+                        events_catalog,
+                        story_jump_pending,
+                        map_id=map_id,
+                        player=player,
+                        npcs=npcs,
+                        objs=objs,
+                    )
+                )
+            except Exception as e:
+                print(f"[StoryJump] catalog start failed: {e}")
+                ok = False
+        print(f"[StoryJump] start {story_jump_pending} ok={ok}")
 
     def _reload_event_bundles():
         nonlocal raw_events, events_catalog, fragment_catalog
@@ -1712,6 +1991,13 @@ def main():
         events_catalog = merge_event_catalog(raw_events)
         fragment_catalog = merge_call_event_catalog(raw_events)
         ev_mgr.set_fragment_catalog(fragment_catalog)
+        try:
+            from story import reload_story_pack, story_enabled
+
+            if story_enabled():
+                reload_story_pack()
+        except Exception:
+            pass
 
     def _apply_map_field_visuals(target_map_id, *, instant=True):
         nonlocal tilt_current, shear_smoothed
@@ -1752,27 +2038,25 @@ def main():
         pq = getattr(ev_mgr, "pending_sync_queue", None) or []
         while pq:
             sid = pq.pop(0)
-            ev = events_catalog.get(sid)
-            if not ev:
-                continue
-            ev_mgr.reset_entity_event_zooms(player, npcs, objs)
-            ev_mgr.start_event(
-                ev.get("steps") or [],
-                sid,
-                ev.get("result"),
-                ev,
-                is_sync=True,
-                map_id=map_id,
-                player_pos=getattr(player, "pos", None),
-            )
-            ev_mgr.field_tilt_snapshot = (
+            snap = (
                 ui.tilt_bg_demo,
                 float(ui.tilt_target),
                 float(tilt_current),
                 bool(ui.shear_debug_on),
             )
-            player.stop_moving()
-            return True
+            if start_catalog_event(
+                ev_mgr,
+                events_catalog,
+                sid,
+                player,
+                npcs,
+                objs,
+                snap,
+                is_sync=True,
+                map_id=map_id,
+            ):
+                player.stop_moving()
+                return True
         ev_mgr.pending_sync_queue = []
         return False
 
@@ -2485,6 +2769,7 @@ def main():
     swing_ride_mount_frames_left = 0
     swing_ride_mount_start_xy = None
     swing_ride_mount_start_h = 0.0
+    swing_follow_suppress_active = False
     # 정렬은 layer 변경 대신 ysort bias로 처리
 
     # --- 필드 활동 (낚시 등 — activities/ 패키지, 그네와 동일한 request 패턴) ---
@@ -2656,6 +2941,18 @@ def main():
             cam.snap_to(player.pos)
         except Exception:
             pass
+
+    # 네이티브 Loading 스플래시가 내려간 뒤에야 인트로/데모 시뮬 시작
+    # (맵·에셋 로드는 위에서 끝난 상태 — 스플래시 동안 진행되던 WAIT/FADE 방지)
+    if not _run_boot_present_gate(
+        screen,
+        draw_surf,
+        scale_factor=scale_factor,
+        present_tmp=present_scale_tmp,
+        clock=clock,
+    ):
+        _diag_mark("boot_gate_quit")
+        return
 
     running = True
     _diag_mark("loop_ready", "entering while running", announce=True)
@@ -3332,6 +3629,10 @@ def main():
                 field_activities.tick(dt_visual_sec, player, int(pygame.time.get_ticks()), npcs=npcs, objs=objs)
             except Exception:
                 pass
+        try:
+            field_activities.tick_follow_suppress(dt_visual_sec)
+        except Exception:
+            pass
             if not ev_mgr.active_event:
                 try:
                     _cam_fn = getattr(_fa_sess, "poll_camera_command", None)
@@ -3802,14 +4103,14 @@ def main():
             ev_mgr.pending_map_change = None
             # PLACE persist 위치 스냅샷 (떠나기 전) — travel 동행은 load_map 에서 재배치
             try:
-                from flow import snapshot_placed_from_live
+                from flow import followers_for_save, snapshot_placed_from_live
 
                 snapshot_placed_from_live(
                     flow.save_data,
                     map_id,
                     objs,
                     npcs,
-                    event_followers=list(getattr(ev_mgr, "_followers", None) or []),
+                    event_followers=followers_for_save(ev_mgr),
                 )
             except Exception:
                 pass
@@ -4760,6 +5061,33 @@ def main():
             _freeze_field = bool(_ff()) if callable(_ff) else False
         except Exception:
             _freeze_field = False
+        # 야구 등: 허용 NPC만 move (동행·ambient 비용 차단). None=전원.
+        _npc_allow = None
+        try:
+            _al_fn = getattr(field_activities, "field_sim_npc_allowlist", None)
+            if callable(_al_fn):
+                _npc_allow = _al_fn()
+        except Exception:
+            _npc_allow = None
+        if _npc_allow is not None and not isinstance(_npc_allow, (set, frozenset)):
+            try:
+                _npc_allow = set(_npc_allow)
+            except Exception:
+                _npc_allow = None
+        _pause_ambient_ai = False
+        try:
+            _pai = getattr(field_activities, "pauses_ambient_npc_ai", None)
+            _pause_ambient_ai = bool(_pai()) if callable(_pai) else False
+        except Exception:
+            _pause_ambient_ai = False
+        try:
+            _pf = getattr(field_activities, "pauses_event_followers", None)
+            ev_mgr.pause_followers = bool(_pf()) if callable(_pf) else False
+        except Exception:
+            try:
+                ev_mgr.pause_followers = False
+            except Exception:
+                pass
         for _sim_i in range(max(0, int(sim_steps))):
             # event_zones[].block 조건이 참이면 해당 rect 를 벽처럼 취급.
             # 데모·컷신(active_event / boot_phase<2) 중에는 끄기 — FOLLOW·연출 MOVE 가
@@ -4839,6 +5167,8 @@ def main():
                 pass
             elif swing_ride_mode not in ("mount", "ride") and not _talking:
                 for n in npcs:
+                    if _npc_allow is not None and n not in _npc_allow:
+                        continue
                     n.move(mask, objs, npcs)
                 for o in objs:
                     if getattr(o, "path", None):
@@ -4847,10 +5177,12 @@ def main():
                             om(mask, objs, npcs)
             elif swing_ride_mode not in ("mount", "ride") and _talking:
                 for n in npcs:
+                    if _npc_allow is not None and n not in _npc_allow:
+                        continue
                     if getattr(n, "_jump_arc", None) is not None or getattr(n, "_hop_repeat", None):
                         n.move(mask, objs, npcs)
             try:
-                if not _freeze_field:
+                if not _freeze_field and not _pause_ambient_ai:
                     from char_behavior import tick_npc_behaviors
                     tick_npc_behaviors(npcs, player, mask, objs, ev_mgr, map_id)
             except Exception:
@@ -4906,6 +5238,41 @@ def main():
         except Exception:
             pass
         
+        # --- 그네 타기: 접근~하차 동안 동행 NPC 페이드 숨김 (징검다리 follow_suppress 와 동일) ---
+        _swing_minigame = swing_ride_mode in ("approach", "mount", "ride")
+        if _swing_minigame and not swing_follow_suppress_active:
+            try:
+                from activities.follow_suppress import FollowSuppressor
+
+                try:
+                    _swing_fade = float(CONFIG.get("SWING_FOLLOW_FADE_SEC", 0.5) or 0.0)
+                except (TypeError, ValueError):
+                    _swing_fade = 0.5
+                _swing_fs = FollowSuppressor()
+                _swing_fs.begin(
+                    npcs=npcs,
+                    ev_mgr=ev_mgr,
+                    player=player,
+                    fade_sec=_swing_fade,
+                    mask=mask,
+                    map_id=map_id,
+                )
+                field_activities.set_extra_follow_suppress(_swing_fs)
+                swing_follow_suppress_active = True
+            except Exception:
+                pass
+        elif not _swing_minigame and swing_follow_suppress_active:
+            try:
+                field_activities.fadein_extra_follow_suppress(
+                    player=player, mask=mask, map_id=map_id
+                )
+            except Exception:
+                try:
+                    field_activities.set_extra_follow_suppress(None)
+                except Exception:
+                    pass
+            swing_follow_suppress_active = False
+
         # --- 그네 타기 상태 업데이트(데모) ---
         if not ev_mgr.active_event and swing_ride_mode in ("approach", "mount", "ride"):
             seat_xy = _swing_seat_xy()
@@ -5275,24 +5642,24 @@ def main():
                     )
                     if gid:
                         _diag(f"start_global_auto gid={gid}")
-                        ev = events_catalog[gid]
-                        ev_mgr.reset_entity_event_zooms(player, npcs, objs)
-                        ev_mgr.start_event(
-                            ev.get("steps") or [],
-                            gid,
-                            ev.get("result"),
-                            ev,
-                            map_id=map_id,
-                            player_pos=getattr(player, "pos", None),
-                        )
-                        ev_mgr.field_tilt_snapshot = (
+                        snap = (
                             ui.tilt_bg_demo,
                             float(ui.tilt_target),
                             float(tilt_current),
                             bool(ui.shear_debug_on),
                         )
-                        player.stop_moving()
-                        pending_action = None
+                        if start_catalog_event(
+                            ev_mgr,
+                            events_catalog,
+                            gid,
+                            player,
+                            npcs,
+                            objs,
+                            snap,
+                            map_id=map_id,
+                        ):
+                            player.stop_moving()
+                            pending_action = None
                     else:
                         tid = flow.check_zone_trigger(
                             map_id,
@@ -5308,25 +5675,25 @@ def main():
                                 else zone_confirm_click_world
                             ),
                         )
-                        if tid and tid in events_catalog:
-                            ev = events_catalog[tid]
-                            ev_mgr.reset_entity_event_zooms(player, npcs, objs)
-                            ev_mgr.start_event(
-                                ev.get("steps") or [],
-                                tid,
-                                ev.get("result"),
-                                ev,
-                                map_id=map_id,
-                                player_pos=getattr(player, "pos", None),
-                            )
-                            ev_mgr.field_tilt_snapshot = (
+                        if tid:
+                            snap = (
                                 ui.tilt_bg_demo,
                                 float(ui.tilt_target),
                                 float(tilt_current),
                                 bool(ui.shear_debug_on),
                             )
-                            player.stop_moving()
-                            pending_action = None
+                            if start_catalog_event(
+                                ev_mgr,
+                                events_catalog,
+                                tid,
+                                player,
+                                npcs,
+                                objs,
+                                snap,
+                                map_id=map_id,
+                            ):
+                                player.stop_moving()
+                                pending_action = None
 
             pass
 
@@ -7844,7 +8211,8 @@ def main():
 
     # 종료 세이브:
     # - 인트로/데모/캐릭터선택 중: 기존 세이브 유지
-    # - 이벤트 중: 시작 직전 체크포인트 유지 (이벤트용 맵으로 덮지 않음)
+    # - 이벤트 중: 마지막 책갈피 유지 (연출 맵으로 덮지 않음)
+    # - 그 외 필드: 현재 맵·좌표·파티
     _diag_mark(
         "loop_exit",
         f"leaving main loop stop_reason={_diag_stop_reason!r}",
@@ -7853,7 +8221,7 @@ def main():
     if _is_onboarding_save_blocked(flow, field_activities):
         print("[save] skipped — onboarding (intro/demo/char_select)")
     elif getattr(flow, "is_event_save_guarded", lambda: False)():
-        print("[save] skipped — event in progress (pre-event checkpoint kept)")
+        print("[save] skipped — event in progress (last bookmark kept)")
     else:
         _save_game_with_activity_anchor(
             flow, field_activities, map_id, player.pos, objs=objs, npcs=npcs, ev_mgr=ev_mgr

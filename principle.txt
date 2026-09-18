@@ -12,3 +12,10 @@ github.com/ldc0225-cloud/summerleaf2  깃허브 프로젝트 주소야.
 
 외부 미니게임 패키지·단독 데모는 저장소에 두지 않는다. 필드 미니게임은 activities/ 만 쓴다.
 
+미니게임 중 동행 NPC: 이벤트 TUNE으로 숨기지 말 것.
+activities.follow_suppress / BaseFieldActivity.suppresses_event_followers 로 숨김·follow 틱 중지.
+(징검다리·낚시·야구·레이스·황소개구리·그네·앞으로 추가할 활동 공통. char_select만 예외.)
+
+세이브: persist RESULT 가 이야기 책갈피. 이벤트 중 종료는 그 책갈피를 유지.
+파티 명단(event_followers)은 FOLLOW_START / FOLLOW_STOP 만. PLACE remove 로 지우지 말 것.
+

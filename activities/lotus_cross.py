@@ -51,10 +51,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pygame
 
-from char_behavior import normalize_behavior_mode, set_npc_behavior
 from data import BULLFROG_DEFAULTS, CONFIG, LOTUS_CROSS_DEFAULTS
 from engine import get_cached_scaled_sprite
-from field_runtime import fade_alpha_delta
 from .base import BaseFieldActivity, FieldDrawContext
 from .bullfrog import _BullfrogYSortSprite, _load_char_frames, _load_lotus_frames, _placeholder_surf
 
@@ -298,11 +296,8 @@ class LotusCrossActivity(BaseFieldActivity):
 
         self._npcs: list = []
         self._mask = None
-        self._follow_npcs: List[Any] = []
-        self._follow_saved_specs: Dict[int, dict] = {}
-        self._follow_ev_entries: List[dict] = []  # FOLLOW_START(ev_mgr._followers) 일시 해제용
-        self._follow_fade = ""  # "" | "out" | "in"
         self._follow_fade_sec = 0.5
+        self._follow_suppress = None
 
         # 튜토리얼 물방울 (drops_enabled)
         self._drop_fall: List[pygame.Surface] = []
@@ -402,7 +397,6 @@ class LotusCrossActivity(BaseFieldActivity):
             "smooth": True,
             "duration_sec": 0.2,
         }
-        self._begin_follow_fadeout()
         self._begin_enter_jump(start)
         print(
             f"[lotus_cross] begin map={self.map_id} side={self._from_side} "
@@ -465,6 +459,15 @@ class LotusCrossActivity(BaseFieldActivity):
 
     def blocks_zone_confirm(self) -> bool:
         return self.state != ST_QUIT or self._finish_hold > 0.0
+
+    def suppresses_event_followers(self) -> bool:
+        return True
+
+    def follow_suppress_fade_sec(self) -> float:
+        return float(self._follow_fade_sec)
+
+    def follow_suppress_restore_deferred(self) -> bool:
+        return True
 
     def bind_field_lists(self, *, npcs=None, objs=None) -> None:
         if isinstance(npcs, list):
@@ -1233,350 +1236,6 @@ class LotusCrossActivity(BaseFieldActivity):
         except Exception:
             pass
 
-    # ------------------------------------------------------------------ follow NPC fade (옵션 1)
-
-    def _npc_matches_follower_token(self, npc, token: str) -> bool:
-        tok = str(token or "").strip()
-        if not tok or npc is None:
-            return False
-        try:
-            if str(getattr(npc, "name", "") or "").strip() == tok:
-                return True
-            iid = str(getattr(npc, "instance_id", "") or "").strip()
-            if iid and iid == tok:
-                return True
-        except Exception:
-            pass
-        try:
-            from engine import _entity_matches_event_target
-
-            return bool(_entity_matches_event_target(npc, tok))
-        except Exception:
-            return False
-
-    def _collect_follow_npcs(self) -> List[Any]:
-        """behavior_spec follow + FOLLOW_START(ev_mgr._followers) 동행 NPC."""
-        out: List[Any] = []
-        seen: set = set()
-
-        def _add(npc) -> None:
-            if npc is None or npc is self._player_ref:
-                return
-            eid = id(npc)
-            if eid in seen:
-                return
-            seen.add(eid)
-            out.append(npc)
-
-        for npc in list(self._npcs or []):
-            spec = getattr(npc, "behavior_spec", None) or {}
-            if normalize_behavior_mode(spec.get("mode") or "") == "follow":
-                _add(npc)
-
-        ev = self._ev_mgr
-        if ev is not None:
-            for f in list(getattr(ev, "_followers", None) or []):
-                fol_name = str(f.get("follower") or "").strip()
-                if not fol_name:
-                    continue
-                for npc in self._npcs or []:
-                    if self._npc_matches_follower_token(npc, fol_name):
-                        _add(npc)
-                        break
-        return out
-
-    def _pause_ev_mgr_followers(self, npcs: List[Any]) -> None:
-        """징검다리 중 ev_mgr FOLLOW_START 추종 일시 중단(연못 따라옴 방지)."""
-        self._follow_ev_entries = []
-        ev = self._ev_mgr
-        if ev is None or not npcs:
-            return
-        kept: List[dict] = []
-        for f in list(getattr(ev, "_followers", None) or []):
-            fol_name = str(f.get("follower") or "").strip()
-            matched = any(self._npc_matches_follower_token(n, fol_name) for n in npcs)
-            if matched:
-                self._follow_ev_entries.append(dict(f))
-            else:
-                kept.append(f)
-        try:
-            ev._followers = kept
-        except Exception:
-            pass
-
-    def _resume_ev_mgr_followers(self) -> None:
-        ev = self._ev_mgr
-        entries = list(self._follow_ev_entries or [])
-        self._follow_ev_entries = []
-        if ev is None or not entries:
-            return
-        cur = list(getattr(ev, "_followers", None) or [])
-        existing = {str(x.get("follower") or "").strip() for x in cur}
-        for entry in entries:
-            fol = str(entry.get("follower") or "").strip()
-            if fol and fol not in existing:
-                cur.append(dict(entry))
-                existing.add(fol)
-        try:
-            ev._followers = cur
-        except Exception:
-            pass
-
-    def _prepare_follow_npc_for_fade(self, npc) -> None:
-        spec = getattr(npc, "behavior_spec", None) or {}
-        self._follow_saved_specs[id(npc)] = dict(spec) if isinstance(spec, dict) else {}
-        try:
-            set_npc_behavior(npc, "idle")
-        except Exception:
-            pass
-        sm = getattr(npc, "stop_moving", None)
-        if callable(sm):
-            try:
-                sm()
-            except Exception:
-                pass
-        try:
-            npc.path = []
-        except Exception:
-            pass
-        try:
-            npc.alpha = 255
-            npc.is_visible = True
-        except Exception:
-            pass
-
-    def _begin_follow_fadeout(self) -> None:
-        """이벤트박스 진입 — follow NPC 를 idle 로 고정한 뒤 fadeout."""
-        self._follow_npcs = []
-        self._follow_saved_specs = {}
-        self._follow_ev_entries = []
-        self._follow_fade = ""
-        self._follow_npcs = self._collect_follow_npcs()
-        for npc in self._follow_npcs:
-            self._prepare_follow_npc_for_fade(npc)
-        if not self._follow_npcs:
-            return
-        self._pause_ev_mgr_followers(self._follow_npcs)
-        self._follow_fade = "out"
-        print(f"[lotus_cross] follow fadeout n={len(self._follow_npcs)}")
-
-    def _begin_follow_fadein(self) -> None:
-        """exit_pos 착지 — 플레이어 근처로 옮긴 뒤 fadein (PLACE appear 와 같은 alpha)."""
-        if not self._follow_npcs:
-            return
-        if self._follow_fade == "out":
-            self._apply_follow_hidden()
-            self._follow_fade = ""
-        self._place_follow_near_player()
-        for npc in self._follow_npcs:
-            try:
-                npc.is_visible = True
-                npc.alpha = 0
-            except Exception:
-                pass
-            sm = getattr(npc, "stop_moving", None)
-            if callable(sm):
-                try:
-                    sm()
-                except Exception:
-                    pass
-        if self._follow_fade_sec <= 1e-6:
-            self._apply_follow_visible_full()
-            self._restore_follow_behavior()
-            self._follow_fade = ""
-            self._finish_hold = 0.0
-            return
-        self._follow_fade = "in"
-        self._finish_hold = max(self._finish_hold, float(self._follow_fade_sec))
-        print(f"[lotus_cross] follow fadein n={len(self._follow_npcs)}")
-
-    def _apply_follow_hidden(self) -> None:
-        for npc in self._follow_npcs:
-            try:
-                npc.alpha = 0
-                npc.is_visible = False
-            except Exception:
-                pass
-            sm = getattr(npc, "stop_moving", None)
-            if callable(sm):
-                try:
-                    sm()
-                except Exception:
-                    pass
-
-    def _apply_follow_visible_full(self) -> None:
-        for npc in self._follow_npcs:
-            try:
-                npc.alpha = 255
-                npc.is_visible = True
-            except Exception:
-                pass
-
-    def _restore_follow_behavior(self) -> None:
-        for npc in self._follow_npcs:
-            saved = self._follow_saved_specs.get(id(npc))
-            if isinstance(saved, dict) and saved:
-                try:
-                    npc.behavior_spec = dict(saved)
-                    continue
-                except Exception:
-                    pass
-            try:
-                set_npc_behavior(npc, "follow")
-            except Exception:
-                pass
-        self._resume_ev_mgr_followers()
-
-    def _follow_save_data(self):
-        try:
-            flow = getattr(self._ev_mgr, "flow", None) if self._ev_mgr is not None else None
-            sd = getattr(flow, "save_data", None) if flow is not None else None
-        except Exception:
-            return None
-        return sd if isinstance(sd, dict) else None
-
-    def _follow_fallback_pos(self, index: int, px: float, py: float, used) -> List[float]:
-        """placed 에 없는 follow NPC — PLACED_FOLLOW_SPAWN_* 오프셋 + walk 스냅."""
-        try:
-            base_off = float(CONFIG.get("PLACED_FOLLOW_SPAWN_OFFSET_PX", 28) or 28)
-        except (TypeError, ValueError):
-            base_off = 28.0
-        try:
-            spacing = float(CONFIG.get("PLACED_FOLLOW_SPAWN_SPACING_PX", 20) or 20)
-        except (TypeError, ValueError):
-            spacing = 20.0
-        try:
-            min_sep = float(CONFIG.get("PLACED_FOLLOW_SPAWN_MIN_SEP_PX", 14) or 14)
-        except (TypeError, ValueError):
-            min_sep = 14.0
-        try:
-            snap_r = int(CONFIG.get("PLACED_FOLLOW_SPAWN_SNAP_R_PX", 72) or 72)
-        except (TypeError, ValueError):
-            snap_r = 72
-        ox = base_off + index * spacing
-        cands = [
-            (px - ox, py),
-            (px + ox, py),
-            (px, py + ox),
-            (px, py - ox),
-            (px - ox * 0.7, py + ox * 0.7),
-            (px + ox * 0.7, py + ox * 0.7),
-        ]
-        snap_fn = None
-        if self._mask is not None:
-            try:
-                from engine import _snap_to_nearest_walk
-
-                snap_fn = _snap_to_nearest_walk
-            except Exception:
-                snap_fn = None
-
-        def _ok(x, y) -> bool:
-            for ux, uy in used:
-                if math.hypot(x - ux, y - uy) < min_sep:
-                    return False
-            return True
-
-        for cx, cy in cands:
-            x, y = float(cx), float(cy)
-            if snap_fn is not None:
-                sn = snap_fn(self._mask, x, y, max_r=snap_r, step=2)
-                if sn is not None:
-                    x, y = float(sn[0]), float(sn[1])
-            if _ok(x, y):
-                return [x, y]
-        return [px, py]
-
-    def _place_follow_near_player(self) -> None:
-        """prepare_traveling_placed 로 persist 동행 좌표를 강가에 맞추고 라이브 NPC 에 적용."""
-        p = self._player_ref
-        if p is None:
-            return
-        try:
-            px, py = float(p.pos[0]), float(p.pos[1])
-        except Exception:
-            return
-        sd = self._follow_save_data()
-        if sd is not None:
-            try:
-                from flow import prepare_traveling_placed
-
-                prepare_traveling_placed(sd, self.map_id, (px, py), config=CONFIG, mask=self._mask)
-            except Exception:
-                pass
-        used: List[Tuple[float, float]] = []
-        for i, npc in enumerate(self._follow_npcs):
-            pos = None
-            if sd is not None:
-                try:
-                    from flow import find_placed_entry, placed_entry_travels
-
-                    entry = find_placed_entry(sd, str(getattr(npc, "name", "") or ""))
-                    if entry and placed_entry_travels(entry):
-                        raw = entry.get("pos")
-                        if isinstance(raw, (list, tuple)) and len(raw) >= 2:
-                            pos = [float(raw[0]), float(raw[1])]
-                except Exception:
-                    pos = None
-            if pos is None:
-                pos = self._follow_fallback_pos(i, px, py, used)
-            try:
-                npc.pos = [float(pos[0]), float(pos[1])]
-                npc.target = list(npc.pos)
-                npc.path = []
-                if hasattr(npc, "origin_pos"):
-                    npc.origin_pos = list(npc.pos)
-            except Exception:
-                pass
-            used.append((float(pos[0]), float(pos[1])))
-
-    def _tick_follow_fade(self, dt_sec: float) -> None:
-        phase = self._follow_fade
-        if phase not in ("out", "in"):
-            return
-        npcs = [n for n in self._follow_npcs if n is not None]
-        if not npcs:
-            self._follow_fade = ""
-            return
-        sec = max(0.0, float(self._follow_fade_sec))
-        if sec <= 1e-6:
-            if phase == "out":
-                self._apply_follow_hidden()
-            else:
-                self._apply_follow_visible_full()
-                self._restore_follow_behavior()
-                self._finish_hold = 0.0
-            self._follow_fade = ""
-            return
-        delta = fade_alpha_delta(255.0, sec, max(0.0, float(dt_sec)))
-        all_done = True
-        for npc in npcs:
-            try:
-                a = int(getattr(npc, "alpha", 255) or 0)
-            except Exception:
-                a = 255
-            if phase == "out":
-                a = max(0, a - int(round(delta)))
-            else:
-                a = min(255, a + int(round(delta)))
-            try:
-                npc.alpha = a
-            except Exception:
-                pass
-            if phase == "out" and a > 0:
-                all_done = False
-            if phase == "in" and a < 255:
-                all_done = False
-        if not all_done:
-            return
-        if phase == "out":
-            self._apply_follow_hidden()
-        else:
-            self._apply_follow_visible_full()
-            self._restore_follow_behavior()
-            self._finish_hold = 0.0
-        self._follow_fade = ""
-
     def _finish_to_side(self, side: str, *, won: bool, instant: bool) -> None:
         side = "b" if str(side).strip().lower() == "b" else "a"
         self._won = bool(won)
@@ -1612,20 +1271,33 @@ class LotusCrossActivity(BaseFieldActivity):
         self.state = ST_QUIT
         self._finish_hold = 0.0
         self._reset_drop_state()
-        self._begin_follow_fadein()
+        fs = getattr(self, "_follow_suppress", None)
+        if fs is not None:
+            if instant:
+                fs.restore_instant()
+            else:
+                fs.begin_fadein_restore(
+                    player=self._player_ref,
+                    mask=self._mask,
+                    map_id=self.map_id,
+                    on_complete=lambda: setattr(self, "_finish_hold", 0.0),
+                )
+                if self._follow_fade_sec > 1e-6:
+                    self._finish_hold = max(self._finish_hold, float(self._follow_fade_sec))
+        if instant or fs is None:
+            self._finish_hold = 0.0
         print(f"[lotus_cross] finish side={side} won={won} pos={tuple(p.pos) if p else dest}")
 
     # ------------------------------------------------------------------ tick / input
 
     def tick(self, dt_sec: float, player, now_ms: int) -> None:
         if self.state == ST_QUIT:
-            self._tick_follow_fade(dt_sec)
-            # fadein 중에는 _tick_follow_fade 가 끝날 때까지 hold 유지
-            if self._follow_fade != "in":
-                self._finish_hold = max(0.0, self._finish_hold - dt_sec)
+            fs = getattr(self, "_follow_suppress", None)
+            if fs is not None and fs.is_active:
+                return
+            self._finish_hold = max(0.0, self._finish_hold - dt_sec)
             return
         dt = max(0.0, float(dt_sec))
-        self._tick_follow_fade(dt)
         self._tick_leaf_anims(dt)
         self._sync_player_pos(dt)
         if self.state == ST_QUIT:

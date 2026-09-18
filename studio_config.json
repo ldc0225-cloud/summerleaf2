@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "note": "스튜디오 전용. events.json / main.py 는 읽지 않는다. 진행 변수 이름·단계 설명·챕터 묶음만 둔다.",
+  "chapters": [
+    {
+      "id": "ch1_wildflower",
+      "title": "챕터 1 - 들꽃요정",
+      "progress": [
+        "progress_flower1_1",
+        "progress_wateringcan",
+        "progress_flower1_ground",
+        "progress_bullfrog_win"
+      ],
+      "note": "시든 꽃 → 심기 → 물주기 → 요정나타남 → 친구들에게알림 → 연못으로가기 → 황소개구리물리치기"
+    },
+    {
+      "id": "field",
+      "title": "필드·부수",
+      "events": [
+        "ev_jjangpu_bench",
+        "ev_jjangpu_swing",
+        "ev_jjangpu_fishing",
+        "ev_jjangpu_inside",
+        "ev_jjangpu_inside2",
+        "ev_jjangpu_outside",
+        "ev_jjangpu_outside2",
+        "ev_jjangpu_gotothetown",
+        "ev_town_gotothejjangpu",
+        "ev_char_broccoli_a",
+        "ev_char_nachos_a",
+        "ev_baseball_enter",
+        "ev_racing_enter",
+        "ev_jjangpu_test_outside",
+        "ev_jjangpu2_test",
+        "ev_shake_test"
+      ],
+      "note": "문, 벤치, 일상 NPC, 테스트 미니게임 입장"
+    },
+    {
+      "id": "system",
+      "title": "시스템",
+      "events": [
+        "ev_intro_scene",
+        "ev_gl_demo_02",
+        "ev_gl_field_boot",
+        "ev_gl_post_demo_mainprogress_sample"
+      ],
+      "note": "부팅·데모·핫키·미니게임 퇴장. GLOBAL 핫키는 여기로 묶인다."
+    }
+  ],
+  "progress": {
+    "progress_flower1_1": {
+      "label": "들꽃 퀘스트",
+      "note": "세이브 키. 1002·1007 은 세션만(껏다 켜면 되돌아감).",
+      "values": [
+        { "value": 1001, "id": "wilted", "label": "만남 전" },
+        { "value": 1002, "id": "need_plant", "label": "심기 대기", "session": true },
+        { "value": 1003, "id": "planted", "label": "심음" },
+        { "value": 1004, "id": "watered", "label": "물 줌" },
+        { "value": 1005, "id": "fairy_met", "label": "요정 첫 대화" },
+        { "value": 1006, "id": "told_friends", "label": "친구들에게 알림·연못 개방" },
+        { "value": 1007, "id": "seed", "label": "바람꽃 씨앗", "session": true },
+        { "value": 1008, "id": "after_pond", "label": "연못 이후" },
+        { "value": 1009, "id": "unknown_1009", "label": "실내 일반 입장" }
+      ]
+    },
+    "progress_wateringcan": {
+      "label": "물뿌리개",
+      "values": [
+        { "value": 1001, "id": "idle", "label": "땅 위" },
+        { "value": 1002, "id": "holding", "label": "들고 있음" },
+        { "value": 1003, "id": "poured", "label": "물을 준 뒤" }
+      ]
+    },
+    "progress_flower1_ground": {
+      "label": "심기 칸 점유",
+      "values": [
+        { "value": 0, "id": "off", "label": "비움" },
+        { "value": 1, "id": "on", "label": "꽃 있음" }
+      ]
+    },
+    "progress_bullfrog_win": {
+      "label": "황소개구리",
+      "values": [
+        { "value": 0, "id": "none", "label": "미도전" },
+        { "value": 1, "id": "win", "label": "승리" },
+        { "value": 2, "id": "lose", "label": "패배" }
+      ]
+    },
+    "progress_frog_minigame_win": {
+      "label": "연못 개구리 미니게임",
+      "values": [
+        { "value": 0, "id": "none", "label": "미승리" },
+        { "value": 1, "id": "win", "label": "승리" }
+      ]
+    },
+    "progress_talkto": {
+      "label": "지금 말한 꽃",
+      "values": [
+        { "value": 0, "id": "none", "label": "없음" },
+        { "value": "f1", "id": "f1", "label": "꽃 1" },
+        { "value": "f2", "id": "f2", "label": "꽃 2" },
+        { "value": "f3", "id": "f3", "label": "꽃 3" },
+        { "value": "f4", "id": "f4", "label": "꽃 4" },
+        { "value": "f5", "id": "f5", "label": "꽃 5" },
+        { "value": "f6", "id": "f6", "label": "꽃 6" },
+        { "value": "f7", "id": "f7", "label": "꽃 7" }
+      ]
+    }
+  },
+  "events": {}
+}

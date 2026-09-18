@@ -13,6 +13,27 @@ CONFIG = {
     "FULLSCREEN": False,
     # Android: 기기 해상도에 맞춰 640x480 비율 유지 스케일(레터박스). main.py가 런타임에 자동 적용.
     "ANDROID_DISPLAY_FIT": True,
+    # 화면 출력 방식 (옵션 메뉴에서 순환, 세이브 display_present_mode 로 유지)
+    #   fit      = 일반화면 — 4:3 유지하며 기기 최대 크기(비정수배 허용, nearest scale)
+    #   smooth   = 부드럽게 — fit 과 같은 크기이되 smoothscale 로 보정
+    #   integer  = 정수배 — 기기 안쪽 최대 정수배(레터박스). 불가 시 fit 폴백
+    "DISPLAY_PRESENT_MODE": "fit",
+
+    # --- 부트 게이트 (네이티브 Loading 스플래시) ---
+    # SDL/p4a 기본 "Loading…" 은 첫 display.flip 전까지 유지되는데,
+    # 그 전에 이벤트 WAIT/FADE 가 돌아가면 스플래시 뒤에서 게임이 진행된 것처럼 보인다.
+    # Android 에서는 맵 로드 후·메인 루프 전에 flip 으로 스플래시를 내린 뒤
+    # 짧은 홀드가 끝난 다음에야 인트로/데모를 시작한다.
+    "ANDROID_BOOT_GATE_ENABLED": True,   # Android 런타임에서만 기본 적용
+    "BOOT_GATE_FORCE": False,            # True면 PC에서도 동일 게이트(디버그용)
+    "BOOT_GATE_MIN_FLIPS": 3,            # 네이티브 스플래시 내리기용 최소 flip 횟수
+    "BOOT_GATE_HOLD_SEC": 0.4,           # 첫 flip 이후 추가 대기(초)
+    "BOOT_GATE_MAX_WAIT_SEC": 8.0,       # 안전 상한
+    # 게이트 동안 보여줄 이미지(논리 화면에 letterbox). 비우면 단색.
+    # 예: "assets/images/ui/boot_splash.png"
+    "BOOT_GATE_SPLASH_IMAGE": "",
+    "BOOT_GATE_BG_COLOR": (0, 0, 0),
+    # 네이티브 스플래시(빌드 시): buildozer.spec 의 presplash.filename / android.presplash_color
 
 
     # SCREEN 이벤트 스텝은 출력 모드를 바꾸지 않음(hi_res 폐지).
@@ -120,9 +141,8 @@ CONFIG = {
     "INTRO_EVENT_ID": "ev_intro_scene",
     "DEMO_EVENT_ID": "ev_gl_demo_02",
     # 본편 진입 폴백 auto. 다른 auto가 없을 때 FADEIN·exit 등 필수 UI.
-    # events.json condition: field_boot_ready == 0 / priority 후순위(큰 숫자).
+    # events.json: ev_gl_field_boot / field_boot_ready == 0 / priority 후순위.
     # main()이 매 실행 field_boot_ready=0 으로 리셋 → 세션당 1회.
-    "FIELD_BOOT_EVENT_ID": "ev_gl_field_boot",
     "NEW_GAME_SPAWN_MAP": "bg_jjangpu",
     "NEW_GAME_SPAWN_POS": [653, 1360],
     # NPC 접근 시 상호작용·푸쉬버튼 안내. is_visible=false / alpha=0 이면 거리 안이어도 무시.
@@ -223,8 +243,6 @@ CONFIG = {
     "SAY_CAM_AVOID_COVER": True,
     # 대화창 상단(SAY_TEXTBOX_RECT_320.y)보다 이만큼(320 기준 px) 위에 화자(머리)를 유지
     "SAY_CAM_AVOID_PADDING_PX_320": 16,
-    # 발→머리 추정(레거시). 가림 판정은 발 기준을 씀
-    "SAY_CAM_AVOID_HEAD_OFFSET_PX_320": 28,
     # 한 번에 올릴 수 있는 최대량(320 기준 px) — 맵 가장자리에서 과한 패닝 방지
     "SAY_CAM_AVOID_MAX_PX_320": 90,
     # 회피 오프셋 lerp (0~1). 클수록 빨리 따라감
@@ -305,7 +323,7 @@ CONFIG = {
     "SAY_BUBBLE_OFFSET_Y_PX_320": 10,
 
     # --- EMOTE (이벤트 스텝 type: EMOTE, assets/images/ui/{emotion}_0.png …) ---
-    "EMOTE_MAX_FRAMES": 48,
+    # 프레임 상한은 SAY_BUBBLE_MAX_FRAMES 와 동일 경로 사용
     "EMOTE_DEFAULT_FRAME_MS": 120,
     "EMOTE_OFFSET_X_PX_320": 0,
     "EMOTE_OFFSET_Y_PX_320": -4,
@@ -345,7 +363,7 @@ CONFIG = {
     "INTERACT_PROMPT_OFFSET_Y_PX": -28,
     # 디버그: 기존 사각형 대화 UI를 함께 그릴지 여부(main.py)
     "SAY_DEBUG_LEGACY_BOX": False,
-    "ANIM_DELAY": 150, "INTERACT_DIST": 35,
+    "ANIM_DELAY": 150,
     # OBJ_ASSETS path가 name_0.png 형식일 때 연속 프레임 자동 로드 상한 (flower1_0~7 등)
     "OBJ_ANIM_MAX_FRAMES": 64,
 
@@ -386,8 +404,6 @@ CONFIG = {
 
     # --- 틸트/쉬어/캐시(줌과 무관) ---
     "RENDER_TILT_STEP": 0.01,  # 0.005~0.02 권장
-    "RENDER_SCALE_CACHE_MAX": 48,  # 배경/마스크/틸트 스케일 캐시 상한
-
 
     # 배경: 맵 전체 스케일 대신 카메라 뷰만 크롭→스케일(저사양·대형 맵에 유리).
     # 틸트/쉬어(원근 변형)와 결합 시 배경/오브젝트가 어긋나 보일 수 있어 기본값은 원래 방식(전체 배경 스케일)으로 되돌림.
@@ -590,7 +606,6 @@ CONFIG = {
     "SCREEN_FX_RAIN_DENSITY_AREA_DIV": 280.0,
     "SCREEN_FX_RAIN_MAX_DROPS": 320,
     "SCREEN_FX_RAIN_MARGIN_X": 64.0,
-    "SCREEN_FX_RAIN_SPAWN_ABOVE_MUL": 1.25,
     # 깊이감(원경/근경 2겹) — 근경(길고·진하고·빠름) 비율. 나머지는 원경(짧고·흐리고·느림).
     "SCREEN_FX_RAIN_NEAR_RATIO": 0.45,
     # vignette — strength 0~1, size=중앙 밝은 영역(0~1), softness=그라데이션 폭
@@ -630,6 +645,11 @@ CONFIG = {
     "CAMERA_FOLLOW_LERP": 0.1,
 
     "SAVE_FILE": "save_data.json",
+    # 세이브 정책:
+    #   · 디스크는 (1) persist RESULT 책갈피 (2) 이벤트가 아닐 때 종료 저장.
+    #   · 이벤트 중 종료는 마지막 책갈피를 유지 (연출 MAP/PLACE 로 덮지 않음).
+    #   · event_followers 는 FOLLOW_START/STOP 만. PLACE remove·미니게임 숨김은 명단을 안 지움.
+    #   · progress_status 는 이어하기 때 읽어 주는 책갈피 문장.
     # 미니게임 아케이드 기록(야구·레이스). 세이브 초기화와 무관. Android도 cwd(앱 files)에 기록.
     "MINIGAME_RECORDS_FILE": "minigame_records.json",
 
@@ -648,6 +668,15 @@ CONFIG = {
         {"key": "y", "event_id": "ev_hotkey_cloud"},  # 구름 효과
         # e: 이벤트 피커(목록 모달) — GLOBAL_EVENT_HOTKEYS 가 아님. field_runtime EventPicker
     ],
+    # --- 이야기 팩 (stories/) : 사용하지 않음. 소스 오브 트루스는 events.json ---
+    "STORY_DIR": "stories",
+    # False: 런타임·스튜디오·이벤트 피커가 stories/ 를 읽지 않는다.
+    "STORY_ENABLED": False,
+    # False: ID 로 이벤트를 켤 때 events.json 만 쓴다.
+    "STORY_OVERRIDE_EVENTS": False,
+    # Jump-to-Game: studio.py 가 python main.py --story-jump <이벤트id> 로 실행.
+    # 세이브 파일은 덮지 않는다 (flow.studio_preview).
+
     # 필드 플레이 중 E 키 — 등록 이벤트 목록 모달(탭으로 즉시 실행). False면 비활성
     "EVENT_PICKER_HOTKEY_ENABLED": True,
     # EVENT_PICKER_HOTKEY: 피커 토글 키 (한 글자 / F키 / K_*). 기본 e. 터치/마우스는 debug 패널의 이벤트 피커 항목 사용
@@ -750,21 +779,17 @@ CONFIG = {
     "SWING_RIDE_STOP_POWER_EPS": 0.03,    # 이 값 이하 + 일정 시간 유지면 정지로 간주
     "SWING_RIDE_STOP_HOLD_SEC": 0.35,     # 정지 임계 유지 시간(초)
     "SWING_RIDE_MIN_RIDE_SEC": 3.0,       # 탑승 후 최소 유지 시간(자동 하차 방지)
+    # 동행 NPC 숨김/복구 페이드(초). 징검다리 follow_fade_sec 과 같음. 0이면 즉시(뿅).
+    "SWING_FOLLOW_FADE_SEC": 0.5,
     "SWING_CLICK_TO_RIDE_ENABLED": False, # True면 (구 방식) 그네 근처 클릭/키로 바로 탑승. 이벤트존 방식이면 False.
 
-    # --- 그네 점프(드래그) 데모 ---
+    # --- 그네 점프(홀드/릴리즈) ---
     "SWING_JUMP_POWER_THRESH": 0.75,          # 이 이상 파워에서만 점프 구간(화살표) 활성
     "SWING_JUMP_BACK_PEAK_FRAC": 0.88,        # 뒤 정점 판정: depth_n <= -depth_peak_n * frac
-    "SWING_JUMP_FRONT_PEAK_FRAC": 0.70,       # 앞 정점 판정(완화): depth_n >= +depth_peak_n * frac
-    "SWING_JUMP_MIN_DRAG_PX": 18.0,           # 드래그 최소 길이(스크린 px)
-    "SWING_JUMP_DIST_MIN_PX": 24.0,           # 점프 최소 거리(월드 px)
-    "SWING_JUMP_DIST_MAX_PX": 170.0,          # 점프 최대 거리(월드 px)
     "SWING_JUMP_ARROW_FX_DIR": "assets/images/fx/swingjumparrow",  # 화살표 FX 폴더
-    "SWING_JUMP_RELEASE_ANY_FORWARD": True,   # True면 앞 정점 '근처'가 아니라 앞으로 가는 구간이면 릴리즈 허용
     "SWING_JUMP_ARROW_OFFSET_X_PX": 30.0,     # 그네 기준 오른쪽 오프셋(월드 px)
     "SWING_JUMP_ARROW_HEIGHT_PX": 80.0,       # 화살표 길이(스크린 px, 논리)
     "SWING_JUMP_ARROW_SHOW_PEAK_FRAC": 0.82,  # |depth_n| >= depth_peak_n*frac 일 때(최대 진폭 근처) 계속 표시
-    "SWING_JUMP_EASY_MIN_POWER": 0.15,        # 이 이상이면 '짧은 점프'는 거의 항상 발동
     "SWING_JUMP_LEVELS": 10,                  # 거리 등급 개수
     "SWING_JUMP_DIST_MIN_STEP_PX": 12.0,      # 최단 점프(월드 px)
     "SWING_JUMP_DIST_MAX_STEP_PX": 120.0,     # 최장 점프(월드 px)
@@ -808,8 +833,6 @@ CONFIG = {
     "JUMP_HOP_DURATION_MAX_MS": 1800,
     # jump 스프라이트 프레임 간격(ms). 미지정 시 ANIM_DELAY(150) — 연출용으로 더 느리게
     "JUMP_ANIM_DELAY": 280,
-    "JUMP_PATH_MERGE_EPS": 1.6,
-    "JUMP_LAND_GOAL_SNAP_PX": 4.0,
     # 도랑 점프 착지 보정: 착지점에서 진행 방향으로 추가 전진(px) 시도 (walk 위에서만)
     "JUMP_LAND_FORWARD_PX": 8.0,
     "JUMP_LAND_FORWARD_MAX_PX": 18.0,
@@ -911,12 +934,14 @@ CONFIG = {
 
     # 초기값
     "progress_wateringcan":1001,
-    # 화면 아래 진행 안내 문구. RESULT 로 갱신 → OVERLAY_UI text: "{progress_status}" 로 표시.
-    # 재시작 시 ev_gl_field_boot 등에서 같은 템플릿으로 복원. 빈 문자열이면 오버레이 show 스킵.
+    # 화면 아래 진행 안내 문구. persist RESULT 로 갱신 → 이야기 책갈피 문장.
+    # 재시작 시 ev_gl_field_boot 가 비어 있지 않으면 읽어 준 뒤 OVERLAY_UI 로 복원.
+    # 빈 문자열이면 이어하기 나레이션·오버레이 show 스킵.
     "progress_status": "",
     # 들꽃 퀘스트. 1001=첫 만남 전, 1003+=심음(세이브).
     # 1002(here01 표시·심기 대기)는 RESULT session:true 로만 씀 — 세이브에 안 남김.
     # 구 세이브에 1002가 있으면 merge_save_defaults 가 1001로 되돌림.
+    # 이름(wilted/planted/…)은 stories/ch1_wildflower.json stage.values 와 짝.
     "progress_flower1_1": 1001,
     # 심기 칸 점유. here01 중엔 session RESULT 1, 꽃을 심은 뒤에만 세이브 1.
     # 이벤트박스 conditions: { "progress_flower1_ground": 1 } 로 검사.
@@ -927,8 +952,6 @@ CONFIG = {
     # 황소개구리 보스(activities/bullfrog) — 0=미도전, 1=승리, 2=패배(1회 이상)
     "progress_bullfrog_win": 0,
     "progress_fishing_win": 0,
-    "score_frog_trial_best": 0,
-    "score_frog_trial_last": 0,
 
     # --- BGM (assets/musics) ---
     # 곡 목록은 파일 하단 MUSIC_ASSETS. 이벤트 MUSIC_PLAY / SCREEN 의 music 필드 = 그 키.
@@ -938,6 +961,10 @@ CONFIG = {
     "MUSIC_INCLUDE_UNREGISTERED": True,
     # 맵 진입·맵 기본 BGM 복귀 시 페이드인(ms). MusicManager 가 볼륨 보간(SDL fade_ms 의존 X).
     "MUSIC_MAP_FADE_IN_MS": 1800,
+    # 곡 교체·MUSIC_STOP 시 소프트웨어 페이드아웃(ms).
+    # Android 에서 mixer.stop()+즉시 load 하면 무음 갭·로드 실패가 잦아서,
+    # 볼륨을 내린 뒤 load/play 하도록 MusicManager 가 사용한다.
+    "MUSIC_CROSSFADE_OUT_MS": 350,
 }
 
 
@@ -963,6 +990,8 @@ CONFIG = {
 #     PLACE 는 맵에 없으면 타입(frog01)으로 스폰하고 instance_id 를 붙임
 #     PLACE visible:true/false — is_visible 설정(비우면 등장 시 보이게). persist 시 세이브에도 저장
 #     PLACE zoom:0.5~2 (ENTITY_ZOOM) — entity_def_zoom 스프라이트 크기. 맵 objects[].zoom / ZOOM 스텝과 동일 계열
+#     PLACE hide_feet_shadow:true/false — 발밑 타원 그림자. persist 시 세이브에도 저장. TUNE 과 동일 플래그
+#     CHANGE — 기존 개체의 zoom / hide_feet_shadow / entity_fx / 기울기·높이를 새 스프라이트에 유지
 #     TUNE visible 과 같고, PLACE action:remove(맵에서 제거) 와는 다름
 #       (토큰 frog01_1 을 타입명으로 쓰지 않음 — char_defs 키는 frog01)
 #     world_data npcs[].talk — 그 개체만 다른 대사 (에디터: NPC 맵 인스턴스 → 상호작용(대화))
@@ -973,7 +1002,9 @@ CONFIG = {
 #     → 체인(A→B→C)이어도 리더가 움직이면 바로 따라감. dist 는 간격이고 출발 대기가 아님
 #     → speed 는 리더 event_speed_mul 대비 배율(1.0=리더와 같음). 리더가 0.5면 팔로워도 0.5
 #     → 이벤트 종료 후에도 FOLLOW_STOP 전까지 유지 (필드 동행)
+#     → 세이브 파티 명단(event_followers)은 이 스텝과 FOLLOW_STOP 만 변경
 #   FOLLOW_STOP 로 해제 (비우면 전부)
+#   PLACE action:remove 는 화면에서만 지움. 같이 다니는 목록은 지우지 않음.
 #   player 는 엔진이 엔티티로 특별 처리하므로 그대로 둔다.
 #   SAY 문구 {player_name} {player_call} {parent_name} {parent_call}
 #           {ally1_name}…{ally5_name} {ally1_call}…{ally5_call}
@@ -1727,8 +1758,13 @@ BASEBALL_DEFAULTS = {
     "home_run_mask_blue_min": 170,
     "home_run_mask_chroma_max": 130,
     "fielder_chase_speed_mul": 0.7,
-    "fielder_chase_repath_sec": 0.12,
+    # 타구 비행 중 수비 pathfind 재요청 간격(초). 너무 짧으면 Android 과부하.
+    "fielder_chase_repath_sec": 0.28,
     "fielder_chase_radius_px": 220.0,
+    # 동시에 set_new_target 하는 수비 상한(가까운 순). 전원 매 틱 pathfind 방지.
+    "fielder_chase_max": 3,
+    # 공이 이 px 미만으로만 움직이면 재 pathfind 생략(타이머만 리셋).
+    "fielder_chase_repath_ball_move_px": 20.0,
     "fielder_catch_radius_px": 28.0,
     "fielder_catch_max_height_px": 6.0,
     "fielder_catch_hold_sec": 0.4,
@@ -2297,6 +2333,7 @@ LOTUS_CROSS_DEFAULTS = {
     # 이벤트박스→시작타일 거리가 이 값(px) 이하면 점프 없이 스냅 (이미 칸 위)
     "enter_snap_px": 6.0,
     # follow NPC: 이벤트박스 진입 시 fadeout → exit_pos 착지 후 플레이어 근처 fadein (초). 0이면 즉시
+    # 미니게임(activities/*) 시작 시에도 activities.follow_suppress 가 동행 숨김·follow 틱 중지.
     "follow_fade_sec": 0.5,
     # --- 튜토리얼 물방울 (황소개구리 축약, BULLFROG_DEFAULTS 의 drop/falldown 에셋 재사용) ---
     # drops_enabled: true 면 ST_PLAY 중 그림자→낙하 반복 (목숨·점수 없음)

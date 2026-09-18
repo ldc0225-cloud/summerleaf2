@@ -30,12 +30,9 @@
             },
             { "name": "DOOR 짱짱실내", "rect": [543, 1896, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_jjangpu_inside" },
             { "name": "DOOR 짱짱실내2층", "rect": [542, 1822, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_jjangpu_inside2" },
-            { "name": "DOOR 연못가", "rect": [1344, 2416, 16, 144], "trigger": "contact_player", "conditions": {}, "event_id": "ev_gotothepond00", "block": { "var": "progress_flower1_1", "op": "<=", "val": 1006, "say": "너무 멀리 가지는 말자", "who": "player" }
-            },
-            { "name": "BLOCK 이벤트중1", "rect": [1136, 1632, 48, 48], "trigger": "contact_player", "conditions": {}, "event_id": "", "block": { "var": "block02", "op": "==", "val": 1, "say": "아직 할 일이 남았어.", "who": "player" }
-            },
-            { "name": "BLOCK 이벤트중2", "rect": [528, 2448, 16, 96], "trigger": "contact_player", "conditions": {}, "event_id": "", "block": { "var": "block02", "op": "==", "val": 1, "say": "아직 할 일이 남았어.", "who": "player" }
-            },
+            { "name": "DOOR 연못가", "rect": [1344, 2416, 16, 144], "trigger": "contact_player", "conditions": {}, "event_id": "ev_gotothepond00" },
+            { "name": "BLOCK 이벤트중1", "rect": [1136, 1632, 48, 48], "trigger": "contact_player", "conditions": {}, "event_id": "", "block": { "var": "block02", "op": "==", "val": 1 } },
+            { "name": "BLOCK 이벤트중2", "rect": [528, 2448, 16, 96], "trigger": "contact_player", "conditions": {}, "event_id": "", "block": { "var": "block02", "op": "==", "val": 1 } },
             { "name": "EVENT 물뿌리개", "rect": [736, 1920, 32, 32], "trigger": "contact_confirm", "conditions": {}, "event_id": "ev_wateringcan" },
             { "name": "EVENT 요정2", "rect": [1008, 1792, 48, 48], "trigger": "contact_confirm", "conditions": { "when": "progress_flower2_1 >= 1" },
                 "event_id": "ev_flower2_talk"

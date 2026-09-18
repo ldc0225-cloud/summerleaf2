@@ -551,6 +551,20 @@ class BaseballActivity(BaseFieldActivity):
         self._load_landing_mask()
         self._bind_field_objects(params.get("objs"))
         self._bind_field_npcs(params.get("npcs"), params.get("mask"), params.get("objs"))
+        # 동행·기타 NPC: 경로만 끊고 제자리 (allowlist 밖이라 move 도 스킵됨)
+        try:
+            allow = set(self._fielders or [])
+            for n in list(params.get("npcs") or []):
+                if n in allow:
+                    continue
+                try:
+                    n.path = []
+                    n.target = list(n.pos)
+                    n.event_speed_mul = 1.0
+                except Exception:
+                    pass
+        except Exception:
+            pass
         self._npc_name = str(self.field.get("npc_name") or "야구친구")
         self._swings_per_side = int(self.field.get("swings", _cfg("swings", 5)))
         self._pwr_power_sweet_spot_bonus_mul = float(self.field.get("pwr_power_sweet_spot_bonus_mul", _cfg("pwr_power_sweet_spot_bonus_mul", 1.2)))
@@ -794,6 +808,18 @@ class BaseballActivity(BaseFieldActivity):
     def blocks_zone_confirm(self) -> bool:
         return self.state not in (ST_QUIT,)
 
+    def field_sim_npc_allowlist(self):
+        """수비수(필드 NPC)만 move — 동행·기타 ambient 정지."""
+        if self.state == ST_QUIT:
+            return None
+        return set(self._fielders or [])
+
+    def pauses_event_followers(self) -> bool:
+        return self.state != ST_QUIT
+
+    def pauses_ambient_npc_ai(self) -> bool:
+        return self.state != ST_QUIT
+
     def _carry_px_to_meters(self, carry_px: float) -> float:
         ppm = max(0.1, float(getattr(self, "_px_per_meter", _cfg("px_per_meter", 12.39))))
         return max(0.0, float(carry_px)) / ppm
@@ -945,12 +971,31 @@ class BaseballActivity(BaseFieldActivity):
             self._mask_surf = None
 
     def _bind_field_npcs(self, npcs, mask, objs) -> None:
-        """야구장 맵에 배치된 NPC 전원 — 타구 추격용."""
-        self._fielders = list(npcs or [])
+        """야구장 맵 수비 NPC — 동행(follow) 파티는 제외(추격·pathfind 과부하 방지)."""
+        fielders = []
+        for n in list(npcs or []):
+            if n is None:
+                continue
+            try:
+                from char_behavior import _behavior_mode
+
+                if _behavior_mode(n) == "follow":
+                    continue
+            except Exception:
+                pass
+            # event FOLLOW 목록에만 있고 behavior 가 아직 안 붙은 경우
+            try:
+                if bool(getattr(n, "_follow_catching_up", False)):
+                    continue
+            except Exception:
+                pass
+            fielders.append(n)
+        self._fielders = fielders
         self._fielder_home = {}
         self._nav_mask = mask
         self._nav_objs = list(objs or [])
-        self._nav_npcs = list(npcs or [])
+        self._nav_npcs = list(fielders)
+        self._chase_ball_xy = None
         for n in self._fielders:
             try:
                 self._fielder_home[id(n)] = (float(n.pos[0]), float(n.pos[1]))
@@ -966,6 +1011,7 @@ class BaseballActivity(BaseFieldActivity):
         self._catch_hold_t = 0.0
         self._fielder_chase_t = 0.0
         self._catch_release_targets = {}
+        self._chase_ball_xy = None
 
     def _attach_ball_to_catcher(self, catcher) -> None:
         """잡은 NPC 가 공을 들게 — 엔진 held_item(들기) 기능 재사용."""
@@ -1044,7 +1090,27 @@ class BaseballActivity(BaseFieldActivity):
             return
         radius = self._fielder_chase_radius()
         spd = float(_cfg("fielder_chase_speed_mul", 1.35))
-        next_chasers = set()
+        try:
+            max_chasers = int(_cfg("fielder_chase_max", 3) or 3)
+        except Exception:
+            max_chasers = 3
+        max_chasers = max(1, min(12, max_chasers))
+        try:
+            min_ball_move = float(_cfg("fielder_chase_repath_ball_move_px", 20.0) or 20.0)
+        except Exception:
+            min_ball_move = 20.0
+        # 공이 거의 안 움직였으면 경로 재계산 생략(활성 추격자 유지)
+        prev = getattr(self, "_chase_ball_xy", None)
+        if prev is not None:
+            try:
+                if math.hypot(float(gx) - float(prev[0]), float(gy) - float(prev[1])) < min_ball_move:
+                    if self._active_chasers:
+                        return
+            except Exception:
+                pass
+        self._chase_ball_xy = (float(gx), float(gy))
+
+        candidates = []
         for n in self._fielders:
             try:
                 nid = id(n)
@@ -1053,6 +1119,13 @@ class BaseballActivity(BaseFieldActivity):
                 already = nid in self._active_chasers
                 if not already and dist > radius:
                     continue
+                candidates.append((dist, n, px, py, nid, already))
+            except Exception:
+                pass
+        candidates.sort(key=lambda t: (0 if t[5] else 1, t[0]))
+        next_chasers = set()
+        for dist, n, px, py, nid, _already in candidates[:max_chasers]:
+            try:
                 tx, ty = clamp_to_fielder_reachable(
                     float(gx),
                     float(gy),

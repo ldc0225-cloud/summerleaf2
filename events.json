@@ -35,7 +35,7 @@
         "ev_block02": {
             "title": "BLOCK 이벤트중이라서 이동 제한",
             "steps": [
-                { "type": "CONDITION", "condition": "gotothepond00 == 1" },
+                { "type": "CONDITION", "condition": "block02 == 1" },
                 { "type": "SAY", "who": "player", "text": "아직 할 일이 남았어.", "val": 0.0 },
                 { "type": "CONDITION_SKIP" }
             ],
@@ -786,8 +786,8 @@
                 { "type": "WAIT", "val": 2.0 },
                 { "type": "MAP", "target": "bg_jjangpu", "pos": [546, 2160], "dir": "right" },
                 { "type": "PLACE", "target": "player,ally1,ally2,ally3,ally4,ally5", "pos": [546, 2160], "dir": "left", "appear": "fade", "behavior": "idle", "group": "right", "spacing": 15.0 },
-                { "type": "PLACE", "target": "light02", "pos": [546, 2160], "dir": "left" },
-                { "type": "PLACE", "target": "fairy1", "pos": [662, 2147], "dir": "left" },
+                { "type": "PLACE", "target": "light02", "pos": [546, 2160], "dir": "left" },                
+                { "type": "PLACE", "target": "fairy1", "pos": [662, 2147], "dir": "left", "height": 20.0, "behavior": "idle", "visible": true, "zoom": 0.8, "persist": true },
                 { "type": "CARRY", "action": "pick", "holder": "player", "target": "light02", "wait": true },
                 { "type": "ZOOM", "on": true, "duration_sec": 0.0, "strength": 0.8, "target": "fairy1" },
                 { "type": "WAIT", "val": 2.0 },
@@ -803,6 +803,8 @@
                 { "type": "WAIT", "val": 2.0 },
                 { "type": "CAMERA", "mode": "follow_player", "slot": "default", "smooth": true, "duration_sec": 0.5 },
                 { "type": "WAIT", "val": 1.0 },
+                { "type": "RESULT", "progress_flower1_1": 1008 },
+                { "type": "RESULT", "progress_flower1_ground": 1 },
                 { "type": "NOTICE", "name": "짱짱 어드벤처", "text": " 짱짱 어드벤처의 첫번째 챕터가 끝났습니다. \\n 나머지 챕터들도 차근차근 완성 해 보고 싶습니다. \\n 우선 여기까지 게임을 진행 해 주신 \\n 이름 모를 '아마' 여러분. 대단히 감사합니다.^^ \\n 어떤 피드백도 감사히 받겠습니다. \\n 다시 한 번 감사합니다. ", "auto": false }
             ],
             "result": {},
@@ -896,11 +898,15 @@
         },
         "ev_gotothepond00": {
             "title": "DOOR 연못가로",
-            "steps": [ 
+            "steps": [
+                { "type": "CONDITION", "condition": "progress_flower1_1 < 1006" },
+                { "type": "SAY", "who": "player", "text": "너무 멀리 가지는 말자", "val": 0.0 },
+                { "type": "MOVE", "target": "player", "pos": [1280, 2512], "dir": "left" },
+                { "type": "CONDITION_SKIP" },
                 { "type": "CONDITION", "elif": true, "condition": "progress_flower1_1 == 1006" },
                 { "type": "SELECTBOX", "text": "연못으로 갈래?", "name": "", "yes_text": "응!", "no_text": "나중에 갈래" },
                 { "type": "CALL_EVENT", "target": "ev_flower1_5_3" },
-                { "type": "CALL_EVENT", "target": "ev_flower1_5_8" },
+                { "type": "CALL_EVENT", "target": "ev_flower1_5_5_8" },
                 { "type": "CALL_EVENT", "target": "ev_flower1_5_4" },
                 { "type": "END_ROUTE_A" },
                 { "type": "MOVE", "target": "player", "pos": [1280, 2512], "dir": "left" },
@@ -1282,12 +1288,16 @@
             "priority": 20
         },
         "ev_gl_field_boot": {
-            "title": "본편 부팅(페이드인·필수 UI)",
+            "title": "본편 부팅(이어하기 나레이션·페이드인·필수 UI)",
             "steps": [
+                { "type": "CONDITION", "condition": "progress_status != \"\"" },
+                { "type": "SAY", "text": "지난 이야기를 이어서 볼까요?", "show_name": false },
+                { "type": "SAY", "text": "{progress_status}", "show_name": false },
+                { "type": "CONDITION_SKIP" },
                 { "type": "FADEIN", "val": 1.0 },
                 { "type": "CURSOR_VISIBLE", "val": 0, "persist": true },
                 { "type": "GAME_OPTIONS_BUTTON", "val": "1", "persist": "true" },
-                { "type": "GAME_DEBUG_BUTTON", "val": 1, "persist": true },
+                { "type": "GAME_DEBUG_BUTTON", "val": 0, "persist": true },
                 { "type": "OVERLAY_UI", "action": "show", "content": "text", "text": "{progress_status}", "font": "dialog", "size": 12, "color": "255,255,255", "overlay_id": "progress_1", "anchor": "bottom", "mode": "fade", "appear": 0.2, "hold_forever": true, "persist": true }
             ],
             "result": {

@@ -72,6 +72,9 @@ class CharSelectActivity(BaseFieldActivity):
     def blocks_zone_confirm(self) -> bool:
         return True
 
+    def suppresses_event_followers(self) -> bool:
+        return False
+
     def begin(self, player, **params) -> bool:
         from data import CONFIG, apply_player_char_choice, get_playable_kids
 

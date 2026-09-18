@@ -1,5 +1,7 @@
 """오브젝트·캐릭터 타입 정의(JSON) 로드/저장 및 에디터 배치 리스트 헬퍼."""
 import json
+import os
+import shutil
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent
@@ -28,6 +30,27 @@ _PLACED_LIST_CATEGORY_ORDER = [
     "미니게임",
 ]
 
+# 에디터 '리소스 추가'에서 고를 오브젝트 분류. 나머지 키(interact·FX·야구판)는 등록 후 Def 모달.
+OBJECT_ADD_CATEGORIES = [
+    "건축물류",
+    "자연/식물",
+    "가구류",
+    "나무류",
+    "들 수 있는 물건",
+    "타일류",
+    "그네류",
+    "차량류",
+    "UI",
+    "슬롯",
+    "미니게임",
+    "야구장(점수구역)",
+    "야구장(전광판)",
+    "fx효과",
+    "ETC (기타)",
+]
+CHAR_ADD_TYPES = ("kid", "adult", "animal")
+CHAR_ADD_BEHAVIORS = ("idle", "randomwalk")
+
 
 def load_object_defs():
     with open(OBJECT_DEFS_PATH, encoding="utf-8") as f:
@@ -47,6 +70,174 @@ def save_object_defs(data):
 def save_char_defs(data):
     with open(CHAR_DEFS_PATH, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def _safe_asset_id(raw: str) -> str:
+    """object_defs / char_defs 키 · 폴더명. 영문·숫자·_ ·- 만."""
+    s = str(raw or "").strip().replace("\\", "_").replace("/", "_")
+    out = []
+    for ch in s:
+        if ch.isalnum() or ch in ("_", "-"):
+            out.append(ch)
+        elif ch in (" ", "."):
+            out.append("_")
+    return "".join(out).strip("._-")
+
+
+def register_object_from_path(
+    name,
+    src_path,
+    *,
+    category="건축물류",
+    collision=False,
+    is_holdable=False,
+    replace=False,
+):
+    """
+    PNG 파일 또는 프레임 폴더를 assets/images/object 로 복사하고 object_defs 에 최소 항목만 만든다.
+    interact / FX / layer 는 넣지 않는다 — 오른쪽 Def 버튼에서 이어서 편집.
+    """
+    safe = _safe_asset_id(name)
+    if not safe:
+        return None, "id 를 입력하세요. 영문·숫자·밑줄만."
+    src = os.path.abspath(str(src_path or "").strip())
+    if not src or not os.path.exists(src):
+        return None, "PNG 파일 또는 이미지가 든 폴더를 선택하세요."
+    defs = load_object_defs()
+    if safe in defs and not replace:
+        return None, f"이미 있는 오브젝트: {safe}  (덮어쓰기를 켜세요)"
+    dest_dir = _ROOT / "assets" / "images" / "object"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        if os.path.isdir(src):
+            pngs = [f for f in os.listdir(src) if f.lower().endswith(".png")]
+            if not pngs:
+                return None, "폴더에 PNG 가 없습니다."
+            dest = dest_dir / safe
+            if dest.exists():
+                if not replace:
+                    return None, f"폴더가 이미 있습니다: {dest.name}"
+                shutil.rmtree(dest)
+            png_old = dest_dir / f"{safe}.png"
+            if png_old.exists():
+                if not replace:
+                    return None, f"파일이 이미 있습니다: {png_old.name}"
+                png_old.unlink()
+            shutil.copytree(src, dest)
+            rel = f"images/object/{safe}"
+        else:
+            if not src.lower().endswith(".png"):
+                return None, "오브젝트는 PNG 만 받습니다."
+            dest = dest_dir / f"{safe}.png"
+            dest_folder = dest_dir / safe
+            if dest_folder.exists() and dest_folder.is_dir():
+                if not replace:
+                    return None, f"폴더가 이미 있습니다: {safe}"
+                shutil.rmtree(dest_folder)
+            shutil.copy2(src, dest)
+            rel = f"images/object/{safe}.png"
+    except Exception as e:
+        return None, f"파일 복사 실패: {e}"
+    cat = str(category or "건축물류").strip() or "건축물류"
+    defs[safe] = {
+        "path": rel,
+        "collision": bool(collision),
+        "is_holdable": bool(is_holdable),
+        "category": cat,
+    }
+    save_object_defs(defs)
+    reload_entity_defs()
+    return {"name": safe, "kind": "obj", "path": rel}, None
+
+
+def register_character_from_path(
+    name,
+    src_path,
+    *,
+    display_name="",
+    char_type="kid",
+    behavior="idle",
+    replace=False,
+):
+    """
+    캐릭터 폴더(idle_left 등) 또는 단일 PNG 를 assets/images/character/<id> 로 복사.
+    PNG 하나면 idle_left/idle_left.png 로 넣어서 서 있는 모습만 보이게 한다.
+    """
+    safe = _safe_asset_id(name)
+    if not safe:
+        return None, "id 를 입력하세요. 폴더 이름과 같게 (예: summer_k)."
+    src = os.path.abspath(str(src_path or "").strip())
+    if not src or not os.path.exists(src):
+        return None, "캐릭터 폴더 또는 PNG 를 선택하세요."
+    defs = load_char_defs()
+    if safe in defs and not replace:
+        return None, f"이미 있는 캐릭터: {safe}  (덮어쓰기를 켜세요)"
+    dest = _ROOT / "assets" / "images" / "character" / safe
+    try:
+        if os.path.isdir(src):
+            if dest.exists():
+                if not replace:
+                    return None, f"폴더가 이미 있습니다: {safe}"
+                shutil.rmtree(dest)
+            shutil.copytree(src, dest)
+        else:
+            if not src.lower().endswith(".png"):
+                return None, "캐릭터 이미지는 PNG 만 받습니다."
+            idle = dest / "idle_left"
+            if dest.exists() and not replace:
+                return None, f"폴더가 이미 있습니다: {safe}"
+            if dest.exists():
+                shutil.rmtree(dest)
+            idle.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, idle / "idle_left.png")
+    except Exception as e:
+        return None, f"파일 복사 실패: {e}"
+    ctype = str(char_type or "kid").strip().lower()
+    if ctype not in CHAR_ADD_TYPES:
+        ctype = "kid"
+    bmode = str(behavior or "idle").strip().lower()
+    if bmode not in CHAR_ADD_BEHAVIORS:
+        bmode = "idle"
+    dn = str(display_name or "").strip() or safe
+    row = {
+        "type": ctype,
+        "jump_max_gap": 30,
+        "name": dn,
+        "display_name": dn,
+        "interact": {"enabled": False, "range": 48.0, "face_player_on_talk": True},
+        "behavior": {"mode": bmode},
+    }
+    if ctype == "animal":
+        row["mask_nav"] = True
+    defs[safe] = row
+    save_char_defs(defs)
+    reload_entity_defs()
+    return {"name": safe, "kind": "npc", "path": f"images/character/{safe}"}, None
+
+
+def unregister_catalog_asset(name, *, kind="obj"):
+    """
+    object_defs / char_defs 에서만 뺀다. assets 이미지 파일은 지우지 않는다.
+    맵에 이미 놓인 인스턴스도 건드리지 않는다.
+    """
+    safe = str(name or "").strip()
+    if not safe:
+        return None, "id 가 없습니다."
+    is_npc = str(kind) == "npc"
+    if is_npc:
+        defs = load_char_defs()
+        if safe not in defs:
+            return None, f"목록에 없는 캐릭터: {safe}"
+        defs.pop(safe, None)
+        save_char_defs(defs)
+    else:
+        defs = load_object_defs()
+        if safe not in defs:
+            return None, f"목록에 없는 오브젝트: {safe}"
+        defs.pop(safe, None)
+        save_object_defs(defs)
+    reload_entity_defs()
+    return {"name": safe, "kind": "npc" if is_npc else "obj"}, None
 
 
 def get_object_category(name, obj_defs):

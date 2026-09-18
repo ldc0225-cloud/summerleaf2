@@ -362,181 +362,6 @@ def _load_image_cached(path: str):
     return img
 
 
-def draw_swing_prototype(
-    screen,
-    *,
-    cam,
-    cam_draw_x: float,
-    cam_draw_y: float,
-    y_transform=None,
-    x_offset_fn=None,
-    swing_t0_ms: int = 0,
-):
-    """
-    Prototype: height-based 3D pendulum swing drawing.
-    - Moved out of main.py to keep main loop small.
-    - Uses CONFIG for params/resources.
-    """
-    global _SWING_IMG_IDLE, _SWING_IMG_FORWARD, _SWING_IMG_BACK
-    try:
-        p = CONFIG.get("SWING_BASE_XY", [810, 1900]) or [810, 1900]
-        base_x, base_y = float(p[0]), float(p[1])
-        a_h = float(CONFIG.get("SWING_A_HEIGHT", 50.0))
-        b_rest_h = float(CONFIG.get("SWING_B_REST_HEIGHT", 10.0))
-        L = max(1.0, float(a_h) - float(b_rest_h))
-
-        now_ms = pygame.time.get_ticks()
-        tsec = max(0.0, float(now_ms - int(swing_t0_ms)) / 1000.0)
-        try:
-            hz = float(CONFIG.get("SWING_HZ", 0.75))
-        except Exception:
-            hz = 0.75
-        hz = max(0.05, min(3.0, hz))
-        omega = 2.0 * math.pi * float(hz)
-        try:
-            tau = float(CONFIG.get("SWING_DAMP_TAU_SEC", 10.0))
-        except Exception:
-            tau = 10.0
-        tau = max(0.2, min(120.0, tau))
-        try:
-            theta0 = float(CONFIG.get("SWING_THETA0_RAD", 0.85))
-        except Exception:
-            theta0 = 0.85
-        theta0 = max(0.0, min(1.35, theta0))
-
-        theta_amp = float(theta0) * math.exp(-tsec / float(tau))
-        if theta_amp < 1e-3:
-            theta = 0.0
-        else:
-            theta = theta_amp * math.cos(omega * tsec)
-
-        depth = float(L) * math.sin(theta)
-        vdrop = float(L) * max(0.0, math.cos(theta))
-        b_h = float(a_h) - float(vdrop)
-
-        try:
-            fmul = float(CONFIG.get("SWING_DEPTH_TO_Y_FORWARD", 1.0))
-        except Exception:
-            fmul = 1.0
-        try:
-            bmul = float(CONFIG.get("SWING_DEPTH_TO_Y_BACK", 1.0))
-        except Exception:
-            bmul = 1.0
-        fmul = max(0.0, min(3.0, fmul))
-        bmul = max(0.0, min(3.0, bmul))
-        depth_to_y = fmul if depth >= 0.0 else bmul
-        ax_w, ay_w = float(base_x), float(base_y)
-        bx_w, by_w = float(base_x), float(base_y) + float(depth) * float(depth_to_y)
-
-        def _world_to_screen(wx, wy, h_world):
-            sx = (float(wx) - float(cam_draw_x)) * float(cam.current_zoom)
-            sy = (float(wy) - float(cam_draw_y)) * float(cam.current_zoom)
-            if callable(y_transform):
-                sy = float(y_transform(sy))
-            if callable(x_offset_fn):
-                sx = float(sx) + float(x_offset_fn(sy))
-            sy = float(sy) - float(h_world) * float(cam.current_zoom)
-            return sx, sy
-
-        ax_s, ay_s = _world_to_screen(ax_w, ay_w, a_h)
-        bx_s, by_s = _world_to_screen(bx_w, by_w, b_h)
-
-        # shadow on ground (reuse feet shadow if enabled)
-        try:
-            if bool(CONFIG.get("CHARACTER_SHADOW_ENABLED", True)):
-                try:
-                    s_mul = float(CONFIG.get("SWING_SHADOW_SIZE_MUL", 1.0))
-                except Exception:
-                    s_mul = 1.0
-                try:
-                    a_mul = float(CONFIG.get("SWING_SHADOW_ALPHA_MUL", 1.0))
-                except Exception:
-                    a_mul = 1.0
-                s_mul = max(0.15, min(3.0, s_mul))
-                a_mul = max(0.0, min(2.0, a_mul))
-                _blit_feet_shadow(
-                    screen,
-                    float(bx_w),
-                    float(by_w),
-                    float(cam_draw_x),
-                    float(cam_draw_y),
-                    float(cam.current_zoom),
-                    size_scale=float(s_mul),
-                    alpha_scale=float(a_mul),
-                    y_transform=y_transform,
-                    x_offset_fn=x_offset_fn,
-                    entity_scale_mul=1.0,
-                    mode7_ctx=None,
-                )
-        except Exception:
-            pass
-
-        ax_i, ay_i = int(round(ax_s)), int(round(ay_s))
-        bx_i, by_i = int(round(bx_s)), int(round(by_s))
-
-        # ropes: 2 lines, 좌우 약 10px 간격
-        try:
-            rope_gap = float(CONFIG.get("SWING_ROPE_HALF_GAP_PX", 10.0))
-        except Exception:
-            rope_gap = 10.0
-        rope_gap = max(2.0, min(40.0, rope_gap))
-        dx = int(round(rope_gap))
-        col = (255, 0, 0)
-        pygame.draw.line(screen, col, (ax_i - dx, ay_i), (bx_i - dx, by_i), 2)
-        pygame.draw.line(screen, col, (ax_i + dx, ay_i), (bx_i + dx, by_i), 2)
-
-        # load images once
-        if _SWING_IMG_IDLE is None:
-            _SWING_IMG_IDLE = _load_image_cached(str(CONFIG.get("SWING_IMG_IDLE", "assets/images/swing1.png"))) or False
-        if _SWING_IMG_FORWARD is None:
-            _SWING_IMG_FORWARD = _load_image_cached(str(CONFIG.get("SWING_IMG_FORWARD", "assets/images/swing2.png"))) or False
-        if _SWING_IMG_BACK is None:
-            _SWING_IMG_BACK = _load_image_cached(str(CONFIG.get("SWING_IMG_BACK", "assets/images/swing3.png"))) or False
-
-        try:
-            depth_n = float(depth) / float(L)
-        except Exception:
-            depth_n = 0.0
-        try:
-            th_f = float(CONFIG.get("SWING_POSE_THRESH_FORWARD", 0.45))
-        except Exception:
-            th_f = 0.45
-        try:
-            th_b = float(CONFIG.get("SWING_POSE_THRESH_BACK", 0.45))
-        except Exception:
-            th_b = 0.45
-        th_f = max(0.05, min(0.95, th_f))
-        th_b = max(0.05, min(0.95, th_b))
-
-        if depth_n >= th_f and _SWING_IMG_FORWARD:
-            src_img = _SWING_IMG_FORWARD
-        elif depth_n <= -th_b and _SWING_IMG_BACK:
-            src_img = _SWING_IMG_BACK
-        else:
-            src_img = _SWING_IMG_IDLE if _SWING_IMG_IDLE else False
-
-        sz = CONFIG.get("SWING_SPRITE_SIZE", [36, 10]) or [36, 10]
-        try:
-            sw0 = int(sz[0])
-            sh0 = int(sz[1])
-        except Exception:
-            sw0, sh0 = 36, 10
-        sw = max(1, int(round(float(sw0) * float(cam.current_zoom))))
-        sh = max(1, int(round(float(sh0) * float(cam.current_zoom))))
-        left = int(round(float(bx_i) - sw / 2.0))
-        top = int(round(float(by_i) - sh / 2.0))
-        if src_img:
-            img = src_img
-            if img.get_width() != sw or img.get_height() != sh:
-                img = pygame.transform.scale(src_img, (sw, sh))
-            screen.blit(img, (left, top))
-        else:
-            pygame.draw.rect(screen, (200, 200, 255), pygame.Rect(left, top, sw, sh), 1)
-    except Exception:
-        return False
-    return True
-
-
 def _load_anim_dir_cached(dir_path: str):
     """Load frame directory once; returns shared list of Surfaces."""
     d = os.path.normpath(dir_path)
@@ -2996,14 +2821,25 @@ class MusicManager:
     - 곡 종료/전환 페이드아웃(명령 기반)
     - 일시정지/재개
     - 다른 곡 실행 시: 기존 곡이 끝난 뒤 자동 재생(큐)
-    - 재생 중인 곡 끝내기(즉시 stop)
+      ※ 현재 곡이 loop(-1) 이면 영원히 안 끝나므로, 큐 대신 페이드 교체
+    - 재생 중인 곡 끝내기(즉시 stop / 페이드 stop)
+
+    Android 안정성:
+    - mixer.stop() 직후 load 는 무음 갭·로드 실패가 잦음 → 볼륨 페이드아웃 후 load
+    - stop() 직후 current_name 을 비우지 않고, 페이드 완료 때까지 유지
+      (맵 복귀 play_if_changed 가 같은 곡을 다시 끊지 않게)
     """
 
     def __init__(self):
         self.library = _scan_music_library()
         self.current_name = None
         self.current_path = None
+        self._current_loop = False
         self._queued = None  # dict or None: {"name":..., "fade_in_ms":..., "loop":..., "volume":...}
+        # 페이드아웃 후 stop 또는 다른 곡 play
+        # {"action":"stop"|"play", "t0_ms", "dur_ms", "vol0",
+        #  "name","fade_in_ms","loop","volume"}  # play 일 때
+        self._pending = None
         self._paused = False
         self._volume = 1.0  # 최근 의도 볼륨 (뮤트 해제 시 복구)
         self._user_muted = False  # 설정창 "음악 끄고켜기" — 재생은 유지·볼륨만 0
@@ -3038,8 +2874,28 @@ class MusicManager:
     def get_title(self):
         return self.current_name
 
+    def _crossfade_out_ms(self, override=None):
+        if override is not None:
+            try:
+                return max(0, int(override))
+            except Exception:
+                pass
+        try:
+            return max(0, int(CONFIG.get("MUSIC_CROSSFADE_OUT_MS", 350) or 350))
+        except Exception:
+            return 350
+
     def _clear_fade_in(self):
         self._fade_in = None
+
+    def _clear_pending(self):
+        self._pending = None
+
+    def _mixer_busy(self) -> bool:
+        try:
+            return bool(pygame.mixer.music.get_busy())
+        except Exception:
+            return False
 
     def _fade_in_progress_01(self):
         """진행 중 페이드인 비율 0~1. 없으면 None."""
@@ -3079,6 +2935,26 @@ class MusicManager:
         except Exception:
             pass
 
+    def _resolve_track_name(self, name):
+        """라이브러리 키 해석. 없으면 None."""
+        if not name:
+            return None
+        name = str(name).strip()
+        if not name:
+            return None
+        if name not in self.library:
+            self.refresh_library()
+        if name not in self.library:
+            # Android/Windows 빌드에서 한글 파일명이 깨지면 events.json 이름과 library 키가 어긋난다.
+            # 트랙이 1곡뿐이면 그 곡으로 폴백(실기기 logcat에서 확인된 케이스).
+            if len(self.library) == 1:
+                fallback = next(iter(self.library))
+                print(f"[MUSIC] name miss ({name!r}) -> sole track {fallback!r}")
+                return fallback
+            print(f"[MUSIC] unknown track: {name}")
+            return None
+        return name
+
     def _load_and_play(self, name, fade_in_ms=0, loop=False, volume=None):
         path = self.library.get(name)
         if not path:
@@ -3088,6 +2964,7 @@ class MusicManager:
             if not os.path.isfile(path):
                 print(f"[MUSIC] file missing: {path}")
                 return False
+            # 이전 채널이 busy 여도 load 가 교체한다. 하드 stop 은 Android 갭을 키우므로 생략.
             pygame.mixer.music.load(path)
             if volume is not None and volume != "":
                 self._volume = max(0.0, min(1.0, float(volume)))
@@ -3106,22 +2983,95 @@ class MusicManager:
             pygame.mixer.music.play(-1 if loop else 0)
             self.current_name = name
             self.current_path = path
+            self._current_loop = bool(loop)
             self._paused = False
             return True
         except Exception as e:
             print(f"[MUSIC] load/play failed: {name} ({e})")
             return False
 
+    def _begin_fade_out_then(self, action, *, fade_out_ms=None, name=None, fade_in_ms=0, loop=False, volume=None):
+        """재생 중이면 볼륨 페이드아웃 후 stop 또는 다른 곡 play."""
+        action = "play" if action == "play" else "stop"
+        dur = self._crossfade_out_ms(fade_out_ms)
+        busy = self._mixer_busy() and not self._paused
+        if (not busy) or dur <= 0:
+            self._clear_pending()
+            self._clear_fade_in()
+            if action == "stop":
+                try:
+                    pygame.mixer.music.stop()
+                except Exception:
+                    pass
+                self.current_name = None
+                self.current_path = None
+                self._current_loop = False
+                self._paused = False
+                return True
+            return self._load_and_play(name, fade_in_ms=fade_in_ms, loop=loop, volume=volume)
+
+        # 이미 같은 목적의 pending 이면 갱신만
+        vol0 = self._intended_play_volume()
+        self._clear_fade_in()
+        pend = {
+            "action": action,
+            "t0_ms": int(pygame.time.get_ticks()),
+            "dur_ms": int(dur),
+            "vol0": float(vol0),
+        }
+        if action == "play":
+            pend["name"] = name
+            pend["fade_in_ms"] = int(max(0, fade_in_ms or 0))
+            pend["loop"] = bool(loop)
+            pend["volume"] = volume
+        self._pending = pend
+        self._queued = None
+        self._apply_out_volume(vol0)
+        return True
+
     def play_if_changed(self, name, fade_in_ms=400, loop=True, volume=None):
         """같은 곡이 이미 재생 중이면 건드리지 않음. 맵 기본 BGM·이벤트 종료 복귀에 사용."""
+        name = self._resolve_track_name(name)
         if not name:
             return False
+        pend = self._pending
+        # 페이드아웃(stop) 중 같은 곡 복귀 → 중단하고 볼륨 복구
+        if isinstance(pend, dict) and pend.get("action") == "stop" and str(self.current_name or "") == str(name):
+            self._clear_pending()
+            self._paused = False
+            try:
+                if volume is not None and volume != "":
+                    self._volume = max(0.0, min(1.0, float(volume)))
+            except Exception:
+                pass
+            self._clear_fade_in()
+            self._apply_out_volume(float(self._volume))
+            if self._paused:
+                self.resume()
+            return True
+        # 다른 곡으로 전환 예약 중인데 맵 기본이 다시 같은 곡이면 전환 취소
+        if (
+            isinstance(pend, dict)
+            and pend.get("action") == "play"
+            and str(pend.get("name") or "") == str(name)
+        ):
+            return True
+        if (
+            isinstance(pend, dict)
+            and pend.get("action") == "play"
+            and str(self.current_name or "") == str(name)
+            and str(pend.get("name") or "") != str(name)
+        ):
+            self._clear_pending()
+            self._clear_fade_in()
+            self._apply_out_volume(float(self._volume))
+            return True
         try:
             same = str(self.current_name or "") == str(name)
             busy = bool(pygame.mixer.music.get_busy()) and not self._paused
         except Exception:
             same, busy = False, False
-        if same and busy:
+        if same and busy and not isinstance(pend, dict):
             return True
         if same and self._paused:
             self.resume()
@@ -3137,60 +3087,61 @@ class MusicManager:
     def play(self, name, fade_in_ms=0, loop=False, volume=None, queue_after_current=True):
         """
         - queue_after_current=True: 지금 곡이 재생 중이면 끝난 뒤 재생
-        - queue_after_current=False: 즉시 교체(기존 곡은 stop 후 새 곡 시작)
+          (단, 현재 곡이 loop 이면 끝나지 않으므로 페이드 교체로 승격)
+        - queue_after_current=False: 페이드아웃 후 교체(하드 stop 지양)
         """
+        name = self._resolve_track_name(name)
         if not name:
             return False
-        if name not in self.library:
-            # 라이브러리 갱신 후 재시도
-            self.refresh_library()
-        if name not in self.library:
-            # Android/Windows 빌드에서 한글 파일명이 깨지면 events.json 이름과 library 키가 어긋난다.
-            # 트랙이 1곡뿐이면 그 곡으로 폴백(실기기 logcat에서 확인된 케이스).
-            if len(self.library) == 1:
-                fallback = next(iter(self.library))
-                print(f"[MUSIC] name miss ({name!r}) -> sole track {fallback!r}")
-                name = fallback
-            else:
-                print(f"[MUSIC] unknown track: {name}")
-                return False
-        try:
-            busy = bool(pygame.mixer.music.get_busy())
-        except Exception:
-            busy = False
-        if busy and queue_after_current:
-            self._queued = {
-                "name": name,
-                "fade_in_ms": int(max(0, fade_in_ms or 0)),
-                "loop": bool(loop),
-                "volume": volume,
-            }
+        busy = self._mixer_busy()
+        same = str(self.current_name or "") == str(name)
+
+        # 이미 목표 곡 재생 중이면 유지
+        if same and busy and not self._paused and self._pending is None:
             return True
-        if busy and not queue_after_current:
-            try:
-                pygame.mixer.music.stop()
-            except Exception:
-                pass
-        return self._load_and_play(name, fade_in_ms=fade_in_ms, loop=loop, volume=volume)
+        if same and self._paused and self._pending is None:
+            self.resume()
+            return True
+
+        if busy and queue_after_current:
+            # 루프 BGM 은 get_busy()가 영원히 True → 큐가 영원히 안 소비됨
+            if bool(self._current_loop) or same:
+                queue_after_current = False
+            else:
+                self._queued = {
+                    "name": name,
+                    "fade_in_ms": int(max(0, fade_in_ms or 0)),
+                    "loop": bool(loop),
+                    "volume": volume,
+                }
+                return True
+
+        if not busy:
+            self._clear_pending()
+            return self._load_and_play(name, fade_in_ms=fade_in_ms, loop=loop, volume=volume)
+
+        # 재생 중 즉시 교체 → 소프트웨어 페이드아웃 후 load
+        if same:
+            # 이름만 같고 pending stop 등이면 위에서 처리. 여기선 재시작 방지.
+            return True
+        return self._begin_fade_out_then(
+            "play",
+            name=name,
+            fade_in_ms=fade_in_ms,
+            loop=loop,
+            volume=volume,
+        )
 
     def stop(self, fade_out_ms=200):
-        """페이드아웃 후 정지."""
+        """페이드아웃 후 정지. current_name 은 페이드 완료 시 비움."""
         self._queued = None
         self._paused = False
-        self._clear_fade_in()
-        try:
-            pygame.mixer.music.fadeout(max(0, int(fade_out_ms or 0)))
-        except Exception:
-            try:
-                pygame.mixer.music.stop()
-            except Exception:
-                pass
-        self.current_name = None
-        self.current_path = None
+        return self._begin_fade_out_then("stop", fade_out_ms=fade_out_ms)
 
     def end_now(self):
         """즉시 정지."""
         self._queued = None
+        self._clear_pending()
         self._paused = False
         self._clear_fade_in()
         try:
@@ -3199,6 +3150,7 @@ class MusicManager:
             pass
         self.current_name = None
         self.current_path = None
+        self._current_loop = False
 
     def pause(self):
         try:
@@ -3244,7 +3196,44 @@ class MusicManager:
         return self.set_user_muted(not bool(self._user_muted))
 
     def update(self):
-        """매 프레임: 페이드인 볼륨 보간 + 큐된 곡 시작."""
+        """매 프레임: 페이드인·페이드아웃(교체/정지) 볼륨 보간 + 큐된 곡 시작."""
+        pend = self._pending
+        if isinstance(pend, dict):
+            try:
+                dur = max(1, int(pend.get("dur_ms") or 1))
+                elapsed = int(pygame.time.get_ticks()) - int(pend.get("t0_ms") or 0)
+                u = max(0.0, min(1.0, float(elapsed) / float(dur)))
+            except Exception:
+                u = 1.0
+            try:
+                vol0 = float(pend.get("vol0", self._volume) or 0.0)
+            except Exception:
+                vol0 = float(self._volume)
+            self._apply_out_volume(vol0 * (1.0 - float(u)))
+            if u < 1.0:
+                return
+            action = pend.get("action")
+            self._clear_pending()
+            self._clear_fade_in()
+            if action == "play":
+                self._load_and_play(
+                    pend.get("name"),
+                    fade_in_ms=pend.get("fade_in_ms", 0),
+                    loop=bool(pend.get("loop", False)),
+                    volume=pend.get("volume"),
+                )
+            else:
+                try:
+                    pygame.mixer.music.stop()
+                except Exception:
+                    pass
+                self.current_name = None
+                self.current_path = None
+                self._current_loop = False
+                self._paused = False
+                self._apply_out_volume(0.0)
+            return
+
         fi = self._fade_in
         if fi is not None:
             u = self._fade_in_progress_01()
@@ -3271,7 +3260,12 @@ class MusicManager:
             return
         q = self._queued
         self._queued = None
-        self._load_and_play(q["name"], fade_in_ms=q.get("fade_in_ms", 0), loop=q.get("loop", False), volume=q.get("volume"))
+        self._load_and_play(
+            q["name"],
+            fade_in_ms=q.get("fade_in_ms", 0),
+            loop=q.get("loop", False),
+            volume=q.get("volume"),
+        )
 
 
 def _smoothstep_unit(u):
@@ -7634,6 +7628,67 @@ def _entity_visual_restore(ent, snap: dict) -> None:
         pass
 
 
+def _change_carry_snapshot(ent) -> dict:
+    """CHANGE 직전: 외형 키만 바뀌고 따라와야 하는 런타임 비주얼."""
+    snap = _entity_visual_snapshot(ent)
+    snap["_hide_feet_shadow"] = bool(getattr(ent, "_hide_feet_shadow", False))
+    snap["_entity_fx_event_persist"] = bool(getattr(ent, "_entity_fx_event_persist", False))
+    snap["sprite_tilt"] = getattr(ent, "sprite_tilt", None)
+    snap["height"] = getattr(ent, "height", None)
+    snap["ysort_mode"] = getattr(ent, "ysort_mode", None)
+    snap["layer"] = getattr(ent, "layer", None)
+    snap["instance_id"] = getattr(ent, "instance_id", None)
+    snap["is_visible"] = bool(getattr(ent, "is_visible", True))
+    return snap
+
+
+def _change_carry_restore(ent, snap: dict) -> None:
+    """CHANGE 직후: 새 스프라이트에 이전 줌·그림자·FX·기울기 등을 다시 입힌다."""
+    if ent is None or not snap:
+        return
+    _entity_visual_restore(ent, snap)
+    try:
+        ent._hide_feet_shadow = bool(snap.get("_hide_feet_shadow"))
+    except Exception:
+        pass
+    try:
+        ent._entity_fx_event_persist = bool(snap.get("_entity_fx_event_persist"))
+    except Exception:
+        pass
+    st = snap.get("sprite_tilt")
+    if st is not None and hasattr(ent, "sprite_tilt"):
+        try:
+            ent.sprite_tilt = _clamp_sprite_tilt(st)
+        except Exception:
+            pass
+    h = snap.get("height")
+    if h is not None and hasattr(ent, "height"):
+        try:
+            ent.height = _clamp_draw_height(h)
+        except Exception:
+            pass
+    ys = snap.get("ysort_mode")
+    if ys is not None and hasattr(ent, "ysort_mode"):
+        ent.ysort_mode = _normalize_ysort_mode(ys)
+    ly = snap.get("layer")
+    if ly is not None and hasattr(ent, "layer"):
+        try:
+            ent.layer = int(float(ly))
+        except Exception:
+            pass
+    iid = snap.get("instance_id")
+    if iid:
+        try:
+            ent.instance_id = iid
+        except Exception:
+            pass
+    if hasattr(ent, "is_visible"):
+        try:
+            ent.is_visible = bool(snap.get("is_visible", True))
+        except Exception:
+            pass
+
+
 def build_entity_fx_from_step(step: dict) -> dict:
     """FX entity_fx 스텝 → entity.entity_fx dict."""
     mode = (step.get("mode") or step.get("fx_mode") or "pulse").strip().lower()
@@ -11894,7 +11949,7 @@ class EventManager:
         self._overlay_track_free_at = {}
         self._entity_visual_event_snaps = {}
         self._entity_visual_event_persist = set()
-        # 중도 종료 대비: 이벤트 시작 직전 맵·좌표·진행도를 디스크에 고정
+        # 중도 종료 대비: 이벤트 시작 시 종료 세이브만 막고, 디스크는 마지막 책갈피를 둔다.
         try:
             if self.flow and hasattr(self.flow, "capture_pre_event_checkpoint"):
                 mid = map_id if map_id is not None else getattr(self, "_runtime_map_id", None)
@@ -12556,11 +12611,11 @@ class EventManager:
     def _sync_place_persist(self, step, targets, player, *, is_remove=False) -> None:
         """
         PLACE 스텝 → save_data['placed'] 동기화.
-        - action:remove → 이름별로 placed 에서 삭제 (persist 여부 무관 — 정리)
+        - action:remove → 이름별로 placed 에서 삭제. 파티 명단(event_followers)은 건드리지 않음.
         - persist:true → upsert (맵·좌표·dir·behavior·travel)
         - persist 없음 → 세이브에 쓰지 않음 (런타임 1회성)
         인트로/데모(boot_phase<2)에서도 메모리 upsert 는 허용(새게임 꽃 등).
-        디스크 기록은 main 온보딩 세이브 가드가 막는다.
+        디스크 기록은 책갈피(RESULT persist)와 필드 종료 세이브가 담당.
         """
         from field_runtime import parse_step_bool, parse_step_persist
         from flow import (
@@ -12590,22 +12645,7 @@ class EventManager:
                 if save_nm and save_nm != nm:
                     remove_placed_entity(sd, save_nm)
                 clear_entity_placed_persist(target)
-                # PLACE remove 만으로도 동행 목록에서 빼기 (FOLLOW_STOP 누락 대비)
-                try:
-                    from flow import clear_event_followers_from_save
-
-                    names = [nm]
-                    if save_nm and save_nm != nm:
-                        names.append(save_nm)
-                    clear_event_followers_from_save(sd, names)
-                    # 런타임 _followers 도 정리
-                    self._followers = [
-                        x
-                        for x in (getattr(self, "_followers", None) or [])
-                        if str((x or {}).get("follower") or "").strip() not in set(names)
-                    ]
-                except Exception:
-                    pass
+                # PLACE remove 는 화면·placed 만. 파티 명단은 FOLLOW_STOP 만 지운다.
                 continue
             if not want_persist:
                 continue
@@ -12630,6 +12670,11 @@ class EventManager:
                     zoom_kw["zoom"] = clamp_entity_def_zoom(step.get("zoom"))
                 except Exception:
                     pass
+            hfs_kw = {}
+            if "hide_feet_shadow" in step:
+                hb = parse_step_bool(step.get("hide_feet_shadow"), None)
+                if hb is not None:
+                    hfs_kw["hide_feet_shadow"] = bool(hb)
             upsert_placed_entity(
                 sd,
                 name=nm,
@@ -12648,6 +12693,7 @@ class EventManager:
                 interval_ms=step.get("interval_ms"),
                 **vis_kw,
                 **zoom_kw,
+                **hfs_kw,
             )
             mark_entity_placed_persist(target, nm)
 
@@ -14596,8 +14642,10 @@ class EventManager:
             pass
 
         # FOLLOW: 이벤트 유무와 무관하게 매 프레임 (컷신 종료 후 동행 유지)
+        # 야구 등 pauses_event_followers 중에는 스킵(동행 path/이동 비용)
         try:
-            self._tick_event_followers(player, npcs, objs)
+            if not bool(getattr(self, "pause_followers", False)):
+                self._tick_event_followers(player, npcs, objs)
         except Exception:
             pass
 
@@ -15317,6 +15365,7 @@ class EventManager:
         speed 가 있으면 speed, 없으면 fade. 둘 다 0이면 즉시. 다중 대상은 즉시.
         persist:true 이면 save_data.placed 의 name 을 to 키로 바꿔 재시작 후에도 외형을 유지.
         object_defs ↔ char_defs 교차 교체도 가능 (시든 꽃 오브젝트 → 요정 캐릭터).
+        줌·발밑그림자·entity_fx·기울기/높이 등 런타임 비주얼은 기존 개체를 따른다.
         """
         from field_runtime import parse_step_persist
 
@@ -15440,6 +15489,7 @@ class EventManager:
         h = getattr(src, "height", None)
         ys = getattr(src, "ysort_mode", None)
         ly = getattr(src, "layer", None)
+        zoom = getattr(src, "entity_def_zoom", None)
         if name in OBJ_ASSETS:
             return FieldItem(
                 name,
@@ -15449,6 +15499,7 @@ class EventManager:
                 height=h,
                 ysort_mode=ys,
                 layer=ly,
+                zoom=zoom,
             )
         ch_info = {}
         if st is not None:
@@ -15538,7 +15589,17 @@ class EventManager:
             height=getattr(item, "height", None),
             ysort=getattr(item, "ysort_mode", None),
             layer=getattr(item, "layer", None),
+            zoom=getattr(item, "entity_def_zoom", None),
+            hide_feet_shadow=bool(getattr(item, "_hide_feet_shadow", False)),
         )
+        try:
+            from flow import find_placed_entry, _snapshot_placed_visual_from_entity
+
+            vis = find_placed_entry(sd, new_nm)
+            if isinstance(vis, dict):
+                _snapshot_placed_visual_from_entity(item, vis)
+        except Exception:
+            pass
         if not entry:
             print(f"[CHANGE persist] placed 신규: {old_nm or '?'} -> {new_nm}")
         else:
@@ -15568,6 +15629,7 @@ class EventManager:
             return None
 
         live = item
+        carry = _change_carry_snapshot(item)
         if old_kind == new_kind:
             if old_kind == "char":
                 ok = bool(item.retarget_char_def(new_nm))
@@ -15604,6 +15666,8 @@ class EventManager:
 
                 mark_entity_placed_persist(live, save_key or old)
 
+        _change_carry_restore(live, carry)
+
         if persist:
             try:
                 self._sync_change_persist(live, old, new_nm)
@@ -15617,7 +15681,17 @@ class EventManager:
         
         if s_type == "SAY":
             # 대화는 클릭할 때까지 busy 유지 (main에서 처리)
-            self._apply_say_step(step, chain=False)
+            # 빈 문장(이어하기 {progress_status} 없음 등)은 창을 열지 않고 다음 스텝
+            try:
+                raw_say = step.get("text", "")
+                expanded_say = self._expand_story_say_text(raw_say)
+            except Exception:
+                expanded_say = str(step.get("text", "") or "")
+            if not str(expanded_say or "").strip():
+                self.is_busy = False
+                self.next_step()
+            else:
+                self._apply_say_step(step, chain=False)
         elif s_type == "NOTICE":
             # 화면을 어둡게 하고 중앙 안내창. 클릭/A 또는 auto+val 로 닫기.
             self._apply_notice_step(step)
@@ -16167,18 +16241,37 @@ class EventManager:
             if not call_id:
                 self.next_step()
                 return
-            callee = (self._fragment_catalog or {}).get(call_id)
-            if not callee:
-                print(f"[CALL_EVENT] unknown event id: {call_id}")
-                self.next_step()
-                return
+            callee = None
+            callee_steps = []
+            compiled = None
+            try:
+                from story import story_override_events, compile_story_id
+
+                if story_override_events():
+                    compiled = compile_story_id(call_id, self)
+            except Exception as e:
+                print(f"[CALL_EVENT] story compile failed: {e}")
+                compiled = None
+            if compiled is not None:
+                callee_steps = list(compiled.get("steps") or [])
+                if not callee_steps:
+                    print(f"[CALL_EVENT] no steps: {call_id}")
+                    self.next_step()
+                    return
+                callee = compiled.get("entry") or {}
+            else:
+                callee = (self._fragment_catalog or {}).get(call_id)
+                if not callee:
+                    print(f"[CALL_EVENT] unknown event id: {call_id}")
+                    self.next_step()
+                    return
+                callee_steps = list(callee.get("steps") or [])
+                if not callee_steps:
+                    print(f"[CALL_EVENT] no steps: {call_id}")
+                    self.next_step()
+                    return
             if call_id in self._fragment_call_set:
                 print(f"[CALL_EVENT] cycle detected: {call_id}")
-                self.next_step()
-                return
-            callee_steps = list(callee.get("steps") or [])
-            if not callee_steps:
-                print(f"[CALL_EVENT] no steps: {call_id}")
                 self.next_step()
                 return
             if self._fragment_call_depth >= self.MAX_FRAGMENT_DEPTH:
@@ -16214,7 +16307,9 @@ class EventManager:
             self.active_event = callee_steps
             parent_id = self.active_event_id or "?"
             self.active_event_id = f"{parent_id}::{call_id}"
-            callee_result = callee.get("result")
+            callee_result = (
+                compiled.get("result") if compiled is not None else callee.get("result")
+            )
             self.active_event_result = (
                 dict(callee_result) if isinstance(callee_result, dict) else None
             )
@@ -16229,7 +16324,11 @@ class EventManager:
             self._selectbox_skip_marker = None
             self._selectbox_pending_step_idx = None
             self._selectbox_is_selecting = False
-            sec = callee.get("_call_event_section", "?")
+            sec = (
+                "STORY"
+                if compiled is not None
+                else callee.get("_call_event_section", "?")
+            )
             print(f"[CALL_EVENT] -> {call_id} [{sec}]")
             return
 
@@ -16311,6 +16410,7 @@ class EventManager:
                 except Exception:
                     pass
                 # 세이브 반영: 본편(boot_phase>=2)에서만 — 데모 FOLLOW 가 파티 세이브를 덮어쓰지 않음
+                # 메모리 명단 갱신. 디스크는 다음 책갈피(RESULT persist) 또는 필드 종료.
                 try:
                     bp = int(getattr(self.flow, "boot_phase", 0) or 0) if self.flow else 0
                 except Exception:
@@ -16614,7 +16714,7 @@ class EventManager:
 
             # 토큰 → 엔티티 목록 (없으면 스폰; all_npcs 는 기존만)
             # 찾기: MOVE/SAY 와 동일하게 name + instance_id 매칭
-            # action:remove 인데 맵에 없어도 세이브 placed / event_followers 는 정리
+            # action:remove 인데 맵에 없어도 세이브 placed 는 정리 (파티 명단은 유지)
             is_remove = step.get("action") == "remove"
             place_targets = []
             seen_ids = set()
@@ -16656,12 +16756,11 @@ class EventManager:
 
             if is_remove and remove_save_names:
                 try:
-                    from flow import remove_placed_entity, clear_event_followers_from_save
+                    from flow import remove_placed_entity
 
                     sd = self._story_save_data()
                     for nm in remove_save_names:
                         remove_placed_entity(sd, nm)
-                    clear_event_followers_from_save(sd, remove_save_names)
                 except Exception as e:
                     print(f"[PLACE remove save] {e}")
 
@@ -16782,6 +16881,9 @@ class EventManager:
                                 pass
                     else:
                         target.is_visible = True
+
+                if "hide_feet_shadow" in step:
+                    target._hide_feet_shadow = self._parse_step_bool(step.get("hide_feet_shadow"))
 
                 if do_fade:
                     target.alpha = 0
@@ -17064,35 +17166,64 @@ class EventManager:
                     now_t=now_t,
                 )
 
-            # 음악 재생(지정된 경우) — MUSIC_ASSETS 키 또는 파일명/경로
+            # 음악 재생(지정된 경우) — MUSIC_ASSETS 키 우선, MusicManager 경로로 통일
+            # (mixer.music 직접 load 는 current_name 과 어긋나 맵 복귀 시 끊김 유발)
             if music:
                 try:
-                    path = None
+                    via_mgr = False
+                    track_key = None
                     if self.music:
                         lib = getattr(self.music, "library", None) or {}
-                        if music not in lib:
+                        key = str(music).strip()
+                        if key not in lib:
                             try:
                                 self.music.refresh_library()
                                 lib = getattr(self.music, "library", None) or {}
                             except Exception:
                                 pass
-                        path = lib.get(music)
-                    if path:
-                        music = path
-                    elif not os.path.isabs(music) and not music.replace("\\", "/").startswith("assets/"):
-                        # 기본: assets/musics (프로젝트 표준)
-                        cand = os.path.join("assets", "musics", music)
-                        # 구형 호환: assets/music
-                        if not os.path.isfile(resolve_asset_path(cand)):
-                            cand = os.path.join("assets", "music", music)
-                        music = resolve_asset_path(cand)
+                        if key in lib:
+                            track_key = key
+                            self.music.play(
+                                key,
+                                fade_in_ms=400,
+                                loop=True,
+                                volume=None,
+                                queue_after_current=False,
+                            )
+                            via_mgr = True
+                    if via_mgr:
+                        self.active_screen["music"] = track_key
+                        self.active_screen["music_via_mgr"] = True
                     else:
-                        music = resolve_asset_path(music)
-                    if not os.path.isfile(music):
-                        raise FileNotFoundError(music)
-                    pygame.mixer.music.load(music)
-                    pygame.mixer.music.play(-1)
-                    self.active_screen["music"] = music
+                        path = None
+                        if self.music:
+                            lib = getattr(self.music, "library", None) or {}
+                            path = lib.get(music)
+                        if path:
+                            music = path
+                        elif not os.path.isabs(music) and not music.replace("\\", "/").startswith("assets/"):
+                            # 기본: assets/musics (프로젝트 표준)
+                            cand = os.path.join("assets", "musics", music)
+                            # 구형 호환: assets/music
+                            if not os.path.isfile(resolve_asset_path(cand)):
+                                cand = os.path.join("assets", "music", music)
+                            music = resolve_asset_path(cand)
+                        else:
+                            music = resolve_asset_path(music)
+                        if not os.path.isfile(music):
+                            raise FileNotFoundError(music)
+                        pygame.mixer.music.load(music)
+                        pygame.mixer.music.play(-1)
+                        self.active_screen["music"] = music
+                        self.active_screen["music_via_mgr"] = False
+                        # MusicManager 상태와 어긋나지 않게 이름만 비움(경로 전용 재생)
+                        try:
+                            if self.music:
+                                self.music.current_name = None
+                                self.music.current_path = music
+                                self.music._current_loop = True
+                        except Exception:
+                            pass
                 except Exception as e:
                     print(f"[SCREEN] music load/play failed: {music} ({e})")
 
@@ -17569,7 +17700,10 @@ class EventManager:
                 # (이벤트의 MUSIC_PLAY로 재생 중인 BGM까지 꺼지지 않도록)
                 if self.active_screen.get("music"):
                     try:
-                        pygame.mixer.music.fadeout(200)
+                        if self.active_screen.get("music_via_mgr") and self.music:
+                            self.music.stop(fade_out_ms=200)
+                        else:
+                            pygame.mixer.music.fadeout(200)
                     except Exception:
                         pass
                 self.active_screen = None
@@ -17761,6 +17895,15 @@ class EventManager:
             if isinstance(sp, dict):
                 for k in written:
                     sp.pop(k, None)
+            # persist RESULT = 이야기 책갈피. 세션 값은 디스크에 안 남김.
+            if written:
+                try:
+                    commit = getattr(self.flow, "commit_story_bookmark", None)
+                    if callable(commit):
+                        why = ",".join(str(k) for k in written[:4])
+                        commit(self, reason=why)
+                except Exception as e:
+                    print(f"[save] story bookmark failed: {e}")
         if eid:
             if str(source or "end") == "step":
                 print(f"[RESULT 스텝{'·session' if session else ''}] ID: {eid}")
