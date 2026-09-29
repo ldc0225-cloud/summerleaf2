@@ -81,9 +81,12 @@ CONFIG = {
     "FIXED_TIMESTEP_MAX_FRAME_MS": 50.0,
     "EMBEDDED_LIGHTWEIGHT": False,
 
-    # 메모리 워치독: RSS 증가 시 변환 캐시 정리. 전량 clear+gc는 주기적 멈칫 원인이 되기 쉬움.
-    # True면: 렌더 FPS 캡이 FPS_EFFECTS 이하일 때(저프레임 변속 구간) '증가분' 트리거만 무시(절대 상한 HIGH_MB는 유지).
-    "MEM_WATCHDOG_ENABLED": True,
+    # 메모리 워치독: 예전에는 5초마다 프로세스 RSS를 보고,
+    # 500MB(PC) / 900MB(Android 3GB 프로필)를 넘으면 변환 캐시를 통째로 지웠다.
+    # 그림 캐시는 아래 RENDER_CACHE_* / SPRITE_* 상한에 닿을 때만 LRU로 빠진다.
+    # 주기 삭제는 켜지 않는다. True로 바꾸면 예전 RSS 점검이 돌아온다.
+    "MEM_WATCHDOG_ENABLED": False,
+    # 아래 HIGH/GROWTH 값은 MEM_WATCHDOG_ENABLED가 True일 때만 사용한다.
     "MEM_WATCHDOG_INTERVAL_SEC": 5.0,
     "MEM_WATCHDOG_HIGH_MB": 500.0,
     "MEM_WATCHDOG_GROWTH_MB": 40.0,
@@ -97,24 +100,26 @@ CONFIG = {
     # 전량 clear 경로에서만 gc.collect() — False면 끊김은 줄지만 RSS는 더 느리게 내려갈 수 있음.
     "MEM_WATCHDOG_GC_AFTER_FULL_CLEAR": True,
 
-    # --- 렌더/쉬어 캐시 (RG35xx·PC 기본. Android 3GB는 ANDROID_RAM_PROFILE_* 가 덮어씀) ---
-    "RENDER_CACHE_MB_LIMIT": 220.0,
-    "RENDER_CACHE_MAX_ITEMS": 96,
-    "TEMP_SURF_MB_LIMIT": 96.0,
-    "SHEAR_PIN_CACHE_MAX_ITEMS": 12,
-    "SPRITE_FIELD_SHEAR_CACHE_MB_LIMIT": 48.0,
-    "SPRITE_FIELD_SHEAR_CACHE_MAX_ITEMS": 128,
+    # --- 렌더/쉬어 캐시. PC와 안드로이드 동일. 상한에 닿으면 LRU로만 빠진다. ---
+    "RENDER_CACHE_MB_LIMIT": 512.0,
+    "RENDER_CACHE_MAX_ITEMS": 160,
+    "TEMP_SURF_MB_LIMIT": 160.0,
+    "SHEAR_PIN_CACHE_MAX_ITEMS": 32,
+    "SPRITE_FIELD_SHEAR_CACHE_MB_LIMIT": 96.0,
+    "SPRITE_FIELD_SHEAR_CACHE_MAX_ITEMS": 256,
 
-    # --- Android APK: 3GB RAM 프로필 ---
-    # True + 안드로이드 런타임이면 아래 기본값을 CONFIG에 merge (데스크톱·RG35xx 빌드는 영향 없음).
-    # 빌드만 바꿀 때: data.py 수정 후 buildozer android debug.
-    # 런타임만 바꿀 때: adb shell setprop 또는 앱 시작 전 환경변수 SUMMERLEAF_RAM_PROFILE_MB (선택).
+    # --- Android APK RAM 프로필 ---
+    # 캐시 MB·개수 상한은 위 공통 값을 쓴다. 여기서 다시 덮지 않는다.
+    # 이 프로필이 안드로이드에서만 덮는 것은 워치독(지금은 끔)·Mode7 폴백·인터레이스.
+    # True + 안드로이드 런타임이면 merge. 데스크톱은 공통 캐시 상한만 적용된다.
+    # 런타임만 바꿀 때: 환경변수 SUMMERLEAF_RAM_PROFILE_MB (워치독·폴백만 비례).
     "ANDROID_RAM_PROFILE_ENABLED": True,
     "ANDROID_RAM_PROFILE_MB": 3072,
     # 비어 있으면 ANDROID_RAM_PROFILE_MB(기본 3072) 프리셋만 적용. 키를 넣으면 프리셋보다 우선.
     "ANDROID_RAM_PROFILE_OVERRIDES": {},
 
-    # 디버그 오버레이(텍스트) 갱신 주기(초). 폰트 렌더/문자열 생성/OS RSS 조회 비용을 줄이기 위함.
+    # O키 HUD 숫자 갱신 주기(초). 폰트 렌더/문자열 생성/OS RSS 조회 비용을 줄이기 위함.
+    # 표본은 매 프레임 쌓이고, 화면 글자만 이 주기로 바뀐다.
     "OVERLAY_UPDATE_INTERVAL_SEC": 0.5,
     "PERF_PROFILER_ENABLED": False,
     # PERF가 켜져 있을 때만 적용: bg_zones / 풀·정렬 / 월드줌 분해(wz_*) / 월드 후단(world_tail) / 오버레이 캐시 갱신(overlay_build) 등
@@ -427,8 +432,8 @@ CONFIG = {
     "SPRITE_SCALE_STEP": 0.0,
     # 픽셀 아트용 nearest scale. True=smoothscale(외곽 흐림) — 원근 크기 점프와는 별개.
     "SPRITE_SCALE_SMOOTH": False,
-    "SPRITE_SCALE_CACHE_MAX_ITEMS": 512,
-    "SPRITE_SCALE_CACHE_MB_LIMIT": 96.0,
+    "SPRITE_SCALE_CACHE_MAX_ITEMS": 768,
+    "SPRITE_SCALE_CACHE_MB_LIMIT": 192.0,
 
 
     # --- 데모: 배경 세로 압축(3D 느낌) ---
@@ -457,6 +462,17 @@ CONFIG = {
     # 화면 기준: 최상단이 밀리는 최대 px (0=끄기)
     # 배경/마스크 쉬어: 작을수록 부드럽지만 느림. rg35xxsp에서는 4~8 권장.
     "TILT_SHEAR_SLICE_H_PX": 2,
+
+    # 화면 밖 오브젝트는 정렬·draw 에서 빼기.
+    # 여유는 고정 96px가 아니라 그 스프라이트 가로·세로·높이·쉬어만큼이다.
+    # 발은 화면 밖이어도 몸통이 보이면 유지된다. False면 맵 전체를 매 프레임 그린다.
+    "DRAW_CULL_ENABLED": True,
+    # 스프라이트 크기 위에 더하는 여유(px, 화면 좌표). 가장자리 팝 방지.
+    "DRAW_CULL_PAD_PX": 48,
+    # 고정 오브젝트를 한 장으로 묶어 재사용하던 경로.
+    # 붙이는 장(~5.5ms)과 오브젝트를 다시 그리는 장(~11ms)이 섞여
+    # 화면이 같아도 가능이 90과 180으로 붙었다. 끈다.
+    "STATIC_PROP_BATCH_ENABLED": False,
 
     # ─────────────────────────────────────────────────────────────────────
     # 틸트/쉬어 "transition(변환이 움직이는 중)" 경량화
@@ -736,6 +752,9 @@ CONFIG = {
     "ROTATE3D_ANDROID_QUALITY_CAP": 1.0,        # Android에서도 사용자가 고른 품질을 그대로 허용
     "ROTATE3D_ANDROID_QUALITY_CAP_320": 1.0,
     "ROTATE3D_SAMPLE_CHUNK_ROWS": 48,           # numpy 벡터화 청크(행). 32~64 권장
+    # True면 바닥 픽셀 샘플을 C 모듈 summerleaf_fast 로 채운다.
+    # 모듈이 없으면 numpy, numpy도 없으면 파이썬 픽셀 루프. Android 빌드에 .so 가 없으면 같은 순서.
+    "ROTATE3D_FAST_C": True,
     # 행 인터레이스: 짝수/홀수 행을 프레임마다 번갈아 샘플(~2× 가벼움). 고속 회전 시 빗살 잔상 가능.
     "ROTATE3D_INTERLACE_ROWS": True,
     "ROTATE3D_FALLBACK_X_STEP": 2,              # numpy 없을 때 가로 샘플 간격(px)
@@ -745,6 +764,10 @@ CONFIG = {
     # 시작 시 디버그 텍스트 오버레이(HUD) 기본 표시 여부. 런타임 토글은 'O' 키.
     # O키 HUD 글자: UI_FONT_PROFILES ui 슬롯 size_320 (대화와 같이 WIDTH/320 스케일).
     # 예전 get_ui_font(10)은 640 기준 고정이라 NATIVE_640을 320 창에 줄이면 대화보다 훨씬 작아 보였음.
+    # O키 HUD 시작 시 표시 여부. 켜지면 오른쪽 위에 최근 ~2초 중앙값:
+    # 가능 = 상한·화면동기 대기를 뺀 fps. 60을 넘을 수 있고, PC→안드로이드 여유를 보는 값.
+    # 지금/상한 = 화면에 실제로 나온 장수. load = 그 한 장의 처리 ms.
+    # 그 아래 draw 안 조각(m7 obj bg…), sh 쉬어px / t 틸트 / r3, m7np 또는 m7py.
     "SHOW_OVERLAY_DEFAULT": False,
     # ui 프로필을 못 읽을 때만 쓰는 폴백 (320 기준 px).
     "OVERLAY_HUD_FONT_SIZE_320": 12,
@@ -2725,16 +2748,8 @@ def _is_android_runtime():
 
 
 def _android_ram_profile_preset_3gb():
-    """3072MB 기준. 앱+Python 여유를 두고 변환 캐시 위주로 ~0.5–0.7GB 사용."""
+    """안드로이드에서만 덮는 값. 캐시 상한은 CONFIG 공통값을 유지한다."""
     return {
-        "RENDER_CACHE_MB_LIMIT": 512.0,
-        "RENDER_CACHE_MAX_ITEMS": 160,
-        "TEMP_SURF_MB_LIMIT": 160.0,
-        "SPRITE_SCALE_CACHE_MB_LIMIT": 192.0,
-        "SPRITE_SCALE_CACHE_MAX_ITEMS": 768,
-        "SPRITE_FIELD_SHEAR_CACHE_MB_LIMIT": 96.0,
-        "SPRITE_FIELD_SHEAR_CACHE_MAX_ITEMS": 256,
-        "SHEAR_PIN_CACHE_MAX_ITEMS": 32,
         "MEM_WATCHDOG_HIGH_MB": 900.0,
         "MEM_WATCHDOG_GROWTH_MB": 120.0,
         "MEM_WATCHDOG_GROWTH_TRIM_FRACTION": 0.12,
@@ -2754,7 +2769,8 @@ def _android_ram_profile_preset_3gb():
 
 
 def _scale_android_ram_preset(preset, target_mb):
-    """3072가 아닌 ANDROID_RAM_PROFILE_MB 일 때 캐시 상한만 비례 조정."""
+    """3072가 아닌 ANDROID_RAM_PROFILE_MB 일 때, 프리셋에 남은 워치독 숫자만 비례 조정.
+    캐시 MB·개수 상한은 공통 CONFIG라 여기서 바꾸지 않는다."""
     try:
         base = 3072.0
         t = float(target_mb)

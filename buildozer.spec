@@ -9,9 +9,10 @@ source.exclude_dirs = p4a-recipes,.git,__pycache__,bin,.buildozer,tools,_corrupt
 # PC 전용 이야기 스튜디오 (PySide6). 게임에 Qt 를 넣지 않는다.
 source.exclude_patterns = studio.py
 version = 0.1
-# Mode7(3d_rotate): Android는 numpy 없이 Surface get_at 폴백으로 동작.
-# numpy 패키징은 p4a(Python 3.10.12)에서 반복 실패 → 성공 빌드(#40) 구성으로 복귀.
-# PC/고품질 Mode7용 로컬 레시피는 p4a-recipes/ 에 남겨 두고, 빌드 requirements 에서는 제외.
+# Mode7 바닥 샘플: PC는 summerleaf_fast.pyd (native/summerleaf_fast.c).
+# 모듈이 없으면 numpy, 안드로이드는 아직 numpy 없이 파이썬 픽셀 루프.
+# numpy 패키징은 p4a에서 반복 실패 → requirements 에서는 제외.
+# C 모듈의 안드로이드 .so 는 다음 빌드에서 native/ 를 넣기 전까지 폴백이다.
 requirements = python3==3.10.12,hostpython3==3.10.12,pygame,sdl2_image,sdl2_mixer,sdl2_ttf
 orientation = landscape
 osx.kivy_version = 2.1.0

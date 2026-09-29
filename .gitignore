@@ -2,5 +2,7 @@ __pycache__/
 *.py[cod]
 *.pyo
 *.pyd
+native/w64devkit/
+native/_w64.7z.exe
 .Python
 *.pyc.*.*

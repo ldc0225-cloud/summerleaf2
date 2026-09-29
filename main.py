@@ -712,7 +712,7 @@ def _run_boot_present_gate(screen, draw_surf, *, scale_factor, present_tmp, cloc
             if (now - first_flip_t) >= hold_sec:
                 break
         if (now - t0) >= max_wait:
-            print("[boot_gate] max wait reached — releasing")
+            print("[boot_gate] max wait reached - releasing")
             break
     print(f"[boot_gate] ready flips={flips} elapsed={time.time() - t0:.2f}s")
     return True
@@ -1217,7 +1217,7 @@ def _save_game_with_activity_anchor(
     기존 세이브 명단을 유지한다.
     """
     if _is_onboarding_save_blocked(flow, field_activities):
-        print("[save] skipped — onboarding (intro/demo/char_select)")
+        print("[save] skipped - onboarding (intro/demo/char_select)")
         return
     from flow import followers_for_save
 
@@ -2714,9 +2714,9 @@ def main():
         world_zoom_tmp = None
         try:
             for _ok, _ov in list(overlay_cache.items()):
-                if str(_ok).endswith("_surf") or _ok == "prog_surfs":
+                if str(_ok).endswith("_surf") or _ok in ("prog_surfs", "perf_line_surfs"):
                     overlay_cache[_ok] = None
-                elif _ok in ("debug_text", "perf_text", "bgm_text", "rss_text", "cache_text", "prog_text"):
+                elif _ok in ("debug_text", "perf_text", "perf_rows_key", "bgm_text", "rss_text", "cache_text", "prog_text"):
                     overlay_cache[_ok] = ""
             overlay_cache["zone_labels"] = {}
         except Exception:
@@ -3043,6 +3043,8 @@ def main():
         "cam_update": [],
         "render_cpu": [],
         "bg": [],
+        "rotate3d_bg": [],
+        "wave_tiles": [],
         "obj_draw": [],
         "mask": [],
         # 틸트/쉬어 "변환 중(transition)" 프레임만 따로 집계 → FAST_TRANSITION ON/OFF 전후 비교용.
@@ -3051,6 +3053,7 @@ def main():
         "mask_anim": [],
         "cloud": [],
         "effects": [],
+        "screen_fx": [],
         "overlay": [],
         "ui": [],
         "flip": [],
@@ -3066,6 +3069,16 @@ def main():
     }
     perf_frame_i = 0
     perf_last_dump = 0
+    # O키 HUD의 m7np / m7py. numpy가 있으면 Mode7이 벡터 경로, 없으면 파이썬 픽셀 폴백.
+    try:
+        import numpy as _perf_numpy
+
+        perf_numpy_ok = _perf_numpy is not None
+    except Exception:
+        perf_numpy_ok = False
+    perf_on = False
+    perf_detail_on = False
+    perf_hud_was_on = False
     if perf_enabled and bool(CONFIG.get("PERF_PROFILE_LOG_ENABLED", True)):
         perf_profile_log("=== perf session start (PERF_PROFILER_ENABLED) ===")
         try:
@@ -3108,9 +3121,19 @@ def main():
     def _pnow():
         return time.perf_counter()
 
+    # HUD는 최근 약 1.5~3초만 본다. 그 이전 값은 장면이 바뀐 뒤에도 중앙값을 붙잡는다.
+    _PERF_BUF_CAP = 90
+
     def _padd(name, dt_s):
         try:
-            perf_buf[name].append(float(dt_s) * 1000.0)
+            arr = perf_buf.get(name)
+            if arr is None:
+                arr = []
+                perf_buf[name] = arr
+            arr.append(float(dt_s) * 1000.0)
+            extra = len(arr) - _PERF_BUF_CAP
+            if extra > 0:
+                del arr[:extra]
         except Exception:
             pass
 
@@ -3125,6 +3148,8 @@ def main():
             "cam_update",
             "render_cpu",
             "bg",
+            "rotate3d_bg",
+            "wave_tiles",
             "bg_anim",
             "bg_zones",
             "obj_pool_sort",
@@ -3133,6 +3158,7 @@ def main():
             "mask_anim",
             "cloud",
             "effects",
+            "screen_fx",
             "overlay",
             "overlay_build",
             "world_zoom",
@@ -3163,6 +3189,136 @@ def main():
             print("[PERF] " + msg)
             log_line("[PERF] " + msg)
             perf_profile_log("[PERF] " + msg)
+
+    def _overlay_perf_rows():
+        """
+        O키 HUD용 성능 줄. 최근 프레임 중앙값.
+        가능 = 상한(clock.tick)과 화면 동기(flip) 대기를 뺀 처리 시간으로 환산한 fps.
+        PC가 60 상한보다 빨리 그릴 수 있으면 120, 200처럼 상한 위로 나온다.
+        이 숫자가 안드로이드 여유를 가늠하는 값이다. 지금/상한은 화면에 실제로 나온 장수.
+        draw 가 그리기 전체. m7·obj·bg 는 그 안의 조각.
+        m7np = Mode7 numpy, m7py = 파이썬 픽셀 폴백.
+        """
+        def med(name):
+            arr = perf_buf.get(name) or []
+            if not arr:
+                return None
+            try:
+                return float(statistics.median(arr))
+            except Exception:
+                try:
+                    return float(arr[-1])
+                except Exception:
+                    return None
+
+        def tail(rows):
+            """장면 상태·좌표·메모리. 표본이 아직 적어도 같이 보여 준다."""
+            try:
+                sh = int(round(float(shear_smoothed)))
+            except Exception:
+                sh = 0
+            try:
+                ti = float(tilt_current)
+            except Exception:
+                ti = 1.0
+            try:
+                r3 = float(rotate3d_current)
+            except Exception:
+                r3 = 0.0
+            rows.append((
+                f"sh{sh} t{ti:.2f} r3{r3:.2f} {'m7np' if perf_numpy_ok else 'm7py'}",
+                (255, 214, 140),
+            ))
+            try:
+                px, py = int(player.pos[0]), int(player.pos[1])
+            except Exception:
+                px, py = 0, 0
+            rows.append((f"pos {px},{py}", (255, 255, 255)))
+            try:
+                dn = overlay_cache.get("draw_n")
+                on = overlay_cache.get("obj_n")
+                if dn is not None and on is not None:
+                    bh = overlay_cache.get("prop_batch_hits")
+                    if bh is None:
+                        rows.append((f"n {int(dn)}/{int(on)}", (186, 230, 210)))
+                    else:
+                        rows.append((f"n {int(dn)}/{int(on)}  b {int(bh)}", (186, 230, 210)))
+            except Exception:
+                pass
+            if overlay_cache.get("rss_mb") is not None:
+                try:
+                    rows.append((f"rss {float(overlay_cache['rss_mb']):.0f}MB", (255, 255, 255)))
+                except Exception:
+                    pass
+            return rows
+
+        rows = []
+        n = len(perf_buf.get("frame") or [])
+        if n < 8:
+            rows.append((f"sampling {n}", (255, 255, 255)))
+            return tail(rows)
+        dt = med("dt_real_ms")
+        frame_ms = med("frame")
+        wait_ms = med("fps_pace_ms")
+        flip_ms = med("flip")
+        achieved = (1000.0 / dt) if dt and dt > 0.3 else None
+        # 상한 대기(clock.tick)와 화면 동기(flip)를 빼야 60 위의 여유가 보인다.
+        load_ms = None
+        if frame_ms is not None and wait_ms is not None:
+            load_ms = float(frame_ms) - float(wait_ms)
+            if flip_ms is not None:
+                load_ms -= float(flip_ms)
+            load_ms = max(0.0, load_ms)
+        if load_ms is None:
+            rows.append(("가능 --", (255, 255, 120)))
+        elif load_ms <= 0.05:
+            rows.append(("가능 999+", (255, 255, 120)))
+        else:
+            can = 1000.0 / load_ms
+            rows.append((f"가능 {can:.0f}", (255, 255, 120)))
+        if achieved is None:
+            rows.append((f"지금 --/{int(fps_cap)}", (255, 255, 255)))
+        else:
+            rows.append((f"지금 {achieved:.0f}/{int(fps_cap)}  n{n}", (255, 255, 255)))
+        if load_ms is None:
+            rows.append(("load --", (210, 235, 255)))
+        else:
+            rows.append((f"load {load_ms:.1f}ms", (210, 235, 255)))
+
+        pieces = []
+        for key, label in (
+            ("render_cpu", "draw"),
+            ("rotate3d_bg", "m7"),
+            ("obj_draw", "obj"),
+            ("bg", "bg"),
+            ("mask", "mask"),
+            ("obj_pool_sort", "sort"),
+            ("event", "evt"),
+            ("obj_update", "sim"),
+            ("screen_fx", "fx"),
+            ("cloud", "cld"),
+            ("world_zoom", "zoom"),
+            ("flip", "flip"),
+            ("present", "show"),
+            ("effects", "fx2"),
+            ("wave_tiles", "wave"),
+        ):
+            v = med(key)
+            if v is None or v < 0.2:
+                continue
+            pieces.append((float(v), label))
+        pieces.sort(key=lambda it: it[0], reverse=True)
+        # 한 줄에 2칸. 320폭에서 잘리지 않게 짧게 유지.
+        chunk = []
+        for v, label in pieces[:8]:
+            chunk.append(f"{label} {v:.1f}")
+            if len(chunk) == 2:
+                rows.append(("  ".join(chunk), (186, 230, 210)))
+                chunk = []
+        if chunk:
+            rows.append(("  ".join(chunk), (186, 230, 210)))
+
+        return tail(rows)
 
     # Cache stats (Surface caches that can drive RSS)
     cache_stats_enabled = bool(CONFIG.get("CACHE_STATS_ENABLED", False))
@@ -3312,7 +3468,174 @@ def main():
     fps_fx = max(10, min(120, fps_fx))
     fps_cap = int(fps_idle)
 
+    # 화면 속 고정 오브젝트 묶음. 앞(플레이어 앞) / 뒤 두 구간까지 재사용.
+    # 카메라가 1px이라도 움직이면 키가 바뀌어, 걷는 동안에는 예전 경로로 그린다.
+    prop_batch_slots = [
+        {"key": None, "pending": None, "surf": None},
+        {"key": None, "pending": None, "surf": None},
+        {"key": None, "pending": None, "surf": None},
+        {"key": None, "pending": None, "surf": None},
+    ]
+    # 같은 오브젝트 집합·같은 발 Y면 정렬 결과를 다시 쓴다.
+    ysort_cached_list = None
+    ysort_sig_pool = []
+    # 카메라가 프레임 사이 거의 안 움직일 때만 오브젝트 묶음을 유지한다.
+    prop_cam_hold = None
+    prop_still_frames = 0
+
+    def _item_is_static_prop(item):
+        """
+        한 장으로 묶어 재사용해도 되는 필드 오브젝트.
+        슬롯·플레이어를 가리는 건물·페이드·스크롤·FX는 매 프레임 따로 그린다.
+        """
+        if not isinstance(item, FieldItem):
+            return False
+        if bool(getattr(item, "is_slot", False)):
+            return False
+        if bool(getattr(item, "can_hide_player", False)):
+            return False
+        if getattr(item, "entity_fx", None):
+            return False
+        try:
+            if int(getattr(item, "alpha", 255)) < 255:
+                return False
+        except Exception:
+            return False
+        asc = getattr(item, "auto_scroll", None)
+        if isinstance(asc, dict):
+            try:
+                if abs(float(asc.get("vx", 0) or 0)) > 1e-9 or abs(float(asc.get("vy", 0) or 0)) > 1e-9:
+                    return False
+            except Exception:
+                return False
+        return True
+
+    def _draw_render_item(item, dest):
+        if isinstance(item, FieldItem):
+            item.draw(
+                dest,
+                cam_draw_x,
+                cam_draw_y,
+                global_frame=global_anim_timer,
+                zoom=cam.current_zoom,
+                player=player,
+                y_transform=y_transform,
+                x_offset_fn=x_offset_fn,
+                sprite_perspective_q=sprite_perspective_q,
+                shear_lod=sprite_shear_lod,
+                **_r3_draw_kw,
+            )
+        else:
+            item.draw(
+                dest,
+                cam_draw_x,
+                cam_draw_y,
+                zoom=cam.current_zoom,
+                jump_shadow_mode=jshadow,
+                y_transform=y_transform,
+                x_offset_fn=x_offset_fn,
+                sprite_perspective_q=sprite_perspective_q,
+                shear_lod=sprite_shear_lod,
+                **_r3_draw_kw,
+            )
+
+    def _prop_batch_sig(run):
+        """카메라 위치는 넣지 않는다. 0.5px 반올림이 서 있는 동안 키를 흔들었다."""
+        try:
+            fq_i = int(round(float(f_q) * 1000.0)) if callable(y_transform) else 0
+        except Exception:
+            fq_i = 0
+        try:
+            sh_i = int(round(float(shear_smoothed)))
+        except Exception:
+            sh_i = 0
+        try:
+            z_i = int(round(float(z) * 1000.0))
+        except Exception:
+            z_i = 0
+        ids = tuple((id(it), id(getattr(it, "image", None))) for it in run)
+        return (z_i, fq_i, sh_i, ids)
+
+    def _blit_static_prop_run(run, slot_i):
+        """
+        카메라가 거의 멈춘 뒤에만 묶음을 쓴다.
+        걷는 중(데모 포함)에는 화면 좌표에 구워 둔 그림을 붙이지 않는다.
+        붙여 두면 배경만 움직이고 꽃은 제자리에 있다가 한꺼번에 튀어 나온다.
+        """
+        if slot_i < 0 or slot_i >= len(prop_batch_slots):
+            for it in run:
+                _draw_render_item(it, render_surf)
+            return 0
+        slot = prop_batch_slots[slot_i]
+        try:
+            sig = _prop_batch_sig(run)
+        except Exception:
+            sig = None
+        try:
+            cx = float(cam_draw_x)
+            cy = float(cam_draw_y)
+        except Exception:
+            cx, cy = 0.0, 0.0
+        surf = slot.get("surf")
+        baked = slot.get("cam")
+        # 이미 구워 둔 그림은 카메라가 2px 안에 있으면 유지한다.
+        # 0.35px 한 번에 still 카운트를 0으로 되돌리며 그림을 지우면,
+        # 서 있는 동안 '전부 다시 그림(~90)'과 '한 장 붙임(~180)'이 번갈아 나온다.
+        if (
+            sig is not None
+            and slot.get("sig") == sig
+            and surf is not None
+            and isinstance(baked, tuple)
+            and abs(cx - float(baked[0])) <= 2.0
+            and abs(cy - float(baked[1])) <= 2.0
+        ):
+            try:
+                render_surf.blit(surf, (0, 0))
+                return 1
+            except Exception:
+                pass
+        if prop_still_frames < 4:
+            for it in run:
+                _draw_render_item(it, render_surf)
+            slot["pending"] = sig
+            slot["sig"] = None
+            return 0
+        for it in run:
+            _draw_render_item(it, render_surf)
+        if sig is not None and slot.get("pending") == sig and prop_frame_delta <= 0.35:
+            try:
+                lw = int(render_surf.get_width())
+                lh = int(render_surf.get_height())
+                if surf is None or surf.get_size() != (lw, lh):
+                    surf = pygame.Surface((lw, lh), pygame.SRCALPHA)
+                    slot["surf"] = surf
+                surf.fill((0, 0, 0, 0))
+                for it in run:
+                    _draw_render_item(it, surf)
+                slot["sig"] = sig
+                slot["cam"] = (cx, cy)
+            except Exception:
+                slot["sig"] = None
+                slot["pending"] = None
+        else:
+            slot["pending"] = sig
+            slot["sig"] = None
+        return 0
+
     while running:
+        # O키 HUD가 켜져 있으면 프로파일러를 따로 켜지 않아도 같은 구간을 잰다.
+        # 콘솔·로그 덤프는 PERF_PROFILER_ENABLED 일 때만.
+        # HUD를 다시 켤 때는 직전 장면의 표본을 비워서, 지금 장면 숫자만 보이게 한다.
+        _hud_on = bool(getattr(ui, "show_overlay_text", False))
+        perf_on = bool(perf_enabled or _hud_on)
+        perf_detail_on = bool(perf_on)
+        if _hud_on and not perf_hud_was_on and not perf_enabled:
+            for _arr in perf_buf.values():
+                try:
+                    _arr.clear()
+                except Exception:
+                    pass
+        perf_hud_was_on = _hud_on
         # frame counter for sampling (works even if perf profiler is off)
         try:
             loop_i += 1
@@ -3332,8 +3655,8 @@ def main():
                 _diag_heartbeat("hb")
         except Exception as _diag_e:
             _diag(f"heartbeat-fail: {_diag_e}")
-        t_frame0 = _pnow() if perf_enabled else None
-        t0 = _pnow() if perf_enabled else None
+        t_frame0 = _pnow() if perf_on else None
+        t0 = _pnow() if perf_on else None
         if _fixed_ts_enabled:
             # fixed timestep에서는 tick()을 딱 1번만 호출해야 누적(acc)과 sim_steps가 안정적이다.
             # 여기서 FPS 캡(예: 30)까지 같이 걸어 렌더 프레임을 제한한다.
@@ -3361,10 +3684,10 @@ def main():
             sim_steps = 1
             dt_sim_ms = dt_real_ms
             dt_sec = float(dt) / 1000.0
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             # pygame.time.Clock.tick: FPS 캡까지 대기 + "지난 프레임 실제 경과(ms)" 반환. 대기 시간이 크게 잡힐 수 있음.
             _padd("fps_pace_ms", _pnow() - t0)
-        if perf_enabled:
+        if perf_on:
             # clock.tick() 반환값(밀리초)을 그대로 기록(프레임이 느려졌는지 판단용)
             try:
                 _padd("dt_real_ms", float(dt_real_ms) / 1000.0)
@@ -3612,7 +3935,7 @@ def main():
 
         # --- 1. 카메라 및 매니저 업데이트 ---
         bg_w, bg_h = map_bg_w, map_bg_h
-        t0 = _pnow() if perf_enabled else None
+        t0 = _pnow() if perf_on else None
         _activity_tilt_snap = (
             ui.tilt_bg_demo,
             float(ui.tilt_target),
@@ -3775,7 +4098,7 @@ def main():
                 objs, npcs, flow.save_data, session_vars=eval_session_vars(flow)
             )
             ev_mgr._progress_refresh_pending = False
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _padd("event", _pnow() - t0)
         pc = getattr(ev_mgr, "pending_camera_command", None)
         if pc:
@@ -4044,7 +4367,7 @@ def main():
         world_z_for_shear = max(1e-6, float(world_z_for_shear))
 
         # 쉬어: 목표 픽셀(tilt_shear_effective)에 틸트·줌처럼 dt 보정 보간
-        t0 = _pnow() if perf_enabled else None
+        t0 = _pnow() if perf_on else None
         try:
             shear_speed = float(
                 CONFIG.get("SHEAR_SMOOTH_SPEED", CONFIG.get("TILT_BG_SPEED", 0.12))
@@ -4093,7 +4416,7 @@ def main():
         else:
             alpha_sh = visual_smooth_step(float(shear_speed), dt_visual_sec)
             shear_smoothed = float(shear_smoothed) + (shear_goal - float(shear_smoothed)) * alpha_sh
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _padd("shear_smooth", _pnow() - t0)
 
         # [추가] 맵 이동 요청 처리 (이벤트 도중 MAP 스텝 발생 시)
@@ -5720,7 +6043,7 @@ def main():
 
         # --- 4. 업데이트 및 애니메이션 ---
         _diag_mark("before_anim")
-        t0 = _pnow() if perf_enabled else None
+        t0 = _pnow() if perf_on else None
         for o in objs:
             if _freeze_field:
                 continue
@@ -5779,6 +6102,16 @@ def main():
                         except Exception:
                             pass
 
+            # 가만히 있는 소품은 update 할 일이 없다. 애니 프레임은 그릴 때 시각으로 고른다.
+            if (
+                getattr(o, "_fast_blit_ok", False)
+                and not bool(getattr(o, "is_held", False))
+                and not bool(getattr(o, "is_flying", False))
+                and not getattr(o, "event_waypoints", None)
+                and not getattr(o, "path", None)
+            ):
+                continue
+
             # BGZONES: 원경 오브젝트는 update를 줄이거나 아예 끈다(정렬/업데이트 부하 절감)
             if bool(getattr(o, "is_held", False)):
                 o.update_anim()
@@ -5816,11 +6149,11 @@ def main():
                 if pol == "lowrate" and (loop_i % 4) != 0:
                     continue
             c.update_anim()
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _padd("obj_update", _pnow() - t0)
 
         # 이동·애니 이후에 카메라를 맞춤(이전: move 전에 update 해서 위쪽 스크롤이 한 박자 어긋져 끊겨 보일 수 있음)
-        t0 = _pnow() if perf_enabled else None
+        t0 = _pnow() if perf_on else None
         # 렌더링에 쓰는 쉬어(px)를 줌에 맞게 보정해서 카메라 클램프도 동일 기준으로 동작하게 한다.
         shear_render = float(shear_smoothed)
         try:
@@ -5878,13 +6211,13 @@ def main():
                 cam.pos[1] = float(player.pos[1])
             except Exception:
                 pass
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _padd("cam_update", _pnow() - t0)
 
         # --- 5. 그리기 ---
         # 새 줌 시스템: 월드(오버레이 제외)를 world_surf에 렌더한 뒤, 그 결과물만 통째로 스케일해 draw_surf에 합성한다.
         _diag_mark("render_begin")
-        t_render0 = _pnow() if perf_enabled else None
+        t_render0 = _pnow() if perf_on else None
         now_s = time.time()
         rotate3d_cfg = engine_mod.rotate3d_config_from_data() if rotate3d_active else None
         rotate3d_horizon = 0
@@ -5906,6 +6239,10 @@ def main():
         # [2. 배경 그리기] - cam.to_screen을 쓰지 않고 직접 계산합니다.
         y_transform = None
         x_offset_fn = None
+        try:
+            engine_mod.clear_frame_sprite_shear()
+        except Exception:
+            pass
         frame_shear_plan = None
         frame_shear_field_h = None
         frame_shear_strip = None
@@ -5942,7 +6279,7 @@ def main():
         except Exception:
             bg_direct_fallback = False
 
-        t0 = _pnow() if perf_enabled else None
+        t0 = _pnow() if perf_on else None
         flat_vp_ok = False
         vp_exp_r = None
         s_bg = None
@@ -6238,7 +6575,7 @@ def main():
                         nh = max(1, int(sh * f_q))
                         if _est_rgba_mb(sw, nh) > _tmp_surf_mb_limit:
                             render_surf.blit(s_bg, (bg_blit_dx, bg_blit_dy))
-                            if perf_enabled and t0 is not None:
+                            if perf_on and t0 is not None:
                                 _padd("bg", _pnow() - t0)
                             y_transform = None
                             x_offset_fn = None
@@ -6440,6 +6777,15 @@ def main():
                         except Exception:
                             pass
 
+                    try:
+                        engine_mod.set_frame_sprite_shear(
+                            float(bg_blit_dy) + float(shift_y),
+                            float(sh2f),
+                            int(shear_eff),
+                            bool(shear_rev),
+                        )
+                    except Exception:
+                        pass
                     render_surf.blit(
                         s_bg3,
                         (
@@ -6460,7 +6806,7 @@ def main():
                     render_surf.blit(s_bg, (bg_blit_dx, bg_blit_dy))
         elif (not bg_direct_fallback) and (not flat_vp_ok) and s_bg is not None:
             render_surf.blit(s_bg, (bg_blit_dx, bg_blit_dy))
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _dt_bg = _pnow() - t0
             _padd("bg", _dt_bg)
             if anim_ts:
@@ -6512,7 +6858,7 @@ def main():
             cam_back = float(rotate3d_cfg.get("camera_back", 26.0)) * float(rotate3d_current)
             cam_wx = px_w - math.cos(cam_heading) * cam_back
             cam_wy = py_w - math.sin(cam_heading) * cam_back
-            t_r3 = _pnow() if perf_enabled else None
+            t_r3 = _pnow() if perf_on else None
             rotate3d_mode7_ctx = engine_mod.apply_rotate3d_mode7(
                 rotate3d_tmp,
                 bg,
@@ -6526,7 +6872,7 @@ def main():
                 player_wy=py_w,
             )
             render_surf.blit(rotate3d_tmp, (0, 0))
-            if perf_enabled and t_r3 is not None:
+            if perf_on and t_r3 is not None:
                 _padd("rotate3d_bg", _pnow() - t_r3)
             if isinstance(rotate3d_mode7_ctx, dict):
                 y_transform = None
@@ -6644,6 +6990,54 @@ def main():
                 "view_w": scr_w,
             }
 
+        # 쉬어/틸트 화면 변환은 오브젝트마다 하지 않는다.
+        # 월드 발점이 카메라 사각형(+그림 크기·쉬어 여유) 밖이면 정렬·draw 에서 뺀다.
+        try:
+            _cull_inv_z = 1.0 / max(1e-6, abs(float(z)))
+        except Exception:
+            _cull_inv_z = 1.0
+        try:
+            _cull_fq = float(f_q) if callable(y_transform) else 1.0
+        except Exception:
+            _cull_fq = 1.0
+        _cull_fq = max(0.12, min(1.0, _cull_fq))
+        try:
+            _cull_shear_pad = abs(float(shear_render))
+        except Exception:
+            _cull_shear_pad = 0.0
+        _cull_extra_x = (float(cull_pad) + _cull_shear_pad) * _cull_inv_z
+        _cull_cam_x = float(cam_draw_x)
+        _cull_cam_y = float(cam_draw_y)
+        _cull_view_x1 = _cull_cam_x + float(scr_w) * _cull_inv_z
+        _cull_view_y1 = _cull_cam_y + float(scr_h) * _cull_inv_z / _cull_fq
+        _cull_mode7 = bool(rotate3d_active and isinstance(rotate3d_mode7_ctx, dict))
+
+        def _cull_span_px(ent):
+            """줌 1 기준 화면 px. 그림이 바뀔 때만 다시 잰다."""
+            img = getattr(ent, "image", None)
+            iid = id(img) if img is not None else 0
+            if getattr(ent, "_cull_span_id", None) == iid:
+                try:
+                    return float(ent._cull_span_px)
+                except Exception:
+                    pass
+            span = 160.0
+            if img is not None:
+                try:
+                    span = float(max(int(img.get_width()), int(img.get_height())))
+                except Exception:
+                    span = 160.0
+            try:
+                span *= abs(float(engine_mod.entity_combined_zoom_mul(ent)))
+            except Exception:
+                pass
+            try:
+                ent._cull_span_id = iid
+                ent._cull_span_px = span
+            except Exception:
+                pass
+            return span
+
         def _rough_screen_xy(ent):
             try:
                 wx = float(ent.pos[0])
@@ -6663,12 +7057,51 @@ def main():
                 return sx, sy
 
         def _is_visible(ent, extra_pad=0):
-            p = _rough_screen_xy(ent)
-            if p is None:
+            """
+            화면 밖이면 False.
+            여유는 발점 기준 스프라이트 한 변(가로·세로 중 큰 쪽) + 띄운 높이 + 쉬어.
+            벽은 맵을 따라 길어지므로 가로도 같은 여유로 본다.
+            가로로 흐르는 auto_scroll 은 발점만으로 화면 밖이 될 수 있어 빼지 않는다.
+            """
+            asc = getattr(ent, "auto_scroll", None)
+            if isinstance(asc, dict):
+                try:
+                    if abs(float(asc.get("vx", 0.0) or 0.0)) > 1e-9 or abs(float(asc.get("vy", 0.0) or 0.0)) > 1e-9:
+                        return True
+                except Exception:
+                    return True
+            # 3D 회전은 월드 사각형이 화면과 안 맞으므로 예전 화면 좌표 판정을 쓴다.
+            if _cull_mode7:
+                p = _rough_screen_xy(ent)
+                if p is None:
+                    return True
+                try:
+                    sx = float(p[0])
+                    sy = float(p[1])
+                except Exception:
+                    return True
+                span = _cull_span_px(ent) * abs(float(z))
+                pad = span + float(cull_pad) + float(extra_pad or 0) + _cull_shear_pad
+                return (-pad <= sx <= float(scr_w) + pad) and (-pad <= sy <= float(scr_h) + pad)
+            try:
+                wx = float(ent.pos[0])
+                wy = float(ent.pos[1])
+            except Exception:
                 return True
-            sx, sy = p
-            pad = float(cull_pad) + float(extra_pad or 0)
-            return (-pad <= sx <= float(scr_w) + pad) and (-pad <= sy <= float(scr_h) + pad)
+            try:
+                h_off = abs(float(getattr(ent, "height", 0) or 0))
+            except Exception:
+                h_off = 0.0
+            # 틸트는 화면 위를 월드에서 더 멀리 끌어온다. 발점 사각형만 보면
+            # 이미 보여야 할 꽃이 빠졌다가, 카메라가 다가온 뒤에야 나타난다.
+            # 화면 한 장 너비·높이를 네 방향 여유로 더한다.
+            m = _cull_span_px(ent) * _cull_inv_z + _cull_extra_x + h_off + float(extra_pad or 0) * _cull_inv_z
+            slop_x = float(scr_w) * _cull_inv_z
+            slop_y = float(scr_h) * _cull_inv_z / _cull_fq
+            return (
+                (_cull_cam_x - m - slop_x) <= wx <= (_cull_view_x1 + m + slop_x)
+                and (_cull_cam_y - m - slop_y) <= wy <= (_cull_view_y1 + m + slop_y)
+            )
 
         def _is_bg_far(ent):
             if not (bg_zones_norm and ent_bg_zone_idx):
@@ -6678,7 +7111,7 @@ def main():
             return ent_bg_zone_idx.get(id(ent)) is not None
 
         # BGZONES: 원경은 y-sort 풀에 넣지 않고, 존 정책대로 별도로 draw
-        t_bg_z = _pnow() if perf_detail else None
+        t_bg_z = _pnow() if perf_detail_on else None
         if bg_zones_norm and ent_bg_zone_idx:
             try:
                 tilt_on_now = bool(tilt_active)
@@ -6735,10 +7168,9 @@ def main():
                             **_r3_draw_kw,
                         )
 
-        if perf_detail and t_bg_z is not None:
+        if perf_detail_on and t_bg_z is not None:
             _padd("bg_zones", _pnow() - t_bg_z)
 
-        t_ps = _pnow() if perf_detail else None
         _hi = getattr(player, "held_item", None)
 
         def _skip_world_obj_draw(o):
@@ -6752,7 +7184,7 @@ def main():
         # --- 맵 ambient 물결 타일 (배경 위 · 캐릭터/활동 아래) ---
         # field.wave_tiles: 공유 프레임 + 뷰포트 컬링 (오브젝트 다수 배치 대비 저부하)
         if getattr(wave_fx, "enabled", False):
-            t_wv = _pnow() if perf_enabled else None
+            t_wv = _pnow() if perf_on else None
             try:
                 wave_fx.update_and_draw(
                     render_surf,
@@ -6768,7 +7200,7 @@ def main():
                 )
             except Exception:
                 pass
-            if perf_enabled and t_wv is not None:
+            if perf_on and t_wv is not None:
                 _padd("wave_tiles", _pnow() - t_wv)
 
         # --- 필드 활동: 배경 위·캐릭터 ysort 아래 (연꽃잎·wave 등) ---
@@ -6805,6 +7237,8 @@ def main():
             except Exception:
                 pass
 
+        # sort HUD는 화면 걸러내기 + y 정렬만. 물결·연꽃잎은 여기 넣지 않는다.
+        t_ps = _pnow() if perf_detail_on else None
         if cull_enabled:
             render_pool = [
                 o
@@ -6840,7 +7274,7 @@ def main():
                 except Exception:
                     pass
             y = wy
-            mode = str(getattr(ent, "ysort_mode", "ground") or "ground").strip().lower()
+            mode = getattr(ent, "ysort_mode", None)
             if mode == "visual":
                 try:
                     h = float(getattr(ent, "height", 0) or 0)
@@ -6852,50 +7286,112 @@ def main():
         # 2. 통합 정렬
         # - 1순위: layer
         # - 2순위: Mode7이면 화면 깊이(feet Y), 아니면 월드 Y
-        render_list = sorted(render_pool, key=lambda x: (getattr(x, 'layer', 0), _ysort_y(x)))
+        # 서 있는 자리만 바뀌어도 화면 안 목록이 커지면 정렬이 무거워진다.
+        # 구성과 발 Y가 같으면 지난 순서를 그대로 쓴다.
+        reuse_sort = False
+        if (not _cull_mode7) and ysort_cached_list is not None and len(ysort_sig_pool) == len(render_pool):
+            reuse_sort = True
+            for _a, _b in zip(render_pool, ysort_sig_pool):
+                if _a is not _b:
+                    reuse_sort = False
+                    break
+                try:
+                    if int(_a.pos[1]) != int(getattr(_a, "_ysort_yi", None)) or int(getattr(_a, "layer", 0) or 0) != int(getattr(_a, "_ysort_layer_i", None)):
+                        reuse_sort = False
+                        break
+                except Exception:
+                    reuse_sort = False
+                    break
+        if reuse_sort:
+            render_list = ysort_cached_list
+        else:
+            render_list = sorted(render_pool, key=lambda x: (getattr(x, "layer", 0), _ysort_y(x)))
+            ysort_cached_list = render_list
+            ysort_sig_pool = list(render_pool)
+            for _b in ysort_sig_pool:
+                try:
+                    _b._ysort_yi = int(_b.pos[1])
+                    _b._ysort_layer_i = int(getattr(_b, "layer", 0) or 0)
+                except Exception:
+                    pass
+        # O키 HUD: 이번 프레임에 실제로 그린 수 / 맵 오브젝트 수
+        try:
+            overlay_cache["draw_n"] = int(len(render_list))
+            overlay_cache["obj_n"] = int(len(objs))
+        except Exception:
+            pass
 
-        if perf_detail and t_ps is not None:
+        if perf_detail_on and t_ps is not None:
             _padd("obj_pool_sort", _pnow() - t_ps)
 
         jshadow = flow.save_data.get("jump_shadow_mode", "ground")
         sprite_perspective_q = float(f_q) if callable(y_transform) and (not rotate3d_active) else None
         # 스프라이트 쉬어 LOD: 원근(줌/틸트/쉬어)이 변하는 동안엔 비용을 크게 줄인다.
         sprite_shear_lod = bool(is_zooming or anim_tilt_draw or anim_shear_draw)
+        try:
+            if rotate3d_active:
+                engine_mod._FRAME_BLIT_TOKEN = None
+            else:
+                engine_mod._FRAME_BLIT_TOKEN = (
+                    round(float(cam_draw_x), 2),
+                    round(float(cam_draw_y), 2),
+                    round(float(z), 3),
+                    round(float(f_q), 3) if callable(y_transform) else 0,
+                    round(float(shear_smoothed), 2),
+                    round(float(tilt_current), 3),
+                )
+        except Exception:
+            engine_mod._FRAME_BLIT_TOKEN = None
         # 3. 순서대로 그리기
-        t0 = _pnow() if perf_enabled else None
+        # 멈춰 있으면 연속된 고정 오브젝트는 한 장으로 재사용. 3D 회전은 예전 경로.
+        t0 = _pnow() if perf_on else None
         do_topn = draw_topn_enabled and (loop_i % draw_topn_sample_every == 0)
         topn_left = draw_topn_max_items if do_topn else 0
-        for item in render_list:
+        try:
+            _pcx = float(cam_draw_x)
+            _pcy = float(cam_draw_y)
+        except Exception:
+            _pcx, _pcy = 0.0, 0.0
+        if prop_cam_hold is None:
+            prop_frame_delta = 999.0
+        else:
+            prop_frame_delta = max(abs(_pcx - prop_cam_hold[0]), abs(_pcy - prop_cam_hold[1]))
+        if prop_frame_delta <= 0.35:
+            prop_still_frames = min(60, int(prop_still_frames) + 1)
+        else:
+            prop_still_frames = 0
+        prop_cam_hold = (_pcx, _pcy)
+        prop_batch_on = bool(CONFIG.get("STATIC_PROP_BATCH_ENABLED", True)) and (not rotate3d_active)
+        batch_hits = 0
+        _ri = 0
+        _rn = len(render_list)
+        _slot_i = 0
+        while _ri < _rn:
+            item = render_list[_ri]
+            _tok = engine_mod._FRAME_BLIT_TOKEN
+            if (
+                _tok is not None
+                and isinstance(item, FieldItem)
+                and len(getattr(item, "frames", ()) or ()) <= 1
+                and getattr(item, "_vis_tok", None) == _tok
+                and getattr(item, "_vis_img", None) == id(item.image)
+            ):
+                _vp = getattr(item, "_vis_pos", None)
+                if _vp is not None:
+                    render_surf.blit(_vp[0], (_vp[1], _vp[2]))
+                _ri += 1
+                continue
+            if prop_batch_on and _item_is_static_prop(item):
+                _rj = _ri + 1
+                while _rj < _rn and _item_is_static_prop(render_list[_rj]):
+                    _rj += 1
+                batch_hits += _blit_static_prop_run(render_list[_ri:_rj], _slot_i)
+                _slot_i += 1
+                _ri = _rj
+                continue
             if do_topn and topn_left > 0:
                 t_item0 = _pnow()
-            if isinstance(item, FieldItem):
-                # player 객체를 인자로 넘겨서 내부에서 layer를 비교하게 합니다.
-                item.draw(
-                    render_surf,
-                    cam_draw_x,
-                    cam_draw_y,
-                    global_frame=global_anim_timer,
-                    zoom=cam.current_zoom,
-                    player=player,
-                    y_transform=y_transform,
-                    x_offset_fn=x_offset_fn,
-                    sprite_perspective_q=sprite_perspective_q,
-                    shear_lod=sprite_shear_lod,
-                    **_r3_draw_kw,
-                )
-            else:
-                item.draw(
-                    render_surf,
-                    cam_draw_x,
-                    cam_draw_y,
-                    zoom=cam.current_zoom,
-                    jump_shadow_mode=jshadow,
-                    y_transform=y_transform,
-                    x_offset_fn=x_offset_fn,
-                    sprite_perspective_q=sprite_perspective_q,
-                    shear_lod=sprite_shear_lod,
-                    **_r3_draw_kw,
-                )
+            _draw_render_item(item, render_surf)
             if do_topn and topn_left > 0:
                 dt_ms = (_pnow() - t_item0) * 1000.0
                 k = _draw_key(item)
@@ -6906,8 +7402,13 @@ def main():
                     prev[0] += dt_ms
                     prev[1] += 1
                 topn_left -= 1
+            _ri += 1
+        try:
+            overlay_cache["prop_batch_hits"] = int(batch_hits)
+        except Exception:
+            pass
 
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _padd("obj_draw", _pnow() - t0)
 
         if draw_topn_enabled:
@@ -6927,7 +7428,7 @@ def main():
 
         # --- [위치 변경] 마스크를 모든 오브젝트보다 위에 그리기 ---
         if ui.show_mask:
-            t0 = _pnow() if perf_enabled else None
+            t0 = _pnow() if perf_on else None
             # 3D_ROTATE(Mode7) 활성 시: 배경과 같은 시점·원근으로 마스크도 샘플링
             if rotate3d_active and isinstance(rotate3d_mode7_ctx, dict) and mask is not None and rotate3d_cfg is not None:
                 try:
@@ -7159,7 +7660,7 @@ def main():
                 else:
                     if s_mask is not None:
                         render_surf.blit(s_mask, (bg_dx, bg_dy))
-            if perf_enabled and t0 is not None:
+            if perf_on and t0 is not None:
                 _dt_mask = _pnow() - t0
                 _padd("mask", _dt_mask)
                 if anim_ts:
@@ -7200,7 +7701,7 @@ def main():
             bg_w, bg_h = int(map_bg_w), int(map_bg_h)
         except Exception:
             bg_w, bg_h = CONFIG["WIDTH"], CONFIG["HEIGHT"]
-        t0 = _pnow() if perf_enabled else None
+        t0 = _pnow() if perf_on else None
         cloud_fx.update_and_draw_world(
             render_surf,
             dt_visual_sec,
@@ -7226,11 +7727,11 @@ def main():
             map_size=(bg_w, bg_h),
             mode7_ctx=rotate3d_mode7_ctx if rotate3d_active else None,
         )
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _padd("cloud", _pnow() - t0)
 
         # [추가] 이펙트 그리기 — FieldItem 과 동일 틸트/쉬어/원근 (ANIM_ONCE 좌표 일치)
-        t0 = _pnow() if perf_enabled else None
+        t0 = _pnow() if perf_on else None
         for e in ev_mgr.active_effects:
             e.draw(
                 render_surf,
@@ -7243,7 +7744,7 @@ def main():
                 shear_lod=sprite_shear_lod,
                 **_r3_draw_kw,
             )
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _padd("effects", _pnow() - t0)
 
         # [추가] 클릭 피드백 그리기 (월드에 붙는 표시이므로 월드 렌더에 포함)
@@ -7645,7 +8146,7 @@ def main():
 
         # --- 월드 줌(후처리) 합성: world_surf -> draw_surf ---
         # 오버레이(UI)는 줌 영향을 받지 않으므로, 여기서만 스케일한다.
-        t_wz0 = _pnow() if perf_enabled else None
+        t_wz0 = _pnow() if perf_on else None
         render_surf = draw_surf
         try:
             lw_i = int(CONFIG["WIDTH"])
@@ -7654,9 +8155,9 @@ def main():
             lw_i, lh_i = 320, 240
         render_surf.fill((30, 30, 30))
         if (not world_zoom_enabled) or abs(float(world_zoom_draw) - 1.0) <= 1e-6:
-            t_wz_bl0 = _pnow() if perf_detail else None
+            t_wz_bl0 = _pnow() if perf_detail_on else None
             render_surf.blit(world_surf, (0, 0))
-            if perf_detail and t_wz_bl0 is not None:
+            if perf_detail_on and t_wz_bl0 is not None:
                 _padd("wz_blit", _pnow() - t_wz_bl0)
             # 입력 역변환 캐시도 "실제 합성 결과" 기준으로 확정
             try:
@@ -7672,12 +8173,12 @@ def main():
             sh_i = max(1, int(round(float(lh_i) * zf)))
             if world_zoom_tmp is None or world_zoom_tmp.get_width() != sw_i or world_zoom_tmp.get_height() != sh_i:
                 world_zoom_tmp = pygame.Surface((sw_i, sh_i))
-            t_wz_sc0 = _pnow() if perf_detail else None
+            t_wz_sc0 = _pnow() if perf_detail_on else None
             try:
                 pygame.transform.scale(world_surf, (sw_i, sh_i), world_zoom_tmp)
             except Exception:
                 world_zoom_tmp = pygame.transform.scale(world_surf, (sw_i, sh_i))
-            if perf_detail and t_wz_sc0 is not None:
+            if perf_detail_on and t_wz_sc0 is not None:
                 _padd("wz_scale", _pnow() - t_wz_sc0)
             # 렌더링 시점: cam.to_screen(cam.pos)은 쉬어 "렌더 전용" cam_draw 보정을 모름 → 앵커가 어긋난다.
             try:
@@ -7706,11 +8207,11 @@ def main():
                 pass
             bx = int(round(float(world_zoom_off_x)))
             by = int(round(float(world_zoom_off_y)))
-            t_wz_bl0 = _pnow() if perf_detail else None
+            t_wz_bl0 = _pnow() if perf_detail_on else None
             render_surf.blit(world_zoom_tmp, (bx, by))
-            if perf_detail and t_wz_bl0 is not None:
+            if perf_detail_on and t_wz_bl0 is not None:
                 _padd("wz_blit", _pnow() - t_wz_bl0)
-        if perf_enabled and t_wz0 is not None:
+        if perf_on and t_wz0 is not None:
             _padd("world_zoom", _pnow() - t_wz0)
 
 
@@ -7748,7 +8249,7 @@ def main():
                 _draw_mg(render_surf, get_ui_font)
 
         # --- 화면 전체 FX (비·구름 톤 등) — SCREEN·exit 아래 ---
-        t_sfx0 = _pnow() if perf_enabled else None
+        t_sfx0 = _pnow() if perf_on else None
         try:
             draw_screen_fx_tone(
                 render_surf,
@@ -7790,10 +8291,10 @@ def main():
             )
         except Exception:
             pass
-        if perf_enabled and t_sfx0 is not None:
+        if perf_on and t_sfx0 is not None:
             _padd("screen_fx", _pnow() - t_sfx0)
 
-        t_ui = _pnow() if perf_enabled else None
+        t_ui = _pnow() if perf_on else None
         try:
             head_ctx = {
                 "cam_draw_x": float(cam_draw_x),
@@ -7812,13 +8313,13 @@ def main():
         except Exception:
             head_ctx = None
         ev_mgr.draw_ui_overlays(render_surf, head_ctx, layer="chrome")
-        if perf_enabled and t_ui is not None:
+        if perf_on and t_ui is not None:
             _padd("ui_overlay_chrome", _pnow() - t_ui)
 
         # [추가] SCREEN 오버레이 (인트로/슬라이드) — 비·exit 위, 페이드·대화 아래
-        t0 = _pnow() if perf_enabled else None
+        t0 = _pnow() if perf_on else None
         ev_mgr.draw_screen_overlay(render_surf)
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _padd("overlay", _pnow() - t0)
 
         # 페이드 — 월드·SCREEN 위, 대화창 아래 (페이드아웃 중에도 SAY 표시)
@@ -7836,9 +8337,9 @@ def main():
             fade_overlay_surf.set_alpha(ev_mgr.fade_alpha)
             render_surf.blit(fade_overlay_surf, (0, 0))
 
-        t_ui = _pnow() if perf_enabled else None
+        t_ui = _pnow() if perf_on else None
         ev_mgr.draw_ui_overlays(render_surf, head_ctx, layer="dialog")
-        if perf_enabled and t_ui is not None:
+        if perf_on and t_ui is not None:
             _padd("ui_overlay_dialog", _pnow() - t_ui)
 
         # 이벤트 피커 / 디버그 패널 — SAY·모달 확인창보다 위(최상단)
@@ -7862,7 +8363,7 @@ def main():
             pass
 
         # 월드 후단: 대화·디버그 블릿·존 박스·커서 등
-        t_wtail0 = _pnow() if perf_detail else None
+        t_wtail0 = _pnow() if perf_detail_on else None
 
         
 
@@ -7890,7 +8391,7 @@ def main():
         # 디버그/오버레이 텍스트는 1초에 1번만 갱신해서 비용을 줄인다.
         now_ov = time.time()
         if now_ov - overlay_last_update_t >= overlay_update_interval:
-            t_ob0 = _pnow() if perf_detail else None
+            t_ob0 = _pnow() if perf_detail_on else None
             overlay_last_update_t = now_ov
             overlay_cache["rss_mb"] = rss_mb()
             try:
@@ -7938,54 +8439,30 @@ def main():
                 if cache_stats_log:
                     log_line(cache_text)
 
-            # 성능(두번째 줄): frame(전체) - fps_pace_ms(루프 맨 위 clock.tick 구간, FPS 캡 대기 포함) ≈ 나머지 작업(ms)
-            # - fps_pace_ms는 대기 시간이 크게 잡힐 수 있음(30fps면 ~33ms 근처가 정상일 수 있음)
-            # - frame은 루프 전체(대기 포함). 둘을 분리해 "이 장면에서 가능한 처리량"을 추정한다.
-            perf_line = ""
-            try:
-                f_arr = perf_buf.get("frame") or []
-                t_arr = perf_buf.get("fps_pace_ms") or []
-                if f_arr and t_arr:
-                    f_ms = float(statistics.median(f_arr))
-                    t_ms = float(statistics.median(t_arr))
-                    cpu_ms = max(0.0, f_ms - t_ms)
-                    fps_cap = 1000.0 / max(1e-3, cpu_ms) if cpu_ms > 0.05 else 999.0
-                    use = cpu_ms / 16.666 if cpu_ms > 0 else 0.0
-                    # 짧게: CPUms / approxFPS / 60fps 대비 배수
-                    perf_line = f"PERF CPU:{cpu_ms:.1f}ms ~{fps_cap:.0f}fps ({use:.2f}x)"
-            except Exception:
-                perf_line = ""
-            if perf_line != overlay_cache.get("perf_text", ""):
-                overlay_cache["perf_text"] = perf_line
-                if perf_line:
-                    try:
-                        overlay_cache["perf_surf"] = font.render(perf_line, True, (210, 235, 255))
-                    except Exception:
-                        overlay_cache["perf_surf"] = None
-                else:
-                    overlay_cache["perf_surf"] = None
-
+            # O키 HUD: 실측 fps, work/wait, 구간 ms. 문자열·폰트는 이 간격으로만 만든다.
             if ui.show_overlay_text:
                 try:
-                    fps_show = int(round(float(clock.get_fps())))
+                    perf_rows = _overlay_perf_rows()
                 except Exception:
-                    fps_show = 0
-                debug_text = (
-                    f"FPS: {fps_show} | Pos: ({int(player.pos[0])}, {int(player.pos[1])})"
-                )
-                if overlay_cache["rss_mb"] is not None:
-                    debug_text += f" | RSS:{float(overlay_cache['rss_mb']):.0f}MB"
+                    perf_rows = [("FPS --", (255, 255, 255))]
                 if isinstance(cs, dict):
                     try:
-                        debug_text += f" | IMG:{int(cs.get('img_count',0))} (~{float(cs.get('img_est_mb',0.0)):.0f}MB)"
+                        perf_rows.append((
+                            f"img {int(cs.get('img_count', 0))} ~{float(cs.get('img_est_mb', 0.0)):.0f}MB",
+                            (240, 240, 210),
+                        ))
                     except Exception:
                         pass
-                if debug_text != overlay_cache.get("debug_text", ""):
-                    overlay_cache["debug_text"] = debug_text
-                    try:
-                        overlay_cache["debug_surf"] = font.render(debug_text, True, (255, 255, 255))
-                    except Exception:
-                        overlay_cache["debug_surf"] = None
+                perf_key = tuple((txt, col) for txt, col in perf_rows)
+                if perf_key != overlay_cache.get("perf_rows_key"):
+                    overlay_cache["perf_rows_key"] = perf_key
+                    surfs = []
+                    for txt, col in perf_rows:
+                        try:
+                            surfs.append(font.render(str(txt), True, col))
+                        except Exception:
+                            pass
+                    overlay_cache["perf_line_surfs"] = surfs or None
 
                 bgm = music_mgr.get_title()
                 bgm_text = f"BGM: {bgm}" if bgm else ""
@@ -8039,30 +8516,39 @@ def main():
                     else:
                         overlay_cache["rss_surf"] = None
 
-            if perf_detail and t_ob0 is not None:
+            if perf_detail_on and t_ob0 is not None:
                 _padd("overlay_build", _pnow() - t_ob0)
 
         # 디버그 정보 표시(렌더는 매 프레임, 텍스트 생성/렌더만 1초에 1번)
         if ui.show_overlay_text:
-            try:
-                _ov_x = max(4, int(CONFIG["WIDTH"]) - int(round(300.0 * float(CONFIG["WIDTH"]) / 640.0)))
-            except Exception:
-                _ov_x = 20
             try:
                 _ov_bgm_y = int(CONFIG["HEIGHT"]) - int(round(scale_ui_text_px(28, screen_w=int(CONFIG["WIDTH"]))))
             except Exception:
                 _ov_bgm_y = int(CONFIG["HEIGHT"]) - 28
             try:
                 _ov_lh = max(10, int(font.get_height()) + 1)
-                _ov_y0 = int(round(scale_ui_text_px(8, screen_w=int(CONFIG["WIDTH"]))))
+                _ov_y0 = int(round(scale_ui_text_px(4, screen_w=int(CONFIG["WIDTH"]))))
+                _ov_right = max(4, int(CONFIG["WIDTH"]) - 2)
             except Exception:
-                _ov_lh, _ov_y0 = 14, 8
-            if overlay_cache.get("debug_surf") is not None:
-                render_surf.blit(overlay_cache["debug_surf"], (_ov_x, _ov_y0))
-            if overlay_cache.get("perf_surf") is not None:
-                render_surf.blit(overlay_cache["perf_surf"], (_ov_x, _ov_y0 + _ov_lh))
+                _ov_lh, _ov_y0, _ov_right = 14, 4, 318
+            # 오른쪽 정렬. 320폭에서 긴 한 줄이 화면 밖으로 나가지 않게 짧은 줄만 쓴다.
+            _perf_surfs = overlay_cache.get("perf_line_surfs") or []
+            for _pi, _ps in enumerate(_perf_surfs):
+                if _ps is None:
+                    continue
+                try:
+                    render_surf.blit(_ps, (_ov_right - int(_ps.get_width()), _ov_y0 + _pi * _ov_lh))
+                except Exception:
+                    pass
             if overlay_cache.get("cache_surf") is not None:
-                render_surf.blit(overlay_cache["cache_surf"], (_ov_x, _ov_y0 + _ov_lh * 2))
+                try:
+                    _cs = overlay_cache["cache_surf"]
+                    render_surf.blit(
+                        _cs,
+                        (_ov_right - int(_cs.get_width()), _ov_y0 + len(_perf_surfs) * _ov_lh),
+                    )
+                except Exception:
+                    pass
             if overlay_cache.get("bgm_surf") is not None:
                 render_surf.blit(overlay_cache["bgm_surf"], (int(round(scale_ui_text_px(70, screen_w=int(CONFIG["WIDTH"])))), _ov_bgm_y))
             prog_surfs = overlay_cache.get("prog_surfs")
@@ -8166,7 +8652,7 @@ def main():
             # 외곽선으로 가시성 강화
             pygame.draw.rect(render_surf, (0, 0, 0), pygame.Rect(rx - 1, ry - 1, cur_sz + 2, cur_sz + 2), 1)
 
-        if perf_detail and t_wtail0 is not None:
+        if perf_detail_on and t_wtail0 is not None:
             _padd("world_tail", _pnow() - t_wtail0)
 
         # 화면 흔들림 — 연출 전체(대화·SCREEN·페이드 포함)에 적용
@@ -8183,31 +8669,32 @@ def main():
 
         # 최종 프레임: 논리 해상도(draw_surf) → 물리 화면(screen)
         # NATIVE_640(scale_factor==1)에서도 draw_surf는 별도 Surface이므로 반드시 blit해야 한다.
-        t_pr0 = _pnow() if perf_enabled else None
+        t_pr0 = _pnow() if perf_on else None
         _present_draw_surf_to_screen(
             screen, draw_surf, scale_factor=scale_factor, present_tmp=present_scale_tmp
         )
-        if perf_enabled and t_pr0 is not None:
+        if perf_on and t_pr0 is not None:
             _padd("present", _pnow() - t_pr0)
 
-        if perf_enabled and t_render0 is not None:
+        if perf_on and t_render0 is not None:
             _padd("render_cpu", _pnow() - t_render0)
 
-        t0 = _pnow() if perf_enabled else None
+        t0 = _pnow() if perf_on else None
         pygame.display.flip()
         _diag_mark("after_flip")
-        if perf_enabled and t0 is not None:
+        if perf_on and t0 is not None:
             _padd("flip", _pnow() - t0)
 
         # fixed timestep에서는 이미 루프 시작에서 FPS 캡을 걸었으므로 여기서 tick()을 또 호출하면
         # 다음 프레임의 dt_real_ms가 0에 가까워져 sim_steps가 망가지고(=게임 속도가 느려짐) stutter가 생긴다.
 
-        if perf_enabled and t_frame0 is not None:
+        if perf_on and t_frame0 is not None:
             _padd("frame", _pnow() - t_frame0)
-            perf_frame_i += 1
-            if (perf_frame_i - perf_last_dump) >= perf_print_every:
-                perf_last_dump = perf_frame_i
-                _pdump()
+            if perf_enabled:
+                perf_frame_i += 1
+                if (perf_frame_i - perf_last_dump) >= perf_print_every:
+                    perf_last_dump = perf_frame_i
+                    _pdump()
 
     # 종료 세이브:
     # - 인트로/데모/캐릭터선택 중: 기존 세이브 유지
@@ -8219,9 +8706,9 @@ def main():
         announce=True,
     )
     if _is_onboarding_save_blocked(flow, field_activities):
-        print("[save] skipped — onboarding (intro/demo/char_select)")
+        print("[save] skipped - onboarding (intro/demo/char_select)")
     elif getattr(flow, "is_event_save_guarded", lambda: False)():
-        print("[save] skipped — event in progress (last bookmark kept)")
+        print("[save] skipped - event in progress (last bookmark kept)")
     else:
         _save_game_with_activity_anchor(
             flow, field_activities, map_id, player.pos, objs=objs, npcs=npcs, ev_mgr=ev_mgr

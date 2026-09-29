@@ -739,6 +739,8 @@ except Exception:
 
 _SPRITE_SCALE_CACHE = OrderedDict()  # key -> (Surface, est_mb)
 _SPRITE_SCALE_CACHE_MB = 0.0
+# (cam, zoom, perspective, shear, tilt). 같으면 한 프레임 그림의 소품은 위치를 다시 계산하지 않는다.
+_FRAME_BLIT_TOKEN = None
 
 
 def _est_rgba_mb(w: int, h: int) -> float:
@@ -2248,6 +2250,145 @@ def _mode7_fallback_steps(cfg):
     return max(1, min(8, xs)), max(1, min(4, ys))
 
 
+def _mode7_fast_enabled() -> bool:
+    try:
+        return bool(CONFIG.get("ROTATE3D_FAST_C", True))
+    except Exception:
+        return True
+
+
+def _mode7_pack_surface(surf):
+    """C 샘플러용 폭·피치·채널 시프트. pygame 기본 32비트 포맷을 그대로 전달한다."""
+    shifts = surf.get_shifts()
+    losses = surf.get_losses()
+    masks = surf.get_masks()
+    return (
+        int(surf.get_width()),
+        int(surf.get_height()),
+        int(surf.get_pitch()),
+        int(surf.get_bytesize()),
+        int(shifts[0]),
+        int(shifts[1]),
+        int(shifts[2]),
+        int(losses[0]),
+        int(losses[1]),
+        int(losses[2]),
+        int(masks[0]),
+        int(masks[1]),
+        int(masks[2]),
+    )
+
+
+def _mode7_sample_with_fast(
+    dst,
+    map_surf,
+    *,
+    w,
+    h,
+    mw,
+    mh,
+    subsample,
+    horizon,
+    horizon_full,
+    ctx_w,
+    ctx_h,
+    sample_all,
+    phase,
+    fwd_x,
+    fwd_y,
+    lat_x,
+    lat_y,
+    cam_h,
+    near,
+    depth_mul,
+    lateral_mul,
+    cx,
+    cy,
+    view_cx,
+    ground_rgb,
+) -> bool:
+    """
+    바닥 샘플만 C로. 성공하면 True.
+    실패·모듈 없음은 False 이고, 호출부가 numpy / 파이썬 루프로 이어간다.
+    """
+    if not _mode7_fast_enabled():
+        return False
+    try:
+        import summerleaf_fast
+    except ImportError:
+        return False
+    try:
+        gr, gg, gb = int(ground_rgb[0]), int(ground_rgb[1]), int(ground_rgb[2])
+    except Exception:
+        gr, gg, gb = 0, 0, 0
+    dst.lock()
+    map_surf.lock()
+    try:
+        dst_pack = _mode7_pack_surface(dst)
+        map_pack = _mode7_pack_surface(map_surf)
+        ints = (
+            dst_pack[0],
+            dst_pack[1],
+            dst_pack[2],
+            dst_pack[3],
+            dst_pack[4],
+            dst_pack[5],
+            dst_pack[6],
+            dst_pack[7],
+            dst_pack[8],
+            dst_pack[9],
+            dst_pack[10],
+            dst_pack[11],
+            dst_pack[12],
+            map_pack[0],
+            map_pack[1],
+            map_pack[2],
+            map_pack[3],
+            map_pack[4],
+            map_pack[5],
+            map_pack[6],
+            map_pack[7],
+            map_pack[8],
+            map_pack[9],
+            int(horizon),
+            1 if sample_all else 0,
+            int(phase) & 1,
+            1 if subsample else 0,
+            int(ctx_w),
+            int(ctx_h),
+            int(horizon_full),
+            gr,
+            gg,
+            gb,
+        )
+        floats = (
+            float(fwd_x),
+            float(fwd_y),
+            float(lat_x),
+            float(lat_y),
+            float(cam_h),
+            float(near),
+            float(depth_mul),
+            float(lateral_mul),
+            float(cx),
+            float(cy),
+            float(view_cx),
+        )
+        summerleaf_fast.sample_mode7(dst.get_buffer(), map_surf.get_buffer(), ints, floats)
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            map_surf.unlock()
+        except Exception:
+            pass
+        try:
+            dst.unlock()
+        except Exception:
+            pass
+
+
 def _mode7_sample_into(dst, map_surf, ctx, *, fill_sky=True, clear_color=(0, 0, 0), cfg=None):
     """
     Mode7 픽셀 샘플을 dst 에 쓴다.
@@ -2299,6 +2440,44 @@ def _mode7_sample_into(dst, map_surf, ctx, *, fill_sky=True, clear_color=(0, 0, 
                 pass
         sample_all = True
         phase = 0
+
+    ground_rgb = _rotate3d_mode7_parse_rgb(
+        (cfg or {}).get(
+            "ground_fill_color",
+            CONFIG.get("ROTATE3D_GROUND_FILL_COLOR", (0, 0, 0)),
+        ),
+        (0, 0, 0),
+    )
+    if _mode7_sample_with_fast(
+        dst,
+        map_surf,
+        w=w,
+        h=h,
+        mw=mw,
+        mh=mh,
+        subsample=subsample,
+        horizon=horizon,
+        horizon_full=horizon_full,
+        ctx_w=ctx_w,
+        ctx_h=ctx_h,
+        sample_all=sample_all,
+        phase=phase,
+        fwd_x=fwd_x,
+        fwd_y=fwd_y,
+        lat_x=lat_x,
+        lat_y=lat_y,
+        cam_h=cam_h,
+        near=near,
+        depth_mul=depth_mul,
+        lateral_mul=lateral_mul,
+        cx=cx,
+        cy=cy,
+        view_cx=view_cx,
+        ground_rgb=ground_rgb,
+    ):
+        if interlace_on:
+            _mode7_interlace_end(dst, sample_all=sample_all)
+        return True
 
     def _row_indices(y0, y1):
         if sample_all or not interlace_on:
@@ -2769,6 +2948,17 @@ def _shear_surface_by_field_xoffset(
     except Exception:
         base_off = 0.0
 
+    shifts = _sprite_shear_relative_shifts(h, slice_h, top_snap, x_offset_fn, base_off)
+    if shifts is None:
+        return render_img, 0
+    return _sprite_shear_surface_from_shifts(render_img, h, slice_h, shifts)
+
+
+def _sprite_shear_relative_shifts(h, slice_h, top_snap, x_offset_fn, base_off):
+    """
+    발 행을 0으로 둔 슬라이스별 가로 이동(px).
+    캐시 키로 쓴다. 화면에서의 절대 위치는 들어가지 않는다.
+    """
     shifts = []
     for yy in range(0, h, slice_h):
         hh = min(slice_h, h - yy)
@@ -2781,14 +2971,17 @@ def _shear_surface_by_field_xoffset(
         except Exception:
             off = base_off
         shifts.append(int(round(off - base_off)))
-
     if not shifts:
-        return render_img, 0
+        return None
+    if max(shifts) - min(shifts) == 0:
+        return None
+    return tuple(shifts)
+
+
+def _sprite_shear_surface_from_shifts(render_img, h, slice_h, shifts):
+    w = int(render_img.get_width())
     mn = min(shifts)
     mx = max(shifts)
-    if mx - mn == 0:
-        return render_img, 0
-
     out_w = w + (mx - mn)
     out = pygame.Surface((out_w, h), pygame.SRCALPHA)
     bands = []
@@ -2808,8 +3001,74 @@ def _shear_surface_by_field_xoffset(
             blit(render_img, (dx, yy), area=Rect(0, yy, w, hh))
         except Exception:
             pass
-    # bottom 행은 shift=0 → 원래 x에 오도록 dx_adjust=mn 반환
     return out, int(mn)
+
+
+# 이번 프레임 배경 쉬어와 같은 직선. (band_top, band_h, shear_px, reverse)
+# 스프라이트가 이 띠 안이면 화면 Y와 상관없이 같은 기울임 그림이다.
+_FRAME_SHEAR_CTX = None
+_LINEAR_SHIFT_CACHE = {}
+
+
+def clear_frame_sprite_shear():
+    global _FRAME_SHEAR_CTX
+    _FRAME_SHEAR_CTX = None
+
+
+def set_frame_sprite_shear(band_top, band_h, shear_px, reverse):
+    """배경 x_offset 과 같은 직선 쉬어. 오브젝트 그리기 전에 프레임당 한 번."""
+    global _FRAME_SHEAR_CTX
+    try:
+        top = float(band_top)
+        band = float(band_h)
+        sh = int(shear_px)
+        rev = bool(reverse)
+    except Exception:
+        _FRAME_SHEAR_CTX = None
+        return
+    if band <= 1.0 or sh <= 0:
+        _FRAME_SHEAR_CTX = None
+        return
+    _FRAME_SHEAR_CTX = (top, band, sh, rev)
+
+
+def _linear_sprite_shear_shifts(h, slice_h, shear_px, band_h, reverse):
+    """
+    발 행을 0으로 둔 슬라이스 이동.
+    띠 안에서는 절대 화면 Y가 들어가지 않는다. 같은 키는 캐시된 튜플을 그대로 쓴다.
+    """
+    try:
+        hh = int(h)
+        sl = int(slice_h)
+        sh = int(shear_px)
+        band_q = int(round(float(band_h) * 4.0))
+    except Exception:
+        return None
+    if hh <= 1 or sl <= 0 or sh <= 0 or band_q <= 0:
+        return None
+    rev_i = 1 if reverse else 0
+    key = (hh, sl, sh, band_q, rev_i)
+    if key in _LINEAR_SHIFT_CACHE:
+        return _LINEAR_SHIFT_CACHE[key]
+    band = float(band_q) / 4.0
+    scale = float(sh) / band
+    if rev_i:
+        scale = -scale
+    shifts = []
+    yy = 0
+    while yy < hh:
+        slice_hh = sl if yy + sl <= hh else (hh - yy)
+        dist = float(hh - (yy + 0.5 * float(slice_hh)))
+        shifts.append(int(round(dist * scale)))
+        yy += slice_hh
+    if not shifts or (max(shifts) - min(shifts) == 0):
+        result = None
+    else:
+        result = tuple(shifts)
+    if len(_LINEAR_SHIFT_CACHE) > 1024:
+        _LINEAR_SHIFT_CACHE.clear()
+    _LINEAR_SHIFT_CACHE[key] = result
+    return result
 
 
 class MusicManager:
@@ -7298,52 +7557,98 @@ def _prepare_field_sprite_blit(
                 slice_h = max(int(slice_h), 14)
         top_y = float(dy_base) - float(anchor_y_from_top)
         bot_y = float(dy_base) + float(render_img.get_height() - int(anchor_y_from_top))
-        try:
-            q = int(CONFIG.get("SPRITE_SHEAR_Y_QUANT_PX", 2) or 2)
-        except Exception:
-            q = 2
-        if bool(shear_lod):
-            try:
-                q = int(CONFIG.get("SPRITE_SHEAR_Y_QUANT_PX_LOD", 8) or 8)
-            except Exception:
-                q = max(4, q)
-        q = max(1, min(32, int(q)))
-        try:
-            qtop = int(round(float(top_y) / float(q))) * q
-            qbot = int(round(float(bot_y) / float(q))) * q
-            base_off_i = int(round(float(x_offset_fn(float(qbot)))))
-        except Exception:
-            qtop, qbot, base_off_i = int(round(top_y)), int(round(bot_y)), 0
-        skey = (id(render_img), int(slice_h), int(qtop), int(qbot), int(base_off_i))
-        g_cached = _sprite_field_shear_cache_get(skey)
-        if g_cached is not None:
-            render_img, dx_adj = g_cached[0], int(g_cached[1])
-        else:
-            cached = getattr(shear_cache_holder, "_sprite_shear_cache", None) if shear_cache_holder else None
-            if cached is not None and cached.get("key") == skey:
-                render_img = cached.get("surf", render_img)
-                dx_adj = int(cached.get("dx", 0) or 0)
-            else:
-                if int(slice_h) >= 999999:
-                    dx_adj = 0
+        rh = int(anchor_y_from_top)
+        src_id = id(render_img)
+        ctx = _FRAME_SHEAR_CTX
+        resolved = False
+        # 띠 안 스프라이트는 위치와 무관한 기울임. 개체에 붙여 두고 다음 프레임은 비교만 한다.
+        if ctx is not None and int(slice_h) < 999999 and rh > 1:
+            band_top, band_h, shear_i, rev = ctx
+            if float(top_y) >= float(band_top) - 1.0 and float(bot_y) <= float(band_top) + float(band_h) + 1.0:
+                band_q = int(round(float(band_h) * 4.0))
+                rev_i = 1 if rev else 0
+                pack = getattr(shear_cache_holder, "_shear_lin", None) if shear_cache_holder is not None else None
+                if (
+                    pack is not None
+                    and pack[0] == src_id
+                    and pack[1] == rh
+                    and pack[2] == int(slice_h)
+                    and pack[3] == int(shear_i)
+                    and pack[4] == band_q
+                    and pack[5] == rev_i
+                ):
+                    render_img = pack[6]
+                    dx_adj = int(pack[7])
+                    resolved = True
                 else:
-                    render_img, dx_adj = _shear_surface_by_field_xoffset(
-                        render_img,
-                        top_y_screen=float(qtop),
-                        bottom_y_screen=float(qbot),
-                        x_offset_fn=x_offset_fn,
-                        slice_h=slice_h,
+                    shifts = _linear_sprite_shear_shifts(rh, int(slice_h), int(shear_i), float(band_h), bool(rev))
+                    if shifts is None:
+                        dx_adj = 0
+                    else:
+                        skey = ("L", src_id, rh, int(slice_h), int(shear_i), band_q, rev_i)
+                        g_cached = _sprite_field_shear_cache_get(skey)
+                        if g_cached is not None:
+                            render_img, dx_adj = g_cached[0], int(g_cached[1])
+                        else:
+                            render_img, dx_adj = _sprite_shear_surface_from_shifts(
+                                render_img, rh, int(slice_h), shifts
+                            )
+                            _sprite_field_shear_cache_put(skey, render_img, dx_adj)
+                    if shear_cache_holder is not None:
+                        try:
+                            shear_cache_holder._shear_lin = (
+                                src_id,
+                                rh,
+                                int(slice_h),
+                                int(shear_i),
+                                band_q,
+                                rev_i,
+                                render_img,
+                                int(dx_adj),
+                            )
+                        except Exception:
+                            pass
+                    resolved = True
+        if not resolved:
+            try:
+                q = int(CONFIG.get("SPRITE_SHEAR_Y_QUANT_PX", 2) or 2)
+            except Exception:
+                q = 2
+            if bool(shear_lod):
+                try:
+                    q = int(CONFIG.get("SPRITE_SHEAR_Y_QUANT_PX_LOD", 8) or 8)
+                except Exception:
+                    q = max(4, q)
+            q = max(1, min(32, int(q)))
+            try:
+                qtop = int(round(float(top_y) / float(q))) * q
+                qbot = int(round(float(bot_y) / float(q))) * q
+                top_snap = float(qtop)
+                bot_snap = float(qbot)
+                base_off = float(x_offset_fn(float(bot_snap)))
+            except Exception:
+                top_snap = float(top_y)
+                bot_snap = float(bot_y)
+                base_off = 0.0
+            shifts = _sprite_shear_relative_shifts(
+                rh,
+                int(slice_h),
+                top_snap,
+                x_offset_fn,
+                base_off,
+            )
+            skey = (src_id, int(slice_h), shifts)
+            if shifts is None or int(slice_h) >= 999999:
+                dx_adj = 0
+            else:
+                g_cached = _sprite_field_shear_cache_get(skey)
+                if g_cached is not None:
+                    render_img, dx_adj = g_cached[0], int(g_cached[1])
+                else:
+                    render_img, dx_adj = _sprite_shear_surface_from_shifts(
+                        render_img, rh, int(slice_h), shifts
                     )
-                _sprite_field_shear_cache_put(skey, render_img, dx_adj)
-                if shear_cache_holder is not None:
-                    try:
-                        shear_cache_holder._sprite_shear_cache = {
-                            "key": skey,
-                            "surf": render_img,
-                            "dx": int(dx_adj),
-                        }
-                    except Exception:
-                        pass
+                    _sprite_field_shear_cache_put(skey, render_img, dx_adj)
         shear_applied = int(render_img.get_width()) != int(pre_w)
 
     feet_sx = int(round(float(dx_base)))
@@ -7354,6 +7659,113 @@ def _prepare_field_sprite_blit(
         final_dx = float(left_edge_bottom_center_x(feet_sx, render_img.get_width()))
     final_dy = float(feet_sy - float(anchor_y_from_top))
     return render_img, int(round(final_dx)), int(round(final_dy))
+
+
+def blit_field_item_fast(
+    item,
+    screen,
+    cam_x,
+    cam_y,
+    zoom,
+    y_transform,
+    x_offset_fn,
+    sprite_perspective_q,
+    shear_lod=False,
+):
+    """
+    맵 소품의 짧은 그리기.
+    스프라이트 기울임(sprite_tilt)이 켜져 있으면 False 를 돌려 FieldItem.draw 가 맡는다.
+    """
+    if not bool(getattr(item, "is_visible", True)):
+        return True
+    if bool(getattr(item, "is_held", False)):
+        return False
+    if getattr(item, "entity_fx", None):
+        return False
+    try:
+        if int(item.alpha) != 255:
+            return False
+    except Exception:
+        return False
+    asc = getattr(item, "auto_scroll", None)
+    if isinstance(asc, dict):
+        return False
+    try:
+        st = float(item.sprite_tilt)
+    except Exception:
+        st = 1.0
+    if st < 0.999 and callable(x_offset_fn):
+        return False
+    frames = item.frames
+    img = item.image
+    nframes = len(frames)
+    if nframes > 1:
+        delay = item.anim_delay
+        if delay < 16:
+            delay = 16
+        idx = (pygame.time.get_ticks() // delay) % nframes
+        if idx != item.frame_idx:
+            item.frame_idx = idx
+            img = frames[idx]
+            item.image = img
+            try:
+                item._src_w = int(img.get_width())
+                item._src_h = int(img.get_height())
+            except Exception:
+                pass
+    token = _FRAME_BLIT_TOKEN
+    img_id = id(img)
+    if token is not None and getattr(item, "_vis_tok", None) == token and getattr(item, "_vis_img", None) == img_id:
+        pos = getattr(item, "_vis_pos", None)
+        if pos is None:
+            return True
+        screen.blit(pos[0], (pos[1], pos[2]))
+        return True
+    z = float(zoom) * float(entity_combined_zoom_mul(item))
+    dx = (float(item.pos[0]) - float(cam_x)) * z
+    dy = (float(item.pos[1]) - float(cam_y)) * z
+    if y_transform is not None:
+        dy = float(y_transform(dy))
+    dy_q = float(int(round(dy)))
+    if x_offset_fn is not None:
+        dx = float(dx) + float(shear_base_offset_px(dy, x_offset_fn))
+    h_off = float(item.height or 0.0)
+    if h_off > 0.0:
+        dy_q = dy_q - h_off * z
+    sw, sh = screen.get_size()
+    approx_w = float(item._src_w) * z
+    approx_h = float(item._src_h) * z
+    if dx < -approx_w - 40.0 or dx > float(sw) + approx_w + 40.0 or dy_q < -approx_h or dy_q > float(sh) + approx_h + 30.0:
+        if token is not None:
+            item._vis_tok = token
+            item._vis_img = img_id
+            item._vis_pos = None
+        return True
+    render = get_cached_scaled_sprite(
+        img,
+        z,
+        sprite_perspective_q=sprite_perspective_q,
+        sprite_tilt=st,
+    )
+    if render is None:
+        return False
+    rw = int(render.get_width())
+    rh = int(render.get_height())
+    feet_sx = int(round(dx))
+    feet_sy = int(round(dy_q))
+    sx = left_edge_bottom_center_x(feet_sx, rw)
+    sy = int(feet_sy - rh)
+    screen.blit(render, (sx, sy))
+    lab = getattr(item, "_label_cached", None)
+    we = getattr(item, "_world_entry", None)
+    wid = id(we) if isinstance(we, dict) else 0
+    if lab is None or lab[0] != wid or lab[1]:
+        draw_object_text_label(screen, item, dx, dy_q, z)
+    if token is not None:
+        item._vis_tok = token
+        item._vis_img = img_id
+        item._vis_pos = (render, sx, sy)
+    return True
 
 
 # =============================================================================
@@ -8744,6 +9156,18 @@ class FieldItem:
         self._event_speed_restore = False
         self._event_speed_old_mul = 1.0
         self._event_wp_preserve_path_anim = False
+        try:
+            self._src_w = int(self.image.get_width())
+            self._src_h = int(self.image.get_height())
+        except Exception:
+            self._src_w, self._src_h = 16, 16
+        # 슬롯·벽·발판·가림 건물은 상세 draw. 꽃·울타리 같은 소품은 짧은 경로.
+        self._fast_blit_ok = (
+            (not self.is_slot)
+            and (not self.can_hide_player)
+            and (not self.step_react)
+            and (not field_item_is_wall(self))
+        )
 
     def stop_moving(self, preserve_anim_override=False):
         self.path = []
@@ -9002,6 +9426,25 @@ class FieldItem:
                 self.image = self.frames[idx]
 
     def draw(self, screen, cam_x, cam_y, player=None, global_frame=0, zoom=1.0, y_transform=None, x_offset_fn=None, sprite_perspective_q=None, shear_lod=False, x_scale_fn=None, x_shift_fn=None, pivot_xy=None, cam_angle_rad=0.0, mode7_ctx=None, view_w=None):
+        if (
+            not mode7_ctx
+            and not x_scale_fn
+            and not x_shift_fn
+            and pivot_xy is None
+            and getattr(self, "_fast_blit_ok", False)
+        ):
+            if blit_field_item_fast(
+                self,
+                screen,
+                cam_x,
+                cam_y,
+                zoom,
+                y_transform,
+                x_offset_fn,
+                sprite_perspective_q,
+                shear_lod,
+            ):
+                return
         if self.is_held:
             return
         if not bool(getattr(self, "is_visible", True)):
@@ -11011,12 +11454,21 @@ def _normalize_object_text_label(spec):
 
 
 def _get_object_text_label(item):
+    we = getattr(item, "_world_entry", None)
+    wid = id(we) if isinstance(we, dict) else 0
+    cached = getattr(item, "_label_cached", None)
+    if cached is not None and cached[0] == wid:
+        return cached[1]
     base = dict((OBJ_ASSETS.get(str(getattr(item, "name", "") or ""), {}) or {}).get("text_label") or {})
-    we = getattr(item, "_world_entry", None) or {}
     inst = we.get("text_label") if isinstance(we, dict) else None
     if isinstance(inst, dict) and inst:
         base.update(inst)
-    return _normalize_object_text_label(base)
+    spec = _normalize_object_text_label(base)
+    try:
+        item._label_cached = (wid, spec)
+    except Exception:
+        pass
+    return spec
 
 
 def draw_object_text_label(surface, item, anchor_x, anchor_y, zoom=1.0):
