@@ -63,6 +63,27 @@ jobs:
           python -m pip install --upgrade pip
           pip install --upgrade Cython==0.29.33 virtualenv buildozer
 
+      - name: Prepare isolated p4a package build environments
+        env:
+          P4A_REV: 58d21141f17c889bf8585f5665921d72028f8831
+        run: |
+          git init -q "$RUNNER_TEMP/p4a"
+          git -C "$RUNNER_TEMP/p4a" fetch --depth 1 https://github.com/kivy/python-for-android.git "$P4A_REV"
+          git -C "$RUNNER_TEMP/p4a" checkout --detach FETCH_HEAD
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "p4a"
+          build = root / "pythonforandroid" / "build.py"
+          src = build.read_text()
+          # Don't overlay ensurepip's files on the pip installed for the previous ABI.
+          old = "shprint(host_python, '-m', 'venv', 'venv')"
+          assert src.count(old) == 1
+          build.write_text(src.replace(old, "shprint(host_python, '-m', 'venv', '--clear', 'venv')"))
+          spec = Path("buildozer.spec")
+          spec.write_text(spec.read_text().replace("[app]\n", f"[app]\np4a.source_dir = {root}\n", 1))
+          PY
+
       - name: Build APK
         shell: bash
         run: |
