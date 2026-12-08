@@ -35,6 +35,32 @@ func capture(name: String) -> void:
 	need(unique.size() > 15, "nonblank rendered screenshot: " + name)
 	need(img.save_png(folder.path_join(name + ".png")) == OK, "saved screenshot: " + name)
 
+func visible_world_width() -> float:
+	return float(game.view.size.x) / game.world.transform.x.x
+
+func check_zoom() -> void:
+	var center := Vector2(160.0, 120.0)
+	var probe := Vector2(220.0, 120.0)
+	game.set_zoom({"on": false, "duration_sec": 0.0})
+	game._update_camera(0.0)
+	need(game.view.size == Vector2i(640, 480) and is_equal_approx(visible_world_width(), 640.0), "zoom off uses the 640×480 wide view")
+	need(is_equal_approx(game.screen_to_world(probe).x - game.screen_to_world(center).x, 120.0), "wide view inverts pointer coordinates")
+	game.set_zoom({"val": 2.0, "duration_sec": 1.0})
+	game._update_camera(0.5)
+	need(is_equal_approx(game.zoom, 1.5) and game.view.size.x == 640, "authored zoom duration interpolates linearly")
+	game._update_camera(0.5)
+	need(game.view.size == Vector2i(320, 240) and is_equal_approx(visible_world_width(), 320.0), "2× uses matching low-resolution framing")
+	need(is_equal_approx(game.screen_to_world(probe).x - game.screen_to_world(center).x, 60.0), "field view inverts pointer coordinates")
+	game.set_zoom({"val": 8.0, "strength": 0.2, "duration_sec": 0.0})
+	game._update_camera(0.0)
+	need(is_equal_approx(visible_world_width(), 80.0), "direct cinematic 8× overrides slider strength")
+	game.set_zoom({"target": "player", "strength": 0.7, "duration_sec": 0.0})
+	need(is_equal_approx(game.zoom, 8.0) and is_equal_approx(game.player.event_zoom, 0.7), "targeted zoom scales only the actor")
+	game.player.end_event_zoom(true)
+	need(is_equal_approx(game.player.event_zoom, 1.0), "temporary actor scaling clears on event end")
+	game.set_zoom({"val": 2.0, "duration_sec": 0.0})
+	game._update_camera(0.0)
+
 func run() -> void:
 	var test_save := OS.get_environment("JJANG_GODOT_TEST_SAVE")
 	if test_save.is_empty() or not test_save.get_file().begins_with("jjang-smoke-"):
@@ -55,6 +81,7 @@ func run() -> void:
 	need(game.map_id == "bg_jjangpu", "intro reaches the actual editor map")
 	need(game.vm.top_id == "ev_gl_demo_02" and game.vm.active(), "actual demo event starts")
 	need(game.actor_nodes.size() == 245, "236 map props + 2 NPC + player + 6 intro actors")
+	need(is_equal_approx(visible_world_width(), 320.0), "authored 2× intro does not zoom the 320 view again")
 	need(game.props.y_sort_enabled and game.player.get_parent() == game.props, "props and player share foot Y-sort group")
 	var animated_intro := 0
 	for actor in game.actor_nodes:
@@ -122,6 +149,15 @@ func run() -> void:
 	await capture("jjang-godot-field-smooth")
 	game.set_display_smooth(false)
 	need(game.output.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "pixel display uses nearest filter")
+	check_zoom()
+	need(game.save_data["event_followers"].is_empty(), "demo followers do not join the saved party")
+	game.place({"target": "dani_k,rockie_k", "pos": [801, 2290]})
+	game.follow({"follower": "dani_k,rockie_k", "leader": "player", "dist": 40.0}, true)
+	need(game.save_data["event_followers"].size() == 2 and game.actor_list("dani_k")[0].following == game.player, "FOLLOW_START registers and binds party members")
+	game.place({"target": "dani_k", "action": "remove"})
+	need(game.actor_list("dani_k").is_empty() and game.save_data["event_followers"].size() == 2, "PLACE remove does not erase the party roster")
+	game.follow({"follower": "rockie_k"}, false)
+	need(game.save_data["event_followers"].size() == 1 and game.actor_list("rockie_k")[0].following == null, "FOLLOW_STOP removes only the named actor")
 	# Use the real placed door; advance staged save to the condition that allows entry.
 	game.save_data["progress_flower1_1"] = 1009
 	game.session.erase("progress_flower1_1")
@@ -132,6 +168,8 @@ func run() -> void:
 		if game.vm.prompt == "talk": game.action()
 		if not game.vm.active(): break
 	need(game.map_id == "bg_jjangpu_inside", "authored conditional door enters the interior")
+	var traveling: Array = game.actor_list("dani_k")
+	need(traveling.size() == 1 and traveling[0].following == game.player, "remaining party member spawns once in the new map")
 	game.player.position = Vector2(307, 423)
 	game.action()
 	await ticks(380)
@@ -190,6 +228,10 @@ func run() -> void:
 			break
 	need(game.startup_phase == 2 and game.map_id == "bg_jjangpu", "reload resumes field without the first-run character picker")
 	need(game.lookup("test_bookmark") == "committed" and game.lookup("test_session_only") == null, "restart reads only the committed bookmark")
+	var restored: Array = game.actor_list("dani_k")
+	need(game.save_data["event_followers"].size() == 1 and restored.size() == 1 and restored[0].following == game.player, "reload restores the field party without adding demo NPCs")
+	game.follow({}, false)
+	need(game.save_data["event_followers"].is_empty() and restored.size() == 1 and restored[0].following == null, "unqualified FOLLOW_STOP clears the party")
 	print("JJANG_SMOKE assertions=", assertions, " failures=", failures, " missing_assets=", missing_assets)
 	game.queue_free()
 	await process_frame

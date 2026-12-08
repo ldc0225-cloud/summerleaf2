@@ -308,7 +308,7 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 		"CAMERA":
 			game.set_camera(step)
 		"ZOOM":
-			game.set_zoom(step)
+			pause = game.set_zoom(step)
 		"SHEAR", "TILT":
 			game.set_perspective(step, kind)
 		"FADEIN", "FADEOUT":

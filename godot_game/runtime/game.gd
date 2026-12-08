@@ -5,7 +5,10 @@ const Actor := preload("res://runtime/actor.gd")
 const Events := preload("res://runtime/events.gd")
 const Ui := preload("res://runtime/game_ui.gd")
 const Perf := preload("res://runtime/perf_log.gd")
-const LOGICAL := Vector2i(320, 240)
+# Authored ZOOM values describe a 640×480 camera; the HUD uses 320×240.
+const HUD_SIZE := Vector2i(320, 240)
+const CAMERA_REFERENCE := Vector2i(640, 480)
+const FIELD_ZOOM := 2.0
 const KIDS := ["summer_k", "dani_k", "igyeong_k", "yuha_k", "hyeon_k", "rockie_k"]
 const PARENTS := {"summer_k": "carrot_a", "igyeong_k": "redtilefish_a", "dani_k": "jjanga_a", "yuha_k": "firefly_a", "hyeon_k": "travel_a", "rockie_k": "sugar_a"}
 const NEW_POS := Vector2(653, 1360)
@@ -43,6 +46,7 @@ var prior_zones: Dictionary = {}
 var save_data: Dictionary = {}
 var session: Dictionary = {}
 var saved_disk: Dictionary = {}
+var intro_followers: Array = []
 var save_path := SAVE
 var save_revision := 0
 var startup_phase := 0
@@ -50,9 +54,11 @@ var camera_pos := Vector2.ZERO
 var camera_target := ""
 var camera_fixed := Vector2.ZERO
 var camera_damping := 0.0
-var zoom := 1.0
-var zoom_target := 1.0
+var zoom := FIELD_ZOOM
+var zoom_origin := FIELD_ZOOM
+var zoom_target := FIELD_ZOOM
 var zoom_seconds := 0.0
+var zoom_elapsed := 0.0
 var shear := 0.0
 var shear_goal := 0.0
 var tilt := 1.0
@@ -141,7 +147,7 @@ func _exit_tree() -> void:
 		music.stream = null
 
 func _make_graphics() -> void:
-	view.size = LOGICAL
+	view.size = HUD_SIZE
 	view.disable_3d = true
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	view.transparent_bg = false
@@ -164,7 +170,8 @@ func _make_graphics() -> void:
 		cloud_sprites.append(cloud)
 	output.texture = view.get_texture()
 	output.position = Vector2.ZERO
-	output.size = Vector2(LOGICAL)
+	output.size = Vector2(HUD_SIZE)
+	output.stretch_mode = TextureRect.STRETCH_SCALE
 	output.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	output.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(output)
@@ -242,6 +249,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	camera_target = "player"
 	camera_pos = pos
 	_restore_props(id)
+	_restore_followers(startup_phase == 2)
 	var field: Dictionary = spec.get("field", {})
 	shear_goal = 24.0 if field.get("shear_on", false) else 0.0
 	tilt_goal = 0.76 if field.get("tilt_on", false) else 1.0
@@ -275,7 +283,8 @@ func _spawn(id: String, key: String, at: Vector2, entry: Dictionary, prop: bool)
 	actor.setup(id, key, at, entry, data, prop, shade)
 	props.add_child(actor)
 	actor_nodes.append(actor)
-	actor.visual.transform.y = Vector2(-last_skew / last_tilt, 1.0 / last_tilt) if is_finite(last_skew) and is_finite(last_tilt) else Vector2.DOWN
+	if is_finite(last_skew) and is_finite(last_tilt):
+		actor.set_projection(last_skew, last_tilt)
 	actors_by_key[key] = actor
 	return actor
 
@@ -361,6 +370,8 @@ func place(step: Dictionary) -> void:
 		actor.visible = true
 		actor.clear_motion()
 		actor.set_dir(str(step.get("dir", "")))
+		if step.has("zoom"):
+			actor.set_base_zoom(float(step["zoom"]))
 		if step.has("height"):
 			actor.height_offset = float(step["height"])
 		if step.has("layer"):
@@ -368,6 +379,7 @@ func place(step: Dictionary) -> void:
 		if actor != player and step.get("persist", false) and startup_phase == 2:
 			actor.authored["_port_persist"] = true
 			_track_prop(actor, false)
+	_restore_followers(false)
 
 func _track_prop(actor: Actor, removed: bool) -> void:
 	var maps_saved: Dictionary = save_data.get("placed_by_map", {})
@@ -376,7 +388,7 @@ func _track_prop(actor: Actor, removed: bool) -> void:
 	var scene_save: Dictionary = maps_saved[map_id]
 	scene_save[actor.instance_key] = {"id": actor.actor_id, "pos": [actor.position.x, actor.position.y],
 		"prop": actor.is_prop, "removed": removed, "layer": actor.z_index,
-		"height": actor.height_offset, "dir": "right" if actor.right else "left"}
+		"height": actor.height_offset, "zoom": actor.base_zoom, "dir": "right" if actor.right else "left"}
 	save_data["placed_by_map"] = maps_saved
 
 func _restore_props(id: String) -> void:
@@ -403,20 +415,104 @@ func _restore_props(id: String) -> void:
 		actor.position = restored_pos
 		actor.previous = restored_pos
 		actor.height_offset = float(entry.get("height", 0))
+		actor.set_base_zoom(float(entry.get("zoom", actor.base_zoom)))
 		actor.z_index = clampi(int(entry.get("layer", 0)), -100, 100)
 		actor.set_dir(str(entry.get("dir", "left")))
 		actor.authored["_port_persist"] = true
 
+# FOLLOW_START and FOLLOW_STOP own the roster. PLACE remove hides a scene
+# actor without changing who travels with the player or appears after reload.
+func _followers() -> Array:
+	if startup_phase != 2:
+		return intro_followers
+	var rows: Variant = save_data.get("event_followers")
+	if not rows is Array:
+		save_data["event_followers"] = []
+	return save_data["event_followers"]
+
+func _follow_targets(raw: Variant) -> PackedStringArray:
+	var values := PackedStringArray(raw) if raw is Array else str(raw).replace(";", ",").split(",", false)
+	var targets := PackedStringArray()
+	for value in values:
+		var key := value.strip_edges()
+		if key.is_empty():
+			continue
+		if key.to_lower() in ["all_npcs", "all_npc", "npcs", "npc_all", "전체npc", "전체 npc"]:
+			for actor in actor_nodes:
+				if actor != player and not actor.is_prop and not targets.has(actor.actor_id):
+					targets.append(actor.actor_id)
+		else:
+			key = _resolve(key)
+			if not targets.has(key):
+				targets.append(key)
+	return targets
+
 func follow(step: Dictionary, enabled: bool) -> void:
-	var leader := actor_list(str(step.get("leader", "player")))
-	var group := actor_list(str(step.get("follower", step.get("target", ""))))
-	for i in group.size():
-		var actor := group[i]
-		actor.following = leader[0] if enabled and not leader.is_empty() and leader[0] != actor else null
-		actor.follow_distance = float(step.get("dist", 28.0)) + 18.0 * i
-		actor.follow_speed = 96.0 * float(step.get("speed", 1.0))
-		if is_instance_valid(actor.following):
-			actor.following.record_trail = true
+	var leader := _resolve(str(step.get("leader", step.get("follow", "player"))).strip_edges())
+	var raw: Variant = step.get("follower", step.get("target", ""))
+	var names := _follow_targets(raw)
+	var roster := _followers()
+	if not enabled and (names.is_empty() or str(raw).strip_edges().to_lower() in ["all_npcs", "all_npc", "npcs", "npc_all", "전체npc", "전체 npc"]):
+		roster.clear()
+	else:
+		for key in names:
+			for i in range(roster.size() - 1, -1, -1):
+				if roster[i] is Dictionary and roster[i].get("follower") == key:
+					roster.remove_at(i)
+			if enabled and key != leader and key != "player" and not leader.is_empty():
+				roster.append({"follower": key, "leader": leader, "dist": maxf(1.0, float(step.get("dist", 40.0))),
+					"speed": maxf(0.01, float(step.get("speed", 1.0)))})
+				for actor in actor_list(key):
+					actor.clear_motion()
+	_restore_followers(false)
+
+func _restore_followers(place_near_player: bool) -> void:
+	for actor: Actor in actor_nodes:
+		actor.following = null
+		actor.record_trail = false
+	var slots := {}
+	for row in _followers():
+		if not row is Dictionary:
+			continue
+		var key := str(row.get("follower", ""))
+		var leader_key := str(row.get("leader", "player"))
+		var leaders := actor_list(leader_key)
+		if key.is_empty() or leaders.is_empty():
+			continue
+		var leader := leaders[0]
+		var slot := int(slots.get(leader_key, 0))
+		slots[leader_key] = slot + 1
+		var matches := actor_list(key)
+		var actor: Actor = null if matches.is_empty() else matches[0]
+		if place_near_player and leader == player:
+			var at := _party_spawn(slot)
+			if actor == null and (data.characters.has(key) or data.objects.has(key)):
+				var prop := not data.characters.has(key)
+				var source: Dictionary = (data.objects if prop else data.characters)[key].duplicate(true)
+				actor = _spawn(key, key, at, source, prop)
+			if is_instance_valid(actor) and actor != player:
+				actor.clear_motion()
+				actor.position = at
+				actor.previous = at
+				actor.visible = true
+		if not is_instance_valid(actor) or actor == leader or actor == player:
+			continue
+		actor.following = leader
+		actor.follow_distance = float(row.get("dist", 40.0)) + 18.0 * slot
+		actor.follow_speed = 96.0 * float(row.get("speed", 1.0))
+		leader.record_trail = true
+	for actor: Actor in actor_nodes:
+		if not actor.record_trail and not actor.trail.is_empty():
+			actor.trail.clear()
+
+func _party_spawn(slot: int) -> Vector2:
+	var side := -1.0 if player.right else 1.0
+	var spacing := 15.0 + 8.0 * (slot / 2)
+	for candidate: Vector2 in [Vector2(side * spacing, -10.0 if slot % 2 == 0 else 10.0),
+			Vector2(-side * spacing, 0.0), Vector2(0.0, 14.0), Vector2(0.0, -14.0)]:
+		if _walkable(player.position + candidate):
+			return player.position + candidate
+	return player.position
 
 func tune(step: Dictionary) -> void:
 	for actor: Actor in actor_list(str(step.get("target", "player"))):
@@ -449,8 +545,7 @@ func animation_step(step: Dictionary) -> void:
 			effect.frames = frames
 			effect.anim_interval = maxf(0.02, float(step.get("delay", 80)) / 1000.0)
 			effect.draw_frame(0)
-			effect.visual.transform.x = Vector2.RIGHT
-			effect.visual.transform.y = Vector2(-last_skew / last_tilt, 1.0 / last_tilt)
+			effect.set_projection(last_skew, last_tilt)
 			create_tween().tween_callback(func() -> void: if is_instance_valid(effect): _remove_actor(effect)).set_delay(effect.anim_interval * frames.size())
 			return
 	for actor: Actor in actor_list(str(step.get("target", "player"))):
@@ -619,7 +714,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if vm.active():
 			vm.confirm()
 		elif startup_phase == 2 and not paused:
-			var pos: Vector2 = world.transform.affine_inverse() * event.position
+			var pos := screen_to_world(event.position)
 			if _walkable(pos):
 				walk_target = pos
 
@@ -688,9 +783,39 @@ func set_camera(step: Dictionary) -> void:
 		camera_fixed = Vector2(float(step.get("x", camera_pos.x)), float(step.get("y", camera_pos.y)))
 	camera_damping = float(step.get("duration_sec", 0.0)) if step.get("smooth", false) else 0.0
 
-func set_zoom(step: Dictionary) -> void:
-	zoom_target = clampf(float(step.get("val", step.get("strength", 1.35))), 0.5, 3.0) if on(step.get("on", true)) else 1.0
-	zoom_seconds = maxf(0.0, float(step.get("duration_sec", 0.0)))
+func set_zoom(step: Dictionary) -> float:
+	var target := str(step.get("target", "")).strip_edges()
+	var enabled := on(step.get("on", true))
+	var duration := clampf(float(step.get("duration_sec", 1.0)), 0.0, 30.0)
+	var raw: Variant = step.get("val")
+	var direct := raw != null and not str(raw).strip_edges().is_empty()
+	if target.to_lower() not in ["", "camera", "cam", "screen", "global", "__global__"]:
+		var actors := actor_list(target)
+		var raw_scale: Variant = raw if direct else step.get("strength", 1.0)
+		var amount := clampf(_zoom_number(raw_scale, 1.0), 0.5, 2.0) if enabled else 1.0
+		for actor in actors:
+			actor.resize_for_event(amount, duration, on(step.get("persist", false)))
+		return 0.0 if actors.is_empty() else duration
+	var amount := 1.0
+	if enabled:
+		amount = clampf(_zoom_number(raw, FIELD_ZOOM), 1.0, 8.0) if direct else lerpf(1.0, 4.0, clampf(_zoom_number(step.get("strength", 1.0), 1.0), 0.0, 1.0))
+	_begin_world_zoom(amount, duration)
+	return 0.0
+
+func _zoom_number(value: Variant, fallback: float) -> float:
+	return float(value) if str(value).is_valid_float() else fallback
+
+func _begin_world_zoom(amount: float, duration: float) -> void:
+	zoom_origin = zoom
+	zoom_target = amount
+	zoom_elapsed = 0.0
+	zoom_seconds = duration
+	if duration == 0.0:
+		zoom = amount
+
+func screen_to_world(hud_point: Vector2) -> Vector2:
+	var view_point := hud_point * Vector2(view.size) / Vector2(HUD_SIZE)
+	return world.transform.affine_inverse() * view_point
 
 func set_perspective(step: Dictionary, kind: String) -> void:
 	var enabled := on(step.get("on", true))
@@ -707,7 +832,11 @@ func _update_camera(dt: float) -> void:
 		var candidates := actor_list(camera_target)
 		target = candidates[0].position if not candidates.is_empty() else player.position
 	camera_pos = target if camera_damping <= 0.0 else camera_pos.lerp(target, clampf(dt * 4.0 / camera_damping, 0, 1))
-	zoom = zoom_target if zoom_seconds <= 0.0 else move_toward(zoom, zoom_target, 2.5 * dt / zoom_seconds)
+	if zoom_seconds > 0.0:
+		zoom_elapsed = minf(zoom_elapsed + dt, zoom_seconds)
+		zoom = lerpf(zoom_origin, zoom_target, zoom_elapsed / zoom_seconds)
+		if zoom_elapsed >= zoom_seconds:
+			zoom_seconds = 0.0
 	shear = shear_goal if effect_seconds <= 0.0 else move_toward(shear, shear_goal, 32.0 * dt / effect_seconds)
 	tilt = tilt_goal if effect_seconds <= 0.0 else move_toward(tilt, tilt_goal, dt / effect_seconds)
 	if cloud_active:
@@ -717,24 +846,30 @@ func _update_camera(dt: float) -> void:
 	_project_world()
 
 func _project_world() -> void:
-	var skew := -shear / float(LOGICAL.y)
-	var x_basis := Vector2(zoom, 0.0)
-	var y_basis := Vector2(skew, tilt * zoom)
-	if bg.texture != null and zoom > 0.0:
+	# At field zoom, 320×240 at render scale 1 matches 640×480 at zoom 2.
+	# Wider shots use the full raster without changing the HUD or input space.
+	var raster := CAMERA_REFERENCE if zoom < FIELD_ZOOM or zoom_target < FIELD_ZOOM else HUD_SIZE
+	if view.size != raster:
+		view.size = raster
+	var raster_scale := float(raster.x) / CAMERA_REFERENCE.x
+	var render_zoom := zoom * raster_scale
+	var skew := -shear / float(HUD_SIZE.y) * 2.0 * raster_scale
+	var x_basis := Vector2(render_zoom, 0.0)
+	var y_basis := Vector2(skew, tilt * render_zoom)
+	if bg.texture != null:
 		var limits := bg.texture.get_size()
-		var half := Vector2(LOGICAL) * 0.5 / Vector2(zoom, tilt * zoom)
+		var half := Vector2(CAMERA_REFERENCE) * 0.5 / Vector2(zoom, tilt * zoom)
 		for i in 2:
 			camera_pos[i] = clampf(camera_pos[i], half[i], limits[i] - half[i]) if limits[i] >= half[i] * 2.0 else limits[i] * 0.5
 	var pivot := x_basis * camera_pos.x + y_basis * camera_pos.y
-	world.transform = Transform2D(x_basis, y_basis, Vector2(LOGICAL) * 0.5 - pivot)
-	if not is_equal_approx(last_skew, skew / zoom) or not is_equal_approx(last_tilt, tilt):
-		last_skew = skew / zoom
+	world.transform = Transform2D(x_basis, y_basis, Vector2(raster) * 0.5 - pivot)
+	if not is_equal_approx(last_skew, skew / render_zoom) or not is_equal_approx(last_tilt, tilt):
+		last_skew = skew / render_zoom
 		last_tilt = tilt
 		# Background is affine; compensate sprite image basis so artwork remains upright.
 		# Physics and foot Y-sort stay in the original world coordinates.
 		for actor: Actor in actor_nodes:
-			actor.visual.transform.x = Vector2(1, 0)
-			actor.visual.transform.y = Vector2(-last_skew / tilt, 1.0 / tilt)
+			actor.set_projection(last_skew, last_tilt)
 
 func checkpoint_event() -> Dictionary:
 	if startup_phase != 2 or player == null:
@@ -763,6 +898,8 @@ func restore_event(checkpoint: Dictionary) -> void:
 	ui.options_button.show()
 
 func _event_ended(id: String, ok: bool) -> void:
+	for actor: Actor in actor_nodes:
+		actor.end_event_zoom(ok)
 	if id == "ev_intro_scene" and startup_phase == 0:
 		startup_phase = 1
 		session["gamestart"] = 1
@@ -786,12 +923,11 @@ func enter_field(id: String) -> void:
 	save_data["player_char"] = id
 	save_data["parent_char"] = PARENTS.get(id, "carrot_a")
 	player.change_skin(id)
+	_begin_world_zoom(FIELD_ZOOM, 0.0)
 	var new_map := str(save_data.get("current_map", "bg_jjangpu"))
 	var at := Legacy.vec(save_data.get("player_pos"), NEW_POS)
 	if not load_map(new_map, at):
 		load_map("bg_jjangpu", NEW_POS)
-	zoom_target = 1.0
-	zoom_seconds = 0.0
 	ui.clear_overlays()
 	ui.set_fade(0.0, 0.4)
 	ui.options_button.show()
@@ -801,7 +937,7 @@ func enter_field(id: String) -> void:
 func _load_save() -> void:
 	save_data = {"mainprogress": "010100", "player_char": KIDS[0], "parent_char": "carrot_a",
 		"current_map": "bg_jjangpu", "player_pos": [653, 1360], "progress_flower1_1": 1001,
-		"progress_flower1_ground": 0, "progress_status": "", "laugh_point": 0, "field_boot_ready": 0}
+		"progress_flower1_ground": 0, "progress_status": "", "laugh_point": 0, "field_boot_ready": 0, "event_followers": []}
 	if not preview_mode and FileAccess.file_exists(save_path):
 		var parser := JSON.new()
 		var parsed := parser.parse(FileAccess.get_file_as_string(save_path))

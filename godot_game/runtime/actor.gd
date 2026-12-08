@@ -31,6 +31,15 @@ const TRAIL_STEP := 4.0
 const TRAIL_CAP := 160
 var follow_distance := 28.0
 var follow_speed := 96.0
+var base_zoom := 1.0
+var event_zoom := 1.0
+var event_zoom_origin := 1.0
+var event_zoom_target := 1.0
+var zoom_duration := 0.0
+var zoom_elapsed := 0.0
+var zoom_persist := false
+var projection_skew := 0.0
+var projection_tilt := 1.0
 var ground_jump := 0.0
 var previous := Vector2.ZERO
 
@@ -52,6 +61,7 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 		shadow.modulate = Color(0, 0, 0, 0.52)
 		add_child(shadow)
 	add_child(visual)
+	set_base_zoom(float(entry.get("zoom", 1.0)))
 	if prop:
 		var spec: Dictionary = data.objects.get(id, {}).duplicate(true)
 		spec.merge(entry, true)
@@ -132,7 +142,46 @@ func trail_goal(distance: float) -> Variant:
 	var older := maxi(0, nearest - 1)
 	return trail[nearest].lerp(trail[older], fposmod(age, 1.0))
 
+func set_base_zoom(amount: float) -> void:
+	base_zoom = clampf(amount, 0.5, 2.0)
+	_update_sprite_basis()
+
+func set_projection(skew: float, tilt: float) -> void:
+	projection_skew = skew
+	projection_tilt = tilt
+	_update_sprite_basis()
+
+func _update_sprite_basis() -> void:
+	var amount := base_zoom * event_zoom
+	visual.transform.x = Vector2(amount, 0.0)
+	visual.transform.y = Vector2(-projection_skew, 1.0) * (amount / projection_tilt)
+
+func resize_for_event(amount: float, duration: float, persist: bool) -> void:
+	event_zoom_origin = event_zoom
+	event_zoom_target = amount
+	zoom_duration = duration
+	zoom_elapsed = 0.0
+	zoom_persist = persist
+	if duration <= 0.0:
+		event_zoom = amount
+		_update_sprite_basis()
+
+func end_event_zoom(ok: bool) -> void:
+	if ok and zoom_persist:
+		base_zoom = clampf(base_zoom * event_zoom_target, 0.5, 2.0)
+	if zoom_persist or zoom_duration > 0.0 or event_zoom != 1.0:
+		event_zoom = 1.0
+		zoom_duration = 0.0
+		zoom_persist = false
+		_update_sprite_basis()
+
 func update_actor(dt: float) -> void:
+	if zoom_duration > 0.0:
+		zoom_elapsed = minf(zoom_elapsed + dt, zoom_duration)
+		event_zoom = lerpf(event_zoom_origin, event_zoom_target, zoom_elapsed / zoom_duration)
+		if zoom_elapsed >= zoom_duration:
+			zoom_duration = 0.0
+		_update_sprite_basis()
 	if is_instance_valid(following) and path.is_empty():
 		var goal: Variant = following.trail_goal(follow_distance)
 		if goal is Vector2:

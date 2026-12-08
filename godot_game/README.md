@@ -1,9 +1,11 @@
 # 짱겜 Godot 런타임
 
-기존 짱겜을 보존한 채 옮기는 별도 Godot 4 프로젝트. 320×240 내부 화면과 Compatibility 렌더러를 사용한다. **Pygame의 `main.py`, `engine.py`, 에디터 저장 형식은 변경하지 않는다.**
+기존 짱겜을 보존한 채 옮기는 별도 Godot 4 프로젝트. 640×480 기준 카메라와 Compatibility 렌더러를 사용한다. 기본 2배 줌은 월드 320×240 범위를 1:1로 그리고, 2배 미만의 넓은 장면만 640×480으로 그린다. UI는 320×240 좌표를 유지한다. **Pygame의 `main.py`, `engine.py`, 에디터 저장 형식은 변경하지 않는다.**
 
 ## 실행 및 편집
 
+- 맵·배치·충돌 구역은 기존 `editor.py`에서, 이벤트는 `studio.py`에서 편집한다. 원본은 저장소 루트의 `world_data.json`, `events.json`, `char_defs.json`, `object_defs.json`과 `assets/`이다. `godot_game/content/`는 빌드용 사본이라 직접 편집하지 않는다.
+- 씬 전체를 그때그때 확인할 때는 원본을 읽는 Godot 실행 또는 Studio 미리보기를 사용한다. 편집한 파일을 기기 설치판에 넣으려면 새 APK가 필요하다. 조작·전투·미니게임 규칙처럼 JSON에 없는 기능은 Godot 런타임 코드가 담당한다.
 - 저장소 루트에서 `godot --path godot_game`을 실행하면 배경/이벤트 파일을 기존 저장소에서 읽는다. 스테이징한 내용이 있다면 그 버전이 기본이다. 항상 최신 편집기 저장 파일을 읽으려면 `godot --path godot_game -- --source-tree`를 사용한다.
 - 이벤트 Studio에서 기존 **F5**는 Pygame 재생, **Shift+F5**는 Godot 미리보기. Godot 경로를 찾지 못하면 `JJANG_GODOT_BIN`에 실행 파일 경로를 지정한다. 선택한 맵, 시작 좌표, 진행도 값이 전달된다. 미리보기는 Godot 본편 세이브를 읽지도 쓰지도 않는다.
 - 방향키/WASD 또는 방향패드로 이동. Z/Enter 또는 A 버튼은 대화·상호작용, X/Space 또는 B 버튼은 점프, Esc/Start는 설정. 안드로이드에서는 화면 방향패드와 A/B도 제공한다.
