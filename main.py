@@ -47,7 +47,7 @@ from field_runtime import (
     scale_ui_text_px,
     try_start_hotkey_global_event,
     apply_dev_runtime_command,
-    install_game_exit_button,
+    install_fishing_exit_button,
     handle_overlay_ui_click_action,
     field_overlay_modal_open,
     app_force_quit_combo_pressed,
@@ -1950,7 +1950,6 @@ def main():
         load_display_present_mode_from_save(ev_mgr)
     except Exception:
         pass
-    install_game_exit_button(ev_mgr)
     install_game_debug_button(ev_mgr)
     install_game_options_button(ev_mgr)
     _restore_followers_from_save(ev_mgr, flow, map_id, objs=objs, npcs=npcs, player=player)
@@ -2726,7 +2725,6 @@ def main():
         except Exception:
             pass
         try:
-            install_game_exit_button(ev_mgr)
             install_game_debug_button(ev_mgr)
             install_game_options_button(ev_mgr)
         except Exception:
@@ -4524,6 +4522,8 @@ def main():
                         ev_mgr.end_event()
                     except Exception:
                         pass
+                if field_activities.active_id == "fishing":
+                    install_fishing_exit_button(ev_mgr)
 
         # --- 2. 입력 처리 ---
         # 렌더링과 동일한 "픽셀 그리드 정렬" 카메라 원점을 써야 클릭/블릿이 1px 어긋나지 않음.

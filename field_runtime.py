@@ -1566,7 +1566,7 @@ def app_force_quit_combo_pressed(keys_pressed=None) -> bool:
 # =============================================================================
 # 게임 종료 버튼 (OVERLAY_UI)
 # events.json의 fishing_exit·낚시 그만두기와 동일한 EventManager 파이프라인 사용.
-# - install_game_exit_button: 필드 진입 시 오른쪽 위 persist 버튼 등록
+# - install_game_options_button: 필드 진입 시 오른쪽 위 통합 버튼 등록
 # - show/hide_game_exit_confirm: 확인 문구 + 응/아니 버튼
 # - handle_overlay_ui_click_action: try_overlay_ui_click 반환값 일괄 처리
 # =============================================================================
@@ -1619,44 +1619,6 @@ def game_exit_confirm_open(ev_mgr) -> bool:
     return False
 
 
-def install_game_exit_button(ev_mgr) -> None:
-    """오른쪽 위 작은 exit 버튼 설치. ev_mgr.game_exit_button_visible 이 켜진 경우에만 표시."""
-    if not _game_exit_overlay_enabled():
-        return
-    if not bool(getattr(ev_mgr, "game_exit_button_visible", False)):
-        return
-    _apply_overlay_ui_step_dict(
-        ev_mgr,
-        _persist_overlay_ui_step(
-            content="button",
-            text="x",
-            font="default",
-            size=8,
-            pad_x=6,
-            pad_y=3,
-            color="235,220,210",
-            bg_color="48,42,42",
-            overlay_id=GAME_EXIT_BTN_ID,
-            anchor="top_right",
-            margin_x=5,
-            margin_y=5,
-            clickable=True,
-            click_action="game_exit_open",
-        ),
-    )
-
-
-def hide_game_exit_button(ev_mgr) -> None:
-    """오른쪽 위 exit 버튼과 확인창을 함께 제거."""
-    rm = getattr(ev_mgr, "remove_ui_overlay", None)
-    if callable(rm):
-        try:
-            rm(GAME_EXIT_BTN_ID)
-        except Exception:
-            pass
-    hide_game_exit_confirm(ev_mgr)
-
-
 def set_game_exit_button_visible(
     ev_mgr, visible: bool, *, persist: bool | None = None, with_debug: bool = True
 ) -> None:
@@ -1672,10 +1634,8 @@ def set_game_exit_button_visible(
             ev_mgr._game_exit_button_persist = bool(persist)
         except Exception:
             pass
-    if bool(visible):
-        install_game_exit_button(ev_mgr)
-    else:
-        hide_game_exit_button(ev_mgr)
+    # 구 GAME_EXIT_BUTTON 이벤트도 통합 설정 버튼을 제어한다.
+    install_game_options_button(ev_mgr)
     if with_debug:
         set_game_debug_button_visible(ev_mgr, bool(visible), persist=persist)
 
@@ -1890,28 +1850,55 @@ def load_display_present_mode_from_save(ev_mgr=None) -> str:
 
 
 def install_game_options_button(ev_mgr) -> None:
-    """오른쪽 위 exit/debug 아래 'option' 버튼. game_options_button_visible 일 때만."""
-    if not _game_exit_overlay_enabled():
-        return
-    if not bool(getattr(ev_mgr, "game_options_button_visible", False)):
+    """설정/게임 종료는 같은 버튼. 기존 이벤트의 표시 플래그를 모두 존중한다."""
+    ev_mgr.remove_ui_overlay(GAME_EXIT_BTN_ID)
+    if not _game_exit_overlay_enabled() or not (
+        getattr(ev_mgr, "game_options_button_visible", False)
+        or getattr(ev_mgr, "game_exit_button_visible", False)
+    ):
+        hide_game_options_button(ev_mgr)
         return
     _apply_overlay_ui_step_dict(
         ev_mgr,
         _persist_overlay_ui_step(
             content="button",
-            text="x",
+            text="설정",
+            icon="settings",
             font="default",
-            size=8,
-            pad_x=6,
-            pad_y=3,
-            color="230,225,210",
-            bg_color="42,48,42",
+            size=12,
+            pad_x=8,
+            pad_y=7,
+            color="255,255,255",
+            bg_color="42,62,51",
             overlay_id=GAME_OPTIONS_BTN_ID,
             anchor="top_right",
-            margin_x=5,
-            margin_y=5,
+            margin_x=8,
+            margin_y=8,
             clickable=True,
             click_action="game_options_open",
+        ),
+    )
+
+
+def install_fishing_exit_button(ev_mgr) -> None:
+    """낚시 시작 요청이 성공한 뒤에만 왼쪽 위에 표시한다."""
+    _apply_overlay_ui_step_dict(
+        ev_mgr,
+        _persist_overlay_ui_step(
+            content="button",
+            text="낚시 그만두기",
+            font="default",
+            size=12,
+            pad_x=8,
+            pad_y=7,
+            color="255,255,255",
+            bg_color="42,62,51",
+            overlay_id="fishing_exit",
+            anchor="top_left",
+            margin_x=8,
+            margin_y=8,
+            clickable=True,
+            click_action="stop_fishing",
         ),
     )
 
@@ -1941,10 +1928,7 @@ def set_game_options_button_visible(
             ev_mgr._game_options_button_persist = bool(persist)
         except Exception:
             pass
-    if bool(visible):
-        install_game_options_button(ev_mgr)
-    else:
-        hide_game_options_button(ev_mgr)
+    install_game_options_button(ev_mgr)
 
 
 def show_game_options_menu(ev_mgr) -> None:
@@ -2027,7 +2011,7 @@ def show_game_options_menu(ev_mgr) -> None:
         ev_mgr,
         _persist_overlay_ui_step(
             content="button",
-            text="끝내기",
+            text="게임 끝내기",
             font="default",
             size=11,
             color="255,255,255",
@@ -2496,8 +2480,8 @@ def install_game_debug_button(ev_mgr) -> None:
             bg_color="36,48,64",
             overlay_id=GAME_DEBUG_BTN_ID,
             anchor="top_right",
-            margin_x=55,
-            margin_y=5,
+            margin_x=8,
+            margin_y=48,
             clickable=True,
             click_action="game_debug_open",
         ),
