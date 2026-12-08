@@ -22,6 +22,10 @@ var toast_timer: Timer
 var touch: Node2D
 var touch_enabled := false
 var ready_for_input := false
+var fishing_exit: Button
+var fishing_tip: Label
+var fishing_gauge: ProgressBar
+
 
 func setup(target: Node, font: Font) -> void:
 	game = target
@@ -73,7 +77,51 @@ func setup(target: Node, font: Font) -> void:
 	selector.hide()
 	_setup_options()
 	_setup_touch()
+	_setup_fishing()
 	ready_for_input = true
+
+func _setup_fishing() -> void:
+	fishing_exit = _button("낚시 그만두기")
+	fishing_exit.name = "FishingExit"
+	fishing_exit.position = Vector2(8.0, 8.0)
+	fishing_exit.z_index = 17
+	fishing_exit.pressed.connect(func() -> void: game.finish_fishing(false))
+	add_child(fishing_exit)
+	fishing_tip = Label.new()
+	fishing_tip.position = Vector2(8, 215)
+	fishing_tip.add_theme_color_override("font_outline_color", Color("#253148"))
+	fishing_tip.add_theme_constant_override("outline_size", 4)
+	fishing_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fishing_tip.z_index = 17
+	add_child(fishing_tip)
+	fishing_gauge = ProgressBar.new()
+	fishing_gauge.position = Vector2(295, 76)
+	fishing_gauge.size = Vector2(12, 88)
+	fishing_gauge.fill_mode = ProgressBar.FILL_BOTTOM_TO_TOP
+	fishing_gauge.max_value = 1.0
+	fishing_gauge.step = 0.0
+	fishing_gauge.show_percentage = false
+	fishing_gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fishing_gauge.z_index = 17
+	add_child(fishing_gauge)
+	hide_fishing()
+
+func show_fishing(message: String) -> void:
+	fishing_exit.show()
+	fishing_tip.show()
+	update_fishing(message, 0.0, false)
+
+func update_fishing(message: String, power: float, show_power: bool) -> void:
+	if fishing_tip.text != message:
+		fishing_tip.text = message
+	fishing_gauge.visible = show_power
+	if show_power:
+		fishing_gauge.value = power
+
+func hide_fishing() -> void:
+	fishing_exit.hide()
+	fishing_tip.hide()
+	fishing_gauge.hide()
 
 func _button(text: String) -> Button:
 	var b := Button.new()
@@ -347,4 +395,4 @@ func render_state() -> void:
 		options_button.visible = false
 	skip.visible = game.vm.can_skip() and not dialog.visible and not options.visible
 	if touch_enabled:
-		touch.visible = game.startup_phase == 2 and not game.vm.active() and not options.visible
+		touch.visible = game.startup_phase == 2 and not game.vm.active() and not options.visible and not is_instance_valid(game.fishing)

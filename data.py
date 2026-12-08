@@ -1,4 +1,5 @@
 import android_fix  # noqa: F401  # Android asset-path shim; must run before any asset load
+import json
 import os
 
 CONFIG = {
@@ -2395,51 +2396,8 @@ RACING_LANE_LETTERS = {
 # 시작: DEV_CMD start_fishing. 종료: 나가기 버튼 → cancel → ev_fishing_exit → return_from_fishing
 # (맵 전환 없음. 카메라 follow_player·fishing_exit 오버레이 제거. 야구의 return_from_baseball 대응)
 # (에디터: 존은 편집 가능, 물 rect는 추후 전용 레이어 추가 예정)
-FISHING_PONDS = {
-    "jjangpu_water1": {
-        "map_id": "bg_jjangpu",
-        # 왼쪽 물가에 서서 오른쪽으로 찌를 던지도록 시작 위치를 재배치.
-        "stand": [459.0, 1094.0],
-        "face": "right",
-        # 물가 491,1049 — 620,1139
-        "water_rect": [491.0, 1049.0, 129.0, 90.0],
-        "cast_near": 36.0,
-        "cast_far": 116.0,
-        "success_dist": 24.0,
-        "max_shadows": 4,
-        "hook_radius": 20.0,
-        "bite_shake_sec": 0.95,
-        # --- 난이도 튜닝 (activities/fishing.py 가 읽음) ---
-        # [연타 당기기] reel_tap_step_base + reel_tap_step_pull×pull / 연타 1회 이동량(px)
-        "reel_tap_step_base": 2.0,
-        "reel_tap_step_pull": 11.0,
-        "reel_tap_pull_gain": 0.058,
-        # [연타 안 할 때] 물고기가 다시 멀어지는 속도
-        "reel_fish_drift_back": 0.012,
-        "reel_pull_decay": 0.028,
-        # [몸부림] struggle_drift_speed=캐릭터 반대로 밀림(px/s), duration=지속시간
-        "struggle_drift_speed": 14.0,
-        "struggle_duration_min": 0.9,
-        "struggle_duration_max": 1.6,
-        # [몸부림 빈도] cooldown 짧을수록 자주 반항. near_shore_freq=가까운 물가 입질 보너스
-        "struggle_cooldown_min": 0.8,
-        "struggle_cooldown_max": 1.4,
-        "struggle_near_shore_freq": 0.55,
-        "near_shore_cast_ratio": 0.45,
-        # [줄 긴장] 1.0 넘으면 실패. struggle 중 연타 시 tension_tap_penalty_struggle 추가
-        "tension_fail": 1.0,
-        "tension_build_struggle": 0.1,
-        "tension_decay_reel": 0.07,
-        "tension_tap_relief": 0.035,
-        "tension_tap_penalty_struggle": 0.2,
-        "fish_types": [
-            {"id": "잉어", "rarity": "common", "weight": 5, "surface_min": 10.0, "surface_max": 15.0, "bite_chance": 0.55},
-            {"id": "붕어", "rarity": "common", "weight": 4, "surface_min": 9.0, "surface_max": 14.0, "bite_chance": 0.5},
-            {"id": "송어", "rarity": "uncommon", "weight": 2, "surface_min": 7.0, "surface_max": 11.0, "bite_chance": 0.45},
-            {"id": "금붕어", "rarity": "rare", "weight": 1, "surface_min": 5.0, "surface_max": 8.0, "bite_chance": 0.35},
-        ],
-    },
-}
+with open(os.path.join(os.path.dirname(__file__), "fishing_ponds.json"), encoding="utf-8") as _fishing_file:
+    FISHING_PONDS = json.load(_fishing_file)
 
 # UI 폰트 레지스트리: 논리 이름 → 프로젝트 루트 기준 .ttf 경로.
 # 값이 None 이거나 파일이 없으면 런타임에서 pygame 기본 폰트를 씁니다.

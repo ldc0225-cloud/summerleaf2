@@ -359,7 +359,10 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 			if int(state["loop_at"]) >= 0:
 				state["cursor"] = int(state["loop_at"])
 				pause = maxf(pause, 0.0167)
-		"DEV_CMD", "MINIGAME_PLAY", "3D_ROTATE":
+		"DEV_CMD":
+			if not game.development_command(step):
+				unported(kind + ":" + str(step.get("cmd", "")), state, true)
+		"MINIGAME_PLAY", "3D_ROTATE":
 			unported(kind, state, true)
 		_:
 			unported(kind, state, true)

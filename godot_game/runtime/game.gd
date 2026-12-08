@@ -5,6 +5,7 @@ const Actor := preload("res://runtime/actor.gd")
 const Events := preload("res://runtime/events.gd")
 const Ui := preload("res://runtime/game_ui.gd")
 const Perf := preload("res://runtime/perf_log.gd")
+const Fishing := preload("res://runtime/fishing.gd")
 # Authored ZOOM values describe a 640×480 camera; the HUD uses 320×240.
 const HUD_SIZE := Vector2i(320, 240)
 const CAMERA_REFERENCE := Vector2i(640, 480)
@@ -36,6 +37,12 @@ var actor_nodes: Array[Actor] = []
 var actors_by_key: Dictionary = {}
 var player: Actor
 var carried: Actor
+var fishing: Fishing
+var hidden_party: Dictionary = {}
+var fishing_options_were_visible := false
+var fishing_source := ""
+var fishing_checkpoint: Dictionary = {}
+
 var shade: Texture2D
 var world_map: Dictionary
 var walk_mask: Image
@@ -217,6 +224,8 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	if tex == null or mask_image == null:
 		push_warning("Map art or mask unavailable: " + id)
 		return false
+	if is_instance_valid(fishing):
+		_close_fishing()
 	var player_skin := str(save_data.get("player_char", "summer_k"))
 	if is_instance_valid(player):
 		player_skin = player.actor_id
@@ -690,8 +699,100 @@ func _auto_event() -> void:
 	if not selected.is_empty() and vm.start(selected):
 		auto_seen["%s:%s" % [map_id, selected]] = true
 
+# ----------------------------------------------------- Authored field activities
+func development_command(step: Dictionary) -> bool:
+	match str(step.get("cmd", "")):
+		"start_fishing":
+			return _start_fishing(step)
+		"return_from_fishing":
+			_close_fishing()
+			return true
+		"stop_fishing":
+			if is_instance_valid(fishing) and not vm.active():
+				finish_fishing(false)
+			return true
+	return false
+
+func _start_fishing(step: Dictionary) -> bool:
+	if is_instance_valid(fishing):
+		return false
+	var pond_id := str(step.get("pond", step.get("pond_id", "jjangpu_water1")))
+	var pond: Dictionary = data.fishing_ponds.get(pond_id, {})
+	if pond.is_empty() or pond.get("map_id") != map_id:
+		return false
+	var flag := str(step.get("win_flag", "progress_fishing_win")).strip_edges()
+	fishing_checkpoint = vm.checkpoint.duplicate(true)
+	fishing_options_were_visible = options_button.visible
+	options_button.hide()
+	walk_target = null
+	jump_clock = -1.0
+	player.ground_jump = 0.0
+	hidden_party.clear()
+	for actor: Actor in actor_nodes:
+		if actor != player and is_instance_valid(actor.following):
+			hidden_party[actor] = actor.visible
+			actor.visible = false
+	fishing = Fishing.new()
+	fishing.z_index = 1
+	world.add_child(fishing)
+	fishing.setup(data, player, pond, flag if not flag.is_empty() else "progress_fishing_win", on(step.get("await_tap", true)))
+	ui.show_fishing(fishing.INSTRUCTIONS[fishing.phase])
+	return true
+
+func _close_fishing() -> void:
+	if not is_instance_valid(fishing):
+		return
+	fishing.close()
+	fishing = null
+	fishing_source = ""
+	fishing_checkpoint.clear()
+	for actor in hidden_party:
+		if is_instance_valid(actor):
+			actor.visible = hidden_party[actor]
+	hidden_party.clear()
+	ui.hide_fishing()
+	options_button.visible = fishing_options_were_visible
+
+func finish_fishing(won: bool) -> void:
+	if not is_instance_valid(fishing) or vm.active():
+		return
+	won = won or fishing.phase == Fishing.Phase.WON
+	var flag := fishing.win_flag
+	var previous_field := fishing_checkpoint.duplicate(true)
+	_close_fishing()
+	if won:
+		save_data[flag] = 1
+		if not preview_mode and not previous_field.is_empty():
+			# A catch is a bookmark at the field entrance, not at the fixed fishing camera.
+			var at: Vector2 = previous_field["position"]
+			save_data["current_map"] = previous_field["map"]
+			save_data["player_pos"] = [roundi(at.x), roundi(at.y)]
+			if not _write_save_data(save_data):
+				push_warning("Could not immediately save fishing success.")
+	if not vm.start("ev_fishing_exit"):
+		camera_target = "player"
+
+func _fishing_input(event: InputEvent) -> void:
+	if event.is_action_pressed("menu", false):
+		finish_fishing(false)
+		return
+	var source := ""
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		source = "pointer"
+	elif event.is_action("confirm"):
+		source = "confirm"
+	if source.is_empty() or event.is_echo():
+		return
+	if event.is_pressed():
+		if fishing_source.is_empty():
+			fishing_source = source
+			fishing.input_down()
+	elif fishing_source == source:
+		fishing_source = ""
+		fishing.input_up()
+
 func action() -> void:
-	if paused:
+	if paused or is_instance_valid(fishing):
 		return
 	if vm.active():
 		vm.confirm()
@@ -699,7 +800,19 @@ func action() -> void:
 		if not _trigger_in_range(true):
 			_interact_actor()
 
+func _input(event: InputEvent) -> void:
+	# Once a cast press is captured, release even if the pointer ends over a HUD control.
+	if not is_instance_valid(fishing) or fishing_source.is_empty() or event.is_pressed():
+		return
+	if (fishing_source == "pointer" and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT) or (fishing_source == "confirm" and event.is_action("confirm")):
+		_fishing_input(event)
+		get_viewport().set_input_as_handled()
+
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(fishing):
+		_fishing_input(event)
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("menu", false):
 		ui.toggle_options()
 		get_viewport().set_input_as_handled()
@@ -723,22 +836,28 @@ func _physics_process(dt: float) -> void:
 	if player == null:
 		return
 	if not paused:
-		if not vm.active() and startup_phase == 2:
+		if not vm.active() and startup_phase == 2 and not is_instance_valid(fishing):
 			_field_move(dt)
 		vm.update(dt)
 		for actor: Actor in actor_nodes:
-			actor.update_actor(dt)
+			if not hidden_party.has(actor):
+				actor.update_actor(dt)
+		if is_instance_valid(fishing):
+			fishing.tick(dt)
+			ui.update_fishing(fishing.INSTRUCTIONS[fishing.phase], fishing.power_now(), fishing.phase == Fishing.Phase.CHARGE)
+			if fishing.complete and not vm.active():
+				finish_fishing(fishing.phase == Fishing.Phase.WON)
 		if is_instance_valid(carried):
 			carried.position = player.position + Vector2(12 if player.right else -12, -6)
 			carried.height_offset = 10.0 + player.ground_jump
-		if not vm.active() and startup_phase == 2:
+		if not vm.active() and startup_phase == 2 and not is_instance_valid(fishing):
 			_trigger_in_range(false)
 			auto_timer += dt
 			if auto_timer >= 0.2 and not vm.active():
 				auto_timer = 0.0
 				_auto_event()
 			playfield_time += dt
-		if not smoke_mode and not preview_mode and startup_phase == 2 and not vm.active():
+		if not smoke_mode and not preview_mode and startup_phase == 2 and not vm.active() and not is_instance_valid(fishing):
 			save_timer += dt
 			if save_timer >= 4.0:
 				save_timer = 0.0
@@ -912,7 +1031,7 @@ func _event_ended(id: String, ok: bool) -> void:
 			ui.choose_character(KIDS)
 		else:
 			enter_field(str(saved_disk.get("player_char", KIDS[0])))
-	elif ok and startup_phase == 2 and not smoke_mode:
+	elif ok and startup_phase == 2 and not smoke_mode and not is_instance_valid(fishing):
 		write_save()
 
 func enter_field(id: String) -> void:
@@ -948,7 +1067,7 @@ func _load_save() -> void:
 	set_display_smooth(bool(save_data.get("smooth", false)))
 
 func write_save() -> bool:
-	if player == null or startup_phase != 2 or preview_mode:
+	if player == null or startup_phase != 2 or preview_mode or is_instance_valid(fishing):
 		return false
 	save_data["current_map"] = map_id
 	save_data["player_pos"] = [roundi(player.position.x), roundi(player.position.y)]

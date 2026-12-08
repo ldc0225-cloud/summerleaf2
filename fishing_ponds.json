@@ -1,0 +1,73 @@
+{
+  "jjangpu_water1": {
+    "map_id": "bg_jjangpu",
+    "stand": [
+      459.0,
+      1094.0
+    ],
+    "face": "right",
+    "water_rect": [
+      491.0,
+      1049.0,
+      129.0,
+      90.0
+    ],
+    "cast_near": 36.0,
+    "cast_far": 116.0,
+    "success_dist": 24.0,
+    "max_shadows": 4,
+    "hook_radius": 20.0,
+    "bite_shake_sec": 0.95,
+    "reel_tap_step_base": 2.0,
+    "reel_tap_step_pull": 11.0,
+    "reel_tap_pull_gain": 0.058,
+    "reel_fish_drift_back": 0.012,
+    "reel_pull_decay": 0.028,
+    "struggle_drift_speed": 14.0,
+    "struggle_duration_min": 0.9,
+    "struggle_duration_max": 1.6,
+    "struggle_cooldown_min": 0.8,
+    "struggle_cooldown_max": 1.4,
+    "struggle_near_shore_freq": 0.55,
+    "near_shore_cast_ratio": 0.45,
+    "tension_fail": 1.0,
+    "tension_build_struggle": 0.1,
+    "tension_decay_reel": 0.07,
+    "tension_tap_relief": 0.035,
+    "tension_tap_penalty_struggle": 0.2,
+    "fish_types": [
+      {
+        "id": "잉어",
+        "rarity": "common",
+        "weight": 5,
+        "surface_min": 10.0,
+        "surface_max": 15.0,
+        "bite_chance": 0.55
+      },
+      {
+        "id": "붕어",
+        "rarity": "common",
+        "weight": 4,
+        "surface_min": 9.0,
+        "surface_max": 14.0,
+        "bite_chance": 0.5
+      },
+      {
+        "id": "송어",
+        "rarity": "uncommon",
+        "weight": 2,
+        "surface_min": 7.0,
+        "surface_max": 11.0,
+        "bite_chance": 0.45
+      },
+      {
+        "id": "금붕어",
+        "rarity": "rare",
+        "weight": 1,
+        "surface_min": 5.0,
+        "surface_max": 8.0,
+        "bite_chance": 0.35
+      }
+    ]
+  }
+}
