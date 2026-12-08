@@ -11,7 +11,7 @@ import tempfile
 
 PROJECT = Path(__file__).resolve().parents[1]
 REPO = PROJECT.parent
-DATA_FILES = ("world_data.json", "object_defs.json", "char_defs.json", "events.json", "fishing_ponds.json")
+DATA_FILES = ("world_data.json", "object_defs.json", "char_defs.json", "events.json", "fishing_ponds.json", "bullfrog_defaults.json")
 BASE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".ttf", ".otf", ".wav"}
 STAGE_MARKER = "asset_manifest.json"
 
