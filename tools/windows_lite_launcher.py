@@ -31,6 +31,8 @@ def run():
             main.main()
     except Exception:
         (logs / "launcher-error.log").write_text(traceback.format_exc(), encoding="utf-8")
+        if smoke:
+            raise SystemExit(1)
         raise
 
 

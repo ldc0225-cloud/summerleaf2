@@ -16,6 +16,7 @@ PACKAGE = DIST / TITLE
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
         "--onedir", "--windowed", "--name", TITLE, "--paths", str(ROOT),
@@ -41,8 +42,14 @@ def main():
     if smoke.exists():
         shutil.rmtree(smoke)
     shutil.copytree(PACKAGE, smoke)
-    subprocess.run([str(smoke / (TITLE + ".exe")), "--bundle-smoke-test"],
-                   cwd=DIST, check=True, timeout=90)
+    try:
+        subprocess.run([str(smoke / (TITLE + ".exe")), "--bundle-smoke-test"],
+                       cwd=DIST, check=True, timeout=30)
+    finally:
+        for name in ("launcher.log", "launcher-error.log", "runtime.log"):
+            path = smoke / "logs" / name
+            if path.is_file():
+                print(name + ":\n" + path.read_text(encoding="utf-8", errors="replace")[-4000:])
     print((smoke / "logs/bundle-smoke-ok.txt").read_text(encoding="utf-8"))
     assert not any(p.suffix.lower() == ".mp3" for p in PACKAGE.rglob("*"))
     out = shutil.make_archive(str(DIST / "JjangGame-Lite-Windows-x64"), "zip", DIST, TITLE)
