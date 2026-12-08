@@ -1,9 +1,9 @@
 [app]
-title = Summerleaf2 Perf Test
-package.name = summerleaf2perftest
+title = Summerleaf2 Perf Lite
+package.name = summerleaf2perflite
 package.domain = org.test
 source.dir = .
-source.include_exts = py,png,jpg,jpeg,ttf,otf,ttc,wav,mp3,json
+source.include_exts = py,png,jpg,jpeg,ttf,otf,ttc,wav,json
 # APK에 빌드용 레시피 폴더가 들어가지 않게 제외
 source.exclude_dirs = p4a-recipes,.git,__pycache__,bin,.buildozer,tools,_corrupt_backup
 # PC 전용 이야기 스튜디오 (PySide6). 게임에 Qt 를 넣지 않는다.

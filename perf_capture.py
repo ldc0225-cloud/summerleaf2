@@ -61,7 +61,7 @@ class PerfCapture:
             "JjangGame performance log v1",
             f"UTC: {datetime.now(timezone.utc).isoformat(timespec='seconds')}",
             f"Device: {device}",
-            "Build: perf-test / visible-shear",
+            "Build: perf-lite (no MP3) / visible-shear",
             "Frame interval: raw monotonic clock, flip to flip (includes pacing).",
             "First second, settings windows, context-change intervals, and gaps >2 s excluded.",
             f"Gaps >2 s excluded: {self.interruptions}",
