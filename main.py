@@ -718,6 +718,26 @@ def _run_boot_present_gate(screen, draw_surf, *, scale_factor, present_tmp, cloc
     return True
 
 
+def _blit_visible_shear_bands(dst, src, origin_x, origin_y, plan):
+    """불투명 배경의 기존 쉬어 plan을 화면에 걸치는 부분만 직접 그린다."""
+    clip = dst.get_clip()
+    width = src.get_width()
+    bands = []
+    for row, height, dx in plan:
+        y = origin_y + row
+        top = max(clip.top, y)
+        bottom = min(clip.bottom, y + height)
+        if bottom <= top:
+            continue
+        x = origin_x + dx
+        left = max(clip.left, x)
+        right = min(clip.right, x + width)
+        if right > left:
+            bands.append((src, (left, top), (left - x, row + top - y, right - left, bottom - top)))
+    if bands:
+        dst.blits(bands, doreturn=False)
+
+
 def _blit_bg_view_scaled(dst, bg, cam_origin_x, cam_origin_y, zoom):
     """
     Memory-safe background render:
@@ -6630,7 +6650,35 @@ def main():
                     if s_bg3 is None:
                         s_bg3 = _rc_get(skey)
 
-                    if s_bg3 is None:
+                    direct_shear_src = None
+                    if (
+                        s_bg3 is None
+                        and use_shear_strip
+                        and s_bg.get_bitsize() == 32
+                        and s_bg.get_masks()[3] == 0
+                        and s_bg.get_alpha() is None
+                        and s_bg.get_colorkey() is None
+                        # 절삭/반올림 차이가 나는 장면의 기존 좌표 보정은 보존.
+                        and sh2_est == max(1, int(s_bg.get_height() * f_q))
+                        and _est_rgba_mb(s_bg.get_width(), sh2_est)
+                        <= _tmp_surf_mb_limit
+                        and _est_rgba_mb(s_bg.get_width() + shear_eff, strip_r1 - strip_r0)
+                        <= _tmp_surf_mb_limit
+                    ):
+                        # 배경 전체 복사와 투명 쉬어 스트립 생성 없이 기존 밴드를 재사용.
+                        # 1:1 세로 변환도 별도 Surface를 만들 필요가 없다.
+                        direct_shear_src = s_bg if f_q == 1.0 else _ensure_tilt_bg_surface()
+                        sh2f = float(direct_shear_src.get_height())
+                        frame_shear_field_h = sh2f
+                        frame_shear_plan = engine_mod.vertical_top_shear_merged_plan_region(
+                            int(sh2f), shear_eff, slice_h, strip_r0, strip_r1
+                        )
+                        if shear_rev:
+                            frame_shear_plan = engine_mod.flip_vertical_top_shear_plan(
+                                frame_shear_plan, shear_eff
+                            )
+                        shear_blit_row0 = int(strip_r0)
+                    elif s_bg3 is None:
                         _ensure_tilt_bg_surface()
                         if tilt_bg_tmp is None or tilt_bg_tmp.get_width() != sw2 or tilt_bg_tmp.get_height() != sh2:
                             tilt_bg_tmp = pygame.Surface((sw2, sh2))
@@ -6786,13 +6834,15 @@ def main():
                         )
                     except Exception:
                         pass
-                    render_surf.blit(
-                        s_bg3,
-                        (
-                            int(blit_x_shear),
-                            int(round(float(bg_blit_dy) + float(shift_y) + float(shear_blit_row0))),
-                        ),
-                    )
+                    shear_x = int(blit_x_shear)
+                    shear_y = int(round(float(bg_blit_dy) + float(shift_y) + float(shear_blit_row0)))
+                    if direct_shear_src is not None:
+                        _blit_visible_shear_bands(
+                            render_surf, direct_shear_src, shear_x,
+                            shear_y - shear_blit_row0, frame_shear_plan,
+                        )
+                    else:
+                        render_surf.blit(s_bg3, (shear_x, shear_y))
                 else:
                     _ensure_tilt_bg_surface()
                     if tilt_bg_tmp is None or tilt_bg_tmp.get_width() != sw2 or tilt_bg_tmp.get_height() != sh2:
