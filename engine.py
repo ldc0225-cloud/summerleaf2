@@ -12209,7 +12209,6 @@ class EventManager:
         # SCREEN overlay (인트로/슬라이드 같은 화면 덮개)
         self.active_screen = None  # dict or None
         # SCREEN 오버레이는 출력 모드를 바꾸지 않음 (이미지는 현재 논리 화면에 스케일)
-        self.screen_hi_res_snapshot = None
         # UI 오버레이 (로고/텍스트, 논리 해상도 좌표)
         self._ui_overlays = []  # list of dict, see _apply_overlay_ui_step
         self._ui_overlay_pending = []  # [{execute_at_ms, step}] — 트랙별 예약
@@ -18645,8 +18644,6 @@ class EventManager:
             "text_show_delay_sec": float(text_delay),
             "force": bool(force),
             "auto": bool(auto),
-            # hi_res 는 무시. 예전엔 NATIVE_640 전환이었으나 이미지는 현재 논리 화면에 스케일.
-            "hi_res": False,
         }
 
     def try_advance_screen(self) -> bool:
@@ -18694,7 +18691,6 @@ class EventManager:
             "music": music,
             "transition": transition or "fade",
             "bg": bg,
-            "hi_res": bool(timing["hi_res"]),
             "mode": mode,
             "t0": now_t,
             "transition_sec": trans_sec,
@@ -18727,7 +18723,6 @@ class EventManager:
             "music": info.get("music"),
             "transition": info.get("transition", "fade"),
             "bg": info.get("bg", "black"),
-            "hi_res": bool(info.get("hi_res", False)),
             "mode": "holding",
             "transition_sec": trans_sec,
             "duration_sec": trans_sec,

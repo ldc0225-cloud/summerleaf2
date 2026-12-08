@@ -2626,37 +2626,6 @@ def main():
         rotate3d_res_snapshot = None
         last_auto_switch_ms = int(pygame.time.get_ticks())
 
-    def _sync_screen_hi_res_output():
-        """SCREEN 오버레이는 출력 모드를 바꾸지 않음.
-
-        예전 hi_res 가 NATIVE_640 으로 잠깐 올렸던 스냅샷만 있으면 복구한다.
-        그림은 draw_screen_overlay 가 현재 논리 화면(보통 320×240)에 맞춰 스케일.
-        """
-        nonlocal output_mode, auto_res_zoom_mul, world_zoom_current, world_zoom_target, last_auto_switch_ms
-        snap = getattr(ev_mgr, "screen_hi_res_snapshot", None)
-        if snap is None:
-            return
-        prev_sf = float(scale_factor)
-        restore_mode = str(snap.get("output_mode") or "UPSCALE_320").strip().upper()
-        if restore_mode not in ("UPSCALE_320", "NATIVE_640"):
-            restore_mode = "UPSCALE_320"
-        _apply_output_mode(mode=restore_mode, fullscreen=fullscreen_on)
-        _after_resolution_change(prev_scale_factor=prev_sf)
-        auto_res_zoom_mul = float(snap.get("auto_res_zoom_mul", 1.0))
-        try:
-            world_zoom_current = float(snap.get("world_zoom_current", world_zoom_current))
-            world_zoom_target = float(snap.get("world_zoom_target", world_zoom_target))
-        except (TypeError, ValueError):
-            pass
-        try:
-            if restore_mode == "UPSCALE_320" and float(auto_res_zoom_mul) > 1.0:
-                _auto_res_compensate_follow_offset(cam, prev_sf, float(scale_factor))
-            _preserve_cam_world_center(cam, bg_w, bg_h)
-        except Exception:
-            pass
-        ev_mgr.screen_hi_res_snapshot = None
-        last_auto_switch_ms = int(pygame.time.get_ticks())
-
     def _after_resolution_change(*, prev_scale_factor=1):
         """해상도 전환 후: 카메라/커서/캐시·서피스 정리 + 커서/카메라 오프셋 스케일 보정."""
         nonlocal fade_overlay_surf, world_zoom_tmp, font, screen_fx_overlay_surf, screen_shake_tmp, screen_rain_surf
@@ -4090,7 +4059,6 @@ def main():
                     _queue_sync_for_map(map_id)
                     _apply_map_field_visuals(map_id, instant=True)
                     _restore_followers_from_save(ev_mgr, flow, map_id, objs=objs, npcs=npcs, player=player)
-        _sync_screen_hi_res_output()
         if getattr(ev_mgr, "_progress_refresh_pending", False):
             from char_behavior import apply_map_progress_states
 

@@ -36,7 +36,7 @@ CONFIG = {
     # 네이티브 스플래시(빌드 시): buildozer.spec 의 presplash.filename / android.presplash_color
 
 
-    # SCREEN 이벤트 스텝은 출력 모드를 바꾸지 않음(hi_res 폐지).
+    # SCREEN 이벤트 스텝은 출력 모드를 바꾸지 않음.
     # 그림은 현재 논리 화면(보통 320×240)에 비율 유지 스케일.
 
     # --- 월드 줌 ↔ 출력 모드 ---
