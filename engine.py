@@ -11630,8 +11630,11 @@ def _build_overlay_surface_from_step(step: dict):
             ts = font.render("OK", True, col)
         pad_x = _overlay_ui_px(step.get("pad_x") if step.get("pad_x") is not None else 10, screen_w=screen_w, step=step)
         pad_y = _overlay_ui_px(step.get("pad_y") if step.get("pad_y") is not None else 6, screen_w=screen_w, step=step)
-        w = ts.get_width() + pad_x * 2
-        h = ts.get_height() + pad_y * 2
+        settings_icon = step.get("icon") == "settings"
+        icon_px = max(7, _overlay_ui_px(13, screen_w=screen_w, step=step)) if settings_icon else 0
+        icon_gap = _overlay_ui_px(5, screen_w=screen_w, step=step) if settings_icon else 0
+        w = ts.get_width() + pad_x * 2 + icon_px + icon_gap
+        h = max(ts.get_height(), icon_px) + pad_y * 2
         out = pygame.Surface((max(4, w), max(4, h)), pygame.SRCALPHA)
         try:
             bg = step.get("bg_color") or step.get("button_bg") or "40,60,80"
@@ -11649,7 +11652,20 @@ def _build_overlay_surface_from_step(step: dict):
         bw = max(1, _overlay_ui_px(1, screen_w=screen_w, step=step))
         pygame.draw.rect(out, bgc, (0, 0, out.get_width(), out.get_height()), border_radius=br)
         pygame.draw.rect(out, (180, 200, 220), (0, 0, out.get_width(), out.get_height()), bw, border_radius=br)
-        out.blit(ts, (pad_x, pad_y))
+        if settings_icon:
+            cx, cy = pad_x + icon_px // 2, h // 2
+            radius = icon_px // 2
+            tooth = max(1, icon_px // 5)
+            pygame.draw.circle(out, col, (cx, cy), max(1, radius - tooth // 2))
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1),
+                           (-1, -1), (-1, 1), (1, -1), (1, 1)):
+                offset = radius - tooth // 2
+                if dx and dy:
+                    offset = round(offset * 0.707)
+                pygame.draw.rect(out, col, (cx + dx * offset - tooth // 2,
+                                             cy + dy * offset - tooth // 2, tooth, tooth))
+            pygame.draw.circle(out, bgc, (cx, cy), max(1, radius // 2))
+        out.blit(ts, (pad_x + icon_px + icon_gap, (h - ts.get_height()) // 2))
         return out
     if ct == "image":
         name = (step.get("object") or step.get("obj") or "").strip()

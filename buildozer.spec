@@ -1,6 +1,6 @@
 [app]
-title = Summerleaf2
-package.name = summerleaf2
+title = Summerleaf2 Perf Test
+package.name = summerleaf2perftest
 package.domain = org.test
 source.dir = .
 source.include_exts = py,png,jpg,jpeg,ttf,otf,ttc,wav,mp3,json
@@ -13,7 +13,7 @@ version = 0.1
 # 모듈이 없으면 numpy, 안드로이드는 아직 numpy 없이 파이썬 픽셀 루프.
 # numpy 패키징은 p4a에서 반복 실패 → requirements 에서는 제외.
 # C 모듈의 안드로이드 .so 는 다음 빌드에서 native/ 를 넣기 전까지 폴백이다.
-requirements = python3==3.10.12,hostpython3==3.10.12,pygame,sdl2_image,sdl2_mixer,sdl2_ttf
+requirements = python3==3.10.12,hostpython3==3.10.12,pygame,sdl2_image,sdl2_mixer,sdl2_ttf,pyjnius
 orientation = landscape
 osx.kivy_version = 2.1.0
 fullscreen = 1

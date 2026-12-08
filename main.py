@@ -47,7 +47,7 @@ from field_runtime import (
     scale_ui_text_px,
     try_start_hotkey_global_event,
     apply_dev_runtime_command,
-    install_game_exit_button,
+    install_fishing_exit_button,
     handle_overlay_ui_click_action,
     field_overlay_modal_open,
     app_force_quit_combo_pressed,
@@ -1970,7 +1970,6 @@ def main():
         load_display_present_mode_from_save(ev_mgr)
     except Exception:
         pass
-    install_game_exit_button(ev_mgr)
     install_game_debug_button(ev_mgr)
     install_game_options_button(ev_mgr)
     _restore_followers_from_save(ev_mgr, flow, map_id, objs=objs, npcs=npcs, player=player)
@@ -2746,7 +2745,6 @@ def main():
         except Exception:
             pass
         try:
-            install_game_exit_button(ev_mgr)
             install_game_debug_button(ev_mgr)
             install_game_options_button(ev_mgr)
         except Exception:
@@ -3087,6 +3085,49 @@ def main():
         "world_tail": [],
         "overlay_build": [],
     }
+    from perf_capture import PerfCapture, device_description, write_capture
+
+    field_capture = PerfCapture()
+
+    def _capture_notice(message):
+        ev_mgr.remove_ui_overlay("perf_capture_status")
+        ev_mgr._apply_overlay_ui_step({
+            "content": "text", "text": message, "font": "ui", "size": 11,
+            "overlay_id": "perf_capture_status", "anchor": "top_left",
+            "margin_x": 8, "margin_y": 48, "persist": True, "appear": 0.1,
+            "hold": 4.0, "disappear": 0.2,
+        })
+
+    def _finish_capture(*, notify=True):
+        try:
+            result = write_capture(field_capture.finish(device_description(_is_android_runtime())),
+                                   _is_android_runtime())
+            if not notify:
+                return
+            if result is None:
+                _capture_notice("기록이 너무 짧아요")
+            else:
+                where, _ = result
+                _capture_notice({
+                    "downloads": "다운로드 폴더에 기록 저장",
+                    "local": "logs 폴더에 기록 저장",
+                    "private": "앱 내부에 기록 저장 (다운로드 실패)",
+                }[where])
+        except Exception as exc:
+            print(f"[PERF_CAPTURE] save failed: {exc}")
+            if notify:
+                _capture_notice("성능 기록 저장 실패")
+
+    def _toggle_capture():
+        if field_capture.active:
+            _finish_capture()
+        else:
+            field_capture.start()
+            _capture_notice("성능 기록 중 (최대 60초)")
+
+    ev_mgr.toggle_perf_capture = _toggle_capture
+    ev_mgr.perf_capture_active = lambda: field_capture.active
+
     perf_frame_i = 0
     perf_last_dump = 0
     # O키 HUD의 m7np / m7py. numpy가 있으면 Mode7이 벡터 경로, 없으면 파이썬 픽셀 폴백.
@@ -3150,7 +3191,10 @@ def main():
             if arr is None:
                 arr = []
                 perf_buf[name] = arr
-            arr.append(float(dt_s) * 1000.0)
+            ms = float(dt_s) * 1000.0
+            arr.append(ms)
+            if field_capture.active:
+                field_capture.add_stage(name, ms)
             extra = len(arr) - _PERF_BUF_CAP
             if extra > 0:
                 del arr[:extra]
@@ -3647,7 +3691,9 @@ def main():
         # 콘솔·로그 덤프는 PERF_PROFILER_ENABLED 일 때만.
         # HUD를 다시 켤 때는 직전 장면의 표본을 비워서, 지금 장면 숫자만 보이게 한다.
         _hud_on = bool(getattr(ui, "show_overlay_text", False))
-        perf_on = bool(perf_enabled or _hud_on)
+        perf_on = bool(perf_enabled or _hud_on or field_capture.active)
+        if field_capture.active:
+            field_capture.stage_ms.clear()
         perf_detail_on = bool(perf_on)
         if _hud_on and not perf_hud_was_on and not perf_enabled:
             for _arr in perf_buf.values():
@@ -4544,6 +4590,8 @@ def main():
                         ev_mgr.end_event()
                     except Exception:
                         pass
+                if field_activities.active_id == "fishing":
+                    install_fishing_exit_button(ev_mgr)
 
         # --- 2. 입력 처리 ---
         # 렌더링과 동일한 "픽셀 그리드 정렬" 카메라 원점을 써야 클릭/블릿이 1px 어긋나지 않음.
@@ -8731,6 +8779,7 @@ def main():
 
         t0 = _pnow() if perf_on else None
         pygame.display.flip()
+        capture_now = time.perf_counter() if field_capture.active else None
         _diag_mark("after_flip")
         if perf_on and t0 is not None:
             _padd("flip", _pnow() - t0)
@@ -8745,6 +8794,25 @@ def main():
                 if (perf_frame_i - perf_last_dump) >= perf_print_every:
                     perf_last_dump = perf_frame_i
                     _pdump()
+
+        if field_capture.active:
+            if field_overlay_modal_open(ev_mgr):
+                context = ""
+                capture_paused = True
+            else:
+                context = (
+                    f"map={map_id} activity={field_activities.active_id or 'field'} "
+                    f"mode7={int(bool(rotate3d_active))} shear={int(bool(x_offset_fn))} "
+                    f"tilt={int(float(f_q) < 0.999)} fps_cap={fps_cap} "
+                    f"logical={draw_surf.get_width()}x{draw_surf.get_height()} "
+                    f"output={physical_w}x{physical_h} mode={CONFIG.get('DISPLAY_PRESENT_MODE', 'fit')}"
+                )
+                capture_paused = False
+            if field_capture.frame(capture_now, context, paused=capture_paused):
+                _finish_capture()
+
+    if field_capture.active:
+        _finish_capture(notify=False)
 
     # 종료 세이브:
     # - 인트로/데모/캐릭터선택 중: 기존 세이브 유지

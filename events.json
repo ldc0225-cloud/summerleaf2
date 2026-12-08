@@ -981,7 +981,6 @@
                 { "type": "WAIT", "val": 2.0 },
                 { "type": "OVERLAY_UI", "action": "remove", "overlay_id": "FISHING_TITLE", "disappear": 0.5 },
                 { "type": "INTERVAL", "val": 1.0 },
-                { "type": "OVERLAY_UI", "action": "show", "content": "button", "text": "낚시 그만두기", "font": "default", "size": 8, "color": "255,255,255", "overlay_id": "fishing_exit", "anchor": "top_left", "margin_x": 10, "margin_y": 10, "clickable": true, "click_action": "stop_fishing", "persist": true, "hold_forever": true, "mode": "fade", "appear": 0.15, "disappear": 0.2 },
                 { "type": "DEV_CMD", "cmd": "start_fishing", "pond": "jjangpu_water1", "await_tap": true },
                 { "type": "END_ROUTE_A" },
                 { "type": "END_ROUTE_B" }
