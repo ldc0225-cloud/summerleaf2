@@ -853,15 +853,22 @@ def get_cached_scaled_sprite(image, eff_zoom: float, sprite_perspective_q=None, 
         st = round(float(sprite_tilt), 4)
     except Exception:
         st = 1.0
-    try:
-        use_smooth = bool(CONFIG.get("SPRITE_SCALE_SMOOTH", False))
-    except Exception:
-        use_smooth = False
-    key = ("spr", _ensure_surf_uid(image), sw, sh, pq, st, 1 if use_smooth else 0)
+    # Cache the actual pixel sizes, not the continuously changing camera coefficients.
+    # Keep the original two resampling passes when squash changes the height.
+    final_h = sh
+    if 0 < pq < 1.0 - 1e-5:
+        fq = pq + (1.0 - pq) * _clamp_sprite_tilt(st)
+        if fq < 1.0 - 1e-5:
+            final_h = max(1, int(round(sh * fq)))
+    resize = (sw, sh) != (iw, ih)
+    if not resize and final_h == sh:
+        return image
+    use_smooth = resize and bool(CONFIG.get("SPRITE_SCALE_SMOOTH", False))
+    key = (_ensure_surf_uid(image), sw, sh, final_h, use_smooth)
     got = _sprite_cache_get(key)
     if got is not None:
         return got
-    if (sw, sh) != (iw, ih):
+    if resize:
         try:
             if use_smooth:
                 scaled = pygame.transform.smoothscale(image, (sw, sh))
@@ -871,10 +878,11 @@ def get_cached_scaled_sprite(image, eff_zoom: float, sprite_perspective_q=None, 
             try:
                 scaled = pygame.transform.scale(image, (sw, sh))
             except Exception:
-                scaled = image
+                # Do not cache a failed resize as if it matched the requested geometry.
+                return _apply_sprite_perspective_squash(image, pq if pq > 0 else None, st)
     else:
         scaled = image
-    out = _apply_sprite_perspective_squash(scaled, pq if pq > 0 else None, st)
+    out = scaled if final_h == sh else pygame.transform.scale(scaled, (sw, final_h))
     try:
         _sprite_cache_put(key, out)
     except Exception:

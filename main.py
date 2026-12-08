@@ -510,12 +510,43 @@ def _present_draw_surf_to_screen(screen, draw_surf, *, scale_factor, present_tmp
         except Exception:
             screen.blit(draw_surf, (0, 0))
             return
+        use_smooth = bool(CONFIG.get("_DISPLAY_PRESENT_SMOOTH", False))
+        viewport = pygame.Rect(ox, oy, sw, sh)
+        screen_rect = screen.get_rect()
+        # An opaque, same-format target can receive the scaled pixels directly.
+        # Keep the old buffered blit for alpha, converted, clipped or unusual surfaces.
+        if (
+            draw_surf.get_bitsize() == screen.get_bitsize() == 32
+            and draw_surf.get_masks() == screen.get_masks()
+            and not (draw_surf.get_flags() & pygame.SRCALPHA)
+            and draw_surf.get_alpha() in (None, 255)
+            and draw_surf.get_colorkey() is None
+            # GENERIC smoothscale assumes tightly packed destination rows.
+            and (not use_smooth or screen.get_pitch() == sw * 4)
+            and screen.get_clip() == screen_rect
+            and sw > 0 and sh > 0 and screen_rect.contains(viewport)
+        ):
+            try:
+                target = screen.subsurface(viewport)
+                scaler = pygame.transform.smoothscale if use_smooth else pygame.transform.scale
+                scaler(draw_surf, (sw, sh), target)
+            except (ValueError, pygame.error):
+                pass  # backend may not support a destination view/pitch
+            else:
+                for margin in (
+                    (0, 0, screen_rect.w, oy),
+                    (0, viewport.bottom, screen_rect.w, screen_rect.h - viewport.bottom),
+                    (0, oy, ox, sh),
+                    (viewport.right, oy, screen_rect.w - viewport.right, sh),
+                ):
+                    if margin[2] > 0 and margin[3] > 0:
+                        screen.fill((0, 0, 0), margin)
+                return
         screen.fill((0, 0, 0))
         tmp = present_tmp[0]
         if tmp is None or tmp.get_width() != sw or tmp.get_height() != sh:
             tmp = pygame.Surface((sw, sh))
             present_tmp[0] = tmp
-        use_smooth = bool(CONFIG.get("_DISPLAY_PRESENT_SMOOTH", False))
         try:
             if use_smooth:
                 # 비정수배 확대 시 nearest 의 울퉁불퉁함을 완화
