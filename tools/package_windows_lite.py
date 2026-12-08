@@ -19,7 +19,8 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-        "--onedir", "--windowed", "--name", TITLE, "--paths", str(ROOT),
+        "--onedir", "--windowed", "--contents-directory", ".",
+        "--name", TITLE, "--paths", str(ROOT),
         str(ROOT / "tools/windows_lite_launcher.py"),
     ], cwd=ROOT, check=True)
     for src in (ROOT / "assets").rglob("*"):
@@ -32,7 +33,7 @@ def main():
     (PACKAGE / "Read-me.txt").write_text(
         "짱겜 Windows 64비트 라이트 버전\n\n"
         "ZIP 전체를 압축 해제한 뒤 JjangGame-Lite.exe를 실행하세요.\n"
-        "assets와 _internal 폴더는 EXE와 함께 그대로 두세요.\n"
+        "assets 폴더와 동봉된 파일은 EXE와 함께 그대로 두세요.\n"
         "MP3는 들어 있지 않습니다.\n"
         "성능 기록: 게임의 설정 → 성능 기록 시작 → 기록 끝내고 저장.\n"
         "기록 파일은 이 폴더의 logs/jjang-perf-*.txt입니다.\n",
