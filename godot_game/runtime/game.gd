@@ -6,6 +6,8 @@ const Events := preload("res://runtime/events.gd")
 const Ui := preload("res://runtime/game_ui.gd")
 const Perf := preload("res://runtime/perf_log.gd")
 const Fishing := preload("res://runtime/fishing.gd")
+const Bullfrog := preload("res://runtime/bullfrog.gd")
+const BullfrogArena := preload("res://runtime/bullfrog_arena.gd")
 # Authored ZOOM values describe a 640×480 camera; the HUD uses 320×240.
 const HUD_SIZE := Vector2i(320, 240)
 const CAMERA_REFERENCE := Vector2i(640, 480)
@@ -37,6 +39,8 @@ var actor_nodes: Array[Actor] = []
 var actors_by_key: Dictionary = {}
 var player: Actor
 var carried: Actor
+var bullfrog: Bullfrog
+var bullfrog_return: Dictionary = {}
 var fishing: Fishing
 var hidden_party: Dictionary = {}
 var fishing_options_were_visible := false
@@ -226,6 +230,8 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		return false
 	if is_instance_valid(fishing):
 		_close_fishing()
+	if is_instance_valid(bullfrog):
+		_close_bullfrog()
 	var player_skin := str(save_data.get("player_char", "summer_k"))
 	if is_instance_valid(player):
 		player_skin = player.actor_id
@@ -702,6 +708,10 @@ func _auto_event() -> void:
 # ----------------------------------------------------- Authored field activities
 func development_command(step: Dictionary) -> bool:
 	match str(step.get("cmd", "")):
+		"start_bullfrog":
+			return _start_bullfrog(step)
+		"return_from_bullfrog":
+			return _return_bullfrog()
 		"start_fishing":
 			return _start_fishing(step)
 		"return_from_fishing":
@@ -713,8 +723,106 @@ func development_command(step: Dictionary) -> bool:
 			return true
 	return false
 
+func field_activity_active() -> bool:
+	return is_instance_valid(fishing) or is_instance_valid(bullfrog)
+
+func _suspend_activity_field() -> void:
+	options_button.hide()
+	walk_target = null
+	jump_clock = -1.0
+	player.ground_jump = 0.0
+	player.clear_motion()
+	hidden_party.clear()
+	for actor: Actor in actor_nodes:
+		if actor != player and is_instance_valid(actor.following):
+			hidden_party[actor] = actor.visible
+			actor.hide()
+
+func _restore_activity_party() -> void:
+	for actor in hidden_party:
+		if is_instance_valid(actor):
+			actor.visible = hidden_party[actor]
+	hidden_party.clear()
+
+func _start_bullfrog(step: Dictionary) -> bool:
+	if field_activity_active():
+		return false
+	var arena := BullfrogArena.new()
+	if not arena.configure(data, map_id):
+		return false
+	var target_map := str(step.get("map", step.get("map_id", arena.config["default_map_id"])))
+	if target_map != map_id or not data.maps.has(str(step.get("return_map", arena.exit_map))):
+		return false
+	_suspend_activity_field()
+	bullfrog = Bullfrog.new()
+	bullfrog.z_index = -1
+	world.add_child(bullfrog)
+	bullfrog.setup(self, arena, step)
+	ui.set_bullfrog(true, "")
+	return true
+
+func _close_bullfrog() -> void:
+	bullfrog.hide()
+	bullfrog.queue_free()
+	bullfrog = null
+	player.show()
+	player.ground_jump = 0.0
+	player.z_index = 0
+	ui.set_bullfrog(false, "")
+	_restore_activity_party()
+
+func finish_bullfrog() -> void:
+	if not is_instance_valid(bullfrog) or vm.active():
+		return
+	bullfrog_return = {"map": bullfrog.return_map, "position": bullfrog.return_pos}
+	var outcome := bullfrog.battle.result
+	var key := bullfrog.battle.arena.win_flag
+	if outcome != 0:
+		save_data[key] = outcome
+		if outcome == 1:
+			save_data["progress_frog_minigame_win"] = 1
+		if not preview_mode:
+			var at: Vector2 = bullfrog.return_pos
+			save_data["current_map"] = bullfrog.return_map
+			save_data["player_pos"] = [roundi(at.x), roundi(at.y)]
+			if not _write_save_data(save_data):
+				push_warning("Could not save completed bullfrog battle.")
+	ui.set_bullfrog(false, "")
+	if vm.start("ev_bullfrog_exit"):
+		if not vm.checkpoint.is_empty():
+			vm.checkpoint["map"] = bullfrog_return["map"]
+			vm.checkpoint["position"] = bullfrog_return["position"]
+	else:
+		_return_bullfrog()
+		options_button.show()
+		ui.set_fade(0.0, 0.4)
+
+func _return_bullfrog() -> bool:
+	if bullfrog_return.is_empty():
+		return false
+	var anchor := bullfrog_return.duplicate()
+	bullfrog_return.clear()
+	_begin_world_zoom(FIELD_ZOOM, 0.0)
+	var ok := load_map(anchor["map"], anchor["position"], "left")
+	if ok and int(save_data.get("progress_bullfrog_win", 0)) == 0:
+		ui.set_fade(0.0, 0.4)
+	return ok
+
+func _bullfrog_input(event: InputEvent) -> void:
+	if vm.active():
+		return
+	if event.is_action_pressed("menu", false):
+		finish_bullfrog()
+		return
+	for entry: Array in [["go_left", Vector2i.LEFT], ["go_right", Vector2i.RIGHT], ["go_up", Vector2i.UP], ["go_down", Vector2i.DOWN]]:
+		if event.is_action_pressed(entry[0], false):
+			bullfrog.jump_to(bullfrog.battle.tile + entry[1])
+			return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		bullfrog.jump_to(bullfrog.battle.arena.tile_at(screen_to_world(event.position)))
+
 func _start_fishing(step: Dictionary) -> bool:
-	if is_instance_valid(fishing):
+	if field_activity_active():
 		return false
 	var pond_id := str(step.get("pond", step.get("pond_id", "jjangpu_water1")))
 	var pond: Dictionary = data.fishing_ponds.get(pond_id, {})
@@ -723,15 +831,7 @@ func _start_fishing(step: Dictionary) -> bool:
 	var flag := str(step.get("win_flag", "progress_fishing_win")).strip_edges()
 	fishing_checkpoint = vm.checkpoint.duplicate(true)
 	fishing_options_were_visible = options_button.visible
-	options_button.hide()
-	walk_target = null
-	jump_clock = -1.0
-	player.ground_jump = 0.0
-	hidden_party.clear()
-	for actor: Actor in actor_nodes:
-		if actor != player and is_instance_valid(actor.following):
-			hidden_party[actor] = actor.visible
-			actor.visible = false
+	_suspend_activity_field()
 	fishing = Fishing.new()
 	fishing.z_index = 1
 	world.add_child(fishing)
@@ -746,10 +846,7 @@ func _close_fishing() -> void:
 	fishing = null
 	fishing_source = ""
 	fishing_checkpoint.clear()
-	for actor in hidden_party:
-		if is_instance_valid(actor):
-			actor.visible = hidden_party[actor]
-	hidden_party.clear()
+	_restore_activity_party()
 	ui.hide_fishing()
 	options_button.visible = fishing_options_were_visible
 
@@ -792,7 +889,7 @@ func _fishing_input(event: InputEvent) -> void:
 		fishing.input_up()
 
 func action() -> void:
-	if paused or is_instance_valid(fishing):
+	if paused or field_activity_active():
 		return
 	if vm.active():
 		vm.confirm()
@@ -809,6 +906,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(bullfrog):
+		_bullfrog_input(event)
+		get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(fishing):
 		_fishing_input(event)
 		get_viewport().set_input_as_handled()
@@ -836,12 +937,17 @@ func _physics_process(dt: float) -> void:
 	if player == null:
 		return
 	if not paused:
-		if not vm.active() and startup_phase == 2 and not is_instance_valid(fishing):
+		if not vm.active() and startup_phase == 2 and not field_activity_active():
 			_field_move(dt)
 		vm.update(dt)
 		for actor: Actor in actor_nodes:
-			if not hidden_party.has(actor):
+			if not hidden_party.has(actor) and (actor != player or not is_instance_valid(bullfrog)):
 				actor.update_actor(dt)
+		if is_instance_valid(bullfrog) and not vm.active():
+			bullfrog.tick(dt)
+			ui.set_bullfrog(true, bullfrog.caption())
+			if bullfrog.battle.phase == Bullfrog.P.DONE:
+				finish_bullfrog()
 		if is_instance_valid(fishing):
 			fishing.tick(dt)
 			ui.update_fishing(fishing.INSTRUCTIONS[fishing.phase], fishing.power_now(), fishing.phase == Fishing.Phase.CHARGE)
@@ -850,14 +956,14 @@ func _physics_process(dt: float) -> void:
 		if is_instance_valid(carried):
 			carried.position = player.position + Vector2(12 if player.right else -12, -6)
 			carried.height_offset = 10.0 + player.ground_jump
-		if not vm.active() and startup_phase == 2 and not is_instance_valid(fishing):
+		if not vm.active() and startup_phase == 2 and not field_activity_active():
 			_trigger_in_range(false)
 			auto_timer += dt
 			if auto_timer >= 0.2 and not vm.active():
 				auto_timer = 0.0
 				_auto_event()
 			playfield_time += dt
-		if not smoke_mode and not preview_mode and startup_phase == 2 and not vm.active() and not is_instance_valid(fishing):
+		if not smoke_mode and not preview_mode and startup_phase == 2 and not vm.active() and not field_activity_active():
 			save_timer += dt
 			if save_timer >= 4.0:
 				save_timer = 0.0
@@ -1031,7 +1137,7 @@ func _event_ended(id: String, ok: bool) -> void:
 			ui.choose_character(KIDS)
 		else:
 			enter_field(str(saved_disk.get("player_char", KIDS[0])))
-	elif ok and startup_phase == 2 and not smoke_mode and not is_instance_valid(fishing):
+	elif ok and startup_phase == 2 and not smoke_mode and not field_activity_active():
 		write_save()
 
 func enter_field(id: String) -> void:
@@ -1056,7 +1162,7 @@ func enter_field(id: String) -> void:
 func _load_save() -> void:
 	save_data = {"mainprogress": "010100", "player_char": KIDS[0], "parent_char": "carrot_a",
 		"current_map": "bg_jjangpu", "player_pos": [653, 1360], "progress_flower1_1": 1001,
-		"progress_flower1_ground": 0, "progress_status": "", "laugh_point": 0, "field_boot_ready": 0, "event_followers": []}
+		"progress_bullfrog_win": 0, "progress_flower1_ground": 0, "progress_status": "", "laugh_point": 0, "field_boot_ready": 0, "event_followers": []}
 	if not preview_mode and FileAccess.file_exists(save_path):
 		var parser := JSON.new()
 		var parsed := parser.parse(FileAccess.get_file_as_string(save_path))
@@ -1067,7 +1173,7 @@ func _load_save() -> void:
 	set_display_smooth(bool(save_data.get("smooth", false)))
 
 func write_save() -> bool:
-	if player == null or startup_phase != 2 or preview_mode or is_instance_valid(fishing):
+	if player == null or startup_phase != 2 or preview_mode or field_activity_active():
 		return false
 	save_data["current_map"] = map_id
 	save_data["player_pos"] = [roundi(player.position.x), roundi(player.position.y)]

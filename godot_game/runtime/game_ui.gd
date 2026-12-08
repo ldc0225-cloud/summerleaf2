@@ -22,6 +22,8 @@ var toast_timer: Timer
 var touch: Node2D
 var touch_enabled := false
 var ready_for_input := false
+var bullfrog_exit: Button
+var bullfrog_caption: Label
 var fishing_exit: Button
 var fishing_tip: Label
 var fishing_gauge: ProgressBar
@@ -78,7 +80,31 @@ func setup(target: Node, font: Font) -> void:
 	_setup_options()
 	_setup_touch()
 	_setup_fishing()
+	_setup_bullfrog()
 	ready_for_input = true
+
+func _setup_bullfrog() -> void:
+	bullfrog_exit = _button("대결 그만두기")
+	bullfrog_exit.position = Vector2(8, 8)
+	bullfrog_exit.z_index = 17
+	bullfrog_exit.pressed.connect(func() -> void: game.finish_bullfrog())
+	add_child(bullfrog_exit)
+	bullfrog_caption = Label.new()
+	bullfrog_caption.position = Vector2(0, 213)
+	bullfrog_caption.size = Vector2(320, 20)
+	bullfrog_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bullfrog_caption.add_theme_color_override("font_outline_color", Color("#253148"))
+	bullfrog_caption.add_theme_constant_override("outline_size", 4)
+	bullfrog_caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bullfrog_caption.z_index = 17
+	add_child(bullfrog_caption)
+	set_bullfrog(false, "")
+
+func set_bullfrog(on_screen: bool, caption: String) -> void:
+	bullfrog_exit.visible = on_screen
+	bullfrog_caption.visible = on_screen
+	if bullfrog_caption.text != caption:
+		bullfrog_caption.text = caption
 
 func _setup_fishing() -> void:
 	fishing_exit = _button("낚시 그만두기")
@@ -395,4 +421,4 @@ func render_state() -> void:
 		options_button.visible = false
 	skip.visible = game.vm.can_skip() and not dialog.visible and not options.visible
 	if touch_enabled:
-		touch.visible = game.startup_phase == 2 and not game.vm.active() and not options.visible and not is_instance_valid(game.fishing)
+		touch.visible = game.startup_phase == 2 and not game.vm.active() and not options.visible and not game.field_activity_active()
