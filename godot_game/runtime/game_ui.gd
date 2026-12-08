@@ -1,0 +1,350 @@
+extends Control
+## All overlay and input controls live outside the low-resolution world texture.
+var game
+var ui_font: Font
+var overlays: Dictionary = {}
+var options_button: Button
+var fade := ColorRect.new()
+var fade_tween: Tween
+var dialog := PanelContainer.new()
+var copy := Label.new()
+var yes := Button.new()
+var no := Button.new()
+var options := PanelContainer.new()
+var smooth_btn := CheckButton.new()
+var record_button: Button
+var copy_log_button: Button
+var selector := PanelContainer.new()
+var scene_picture := TextureRect.new()
+var skip: Button
+var tip := Label.new()
+var toast_timer: Timer
+var touch: Node2D
+var touch_enabled := false
+var ready_for_input := false
+
+func setup(target: Node, font: Font) -> void:
+	game = target
+	ui_font = font
+	size = Vector2(320, 240)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var own_theme := Theme.new()
+	own_theme.default_font = font
+	own_theme.default_font_size = 12
+	theme = own_theme
+	scene_picture.position = Vector2.ZERO
+	scene_picture.size = size
+	scene_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scene_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	scene_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scene_picture.z_index = 10
+	add_child(scene_picture)
+	scene_picture.hide()
+	fade.size = size
+	fade.color = Color.TRANSPARENT
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fade.z_index = 12
+	add_child(fade)
+	tip.position = Vector2(8, 12)
+	tip.size = Vector2(258, 25)
+	tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tip.z_index = 16
+	add_child(tip)
+	toast_timer = Timer.new()
+	toast_timer.one_shot = true
+	toast_timer.timeout.connect(func() -> void: tip.text = "")
+	add_child(toast_timer)
+	options_button = _button("설정")
+	options_button.position = Vector2(266, 6)
+	options_button.size = Vector2(48, 26)
+	options_button.z_index = 16
+	options_button.pressed.connect(toggle_options)
+	add_child(options_button)
+	options_button.show()
+	skip = _button("계속 ▶")
+	skip.position = Vector2(242, 204)
+	skip.size = Vector2(71, 29)
+	skip.z_index = 16
+	skip.pressed.connect(func() -> void: game.action())
+	add_child(skip)
+	skip.hide()
+	_setup_dialog()
+	add_child(selector)
+	selector.hide()
+	_setup_options()
+	_setup_touch()
+	ready_for_input = true
+
+func _button(text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	return b
+
+func _panel(panel: PanelContainer, tint: Color) -> void:
+	var box := StyleBoxFlat.new()
+	box.bg_color = tint
+	box.set_corner_radius_all(7)
+	box.set_content_margin_all(8)
+	panel.add_theme_stylebox_override("panel", box)
+
+func _setup_dialog() -> void:
+	dialog.z_index = 15
+	dialog.position = Vector2(10, 148)
+	dialog.custom_minimum_size = Vector2(300, 82)
+	_panel(dialog, Color("#161d35ef"))
+	var stack := VBoxContainer.new()
+	dialog.add_child(stack)
+	copy.custom_minimum_size = Vector2(284, 30)
+	copy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(copy)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_END
+	stack.add_child(row)
+	row.add_child(yes)
+	row.add_child(no)
+	yes.focus_mode = Control.FOCUS_NONE
+	no.focus_mode = Control.FOCUS_NONE
+	yes.pressed.connect(func() -> void:
+		if not game.paused: game.vm.confirm(true))
+	no.pressed.connect(func() -> void:
+		if not game.paused: game.vm.confirm(false))
+	add_child(dialog)
+	dialog.hide()
+
+func _setup_options() -> void:
+	options.z_index = 20
+	options.position = Vector2(63, 51)
+	options.custom_minimum_size = Vector2(194, 121)
+	_panel(options, Color("#182a41fa"))
+	var stack := VBoxContainer.new()
+	options.add_child(stack)
+	var title_label := Label.new()
+	title_label.text = "설정"
+	stack.add_child(title_label)
+	smooth_btn.text = "부드럽게 표현"
+	smooth_btn.focus_mode = Control.FOCUS_NONE
+	smooth_btn.toggled.connect(func(on: bool) -> void: game.set_display_smooth(on))
+	stack.add_child(smooth_btn)
+	record_button = _button("성능 기록 시작")
+	record_button.pressed.connect(func() -> void: game.toggle_recording())
+	stack.add_child(record_button)
+	copy_log_button = _button("최근 성능 기록 복사")
+	copy_log_button.pressed.connect(func() -> void: game.copy_performance_log())
+	copy_log_button.disabled = true
+	stack.add_child(copy_log_button)
+	var back := _button("게임으로 돌아가기")
+	back.pressed.connect(toggle_options)
+	stack.add_child(back)
+	var quit_button := _button("저장하고 끝내기")
+	quit_button.pressed.connect(func() -> void:
+		if game.preview_mode or game.startup_phase < 2 or game.vm.active() or game.write_save():
+			get_tree().quit()
+		else:
+			notify("지금은 저장할 수 없어요.")
+	)
+	stack.add_child(quit_button)
+	add_child(options)
+	options.hide()
+
+func _setup_touch() -> void:
+	if not OS.has_feature("mobile"):
+		return
+	touch = Node2D.new()
+	add_child(touch)
+	touch.z_index = 13
+	for spec: Array in [
+		["go_left", "◀", Vector2(6, 194)], ["go_right", "▶", Vector2(66, 194)],
+		["go_up", "▲", Vector2(36, 166)], ["go_down", "▼", Vector2(36, 210)],
+		["jump", "B", Vector2(247, 198)], ["confirm", "A", Vector2(282, 181)],
+	]:
+		var hit := TouchScreenButton.new()
+		hit.position = spec[2]
+		hit.action = spec[0]
+		var shape := RectangleShape2D.new()
+		shape.size = Vector2(29, 27)
+		hit.shape = shape
+		touch.add_child(hit)
+		var label := Label.new()
+		label.text = spec[1]
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.size = Vector2(29, 27)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.modulate = Color(1, 1, 1, 0.78)
+		hit.add_child(label)
+	touch_enabled = true
+
+func map_changed() -> void:
+	if ready_for_input:
+		scene_picture.hide()
+		for id in overlays.keys():
+			if not bool(overlays[id]["persist"]):
+				_remove_overlay(str(id), 0.0)
+
+func toggle_options() -> void:
+	if not options.visible and (game.startup_phase == 15 or (game.startup_phase == 2 and game.vm.active())):
+		return
+	options.visible = not options.visible
+	game.paused = options.visible
+	smooth_btn.set_pressed_no_signal(bool(game.save_data.get("smooth", false)))
+	if not options.visible and game.startup_phase == 2:
+		game.write_save()
+
+func set_fade(alpha: float, secs: float) -> void:
+	if fade_tween != null:
+		fade_tween.kill()
+	if secs <= 0.0:
+		fade.color.a = alpha
+	else:
+		fade_tween = create_tween()
+		fade_tween.tween_property(fade, "color:a", alpha, secs)
+
+func show_prompt(text: String, yes_text: String, no_text: String, actor: String) -> void:
+	copy.text = text
+	if not actor.is_empty() and not text.is_empty():
+		var matches: Array = game.actor_list(actor)
+		if not matches.is_empty():
+			var props: Dictionary = game.data.characters.get(matches[0].actor_id, {})
+			var display_name := str(props.get("name", ""))
+			if not display_name.is_empty():
+				copy.text = "%s\n%s" % [display_name, text]
+	copy.visible = not text.is_empty()
+	yes.text = yes_text
+	no.text = no_text
+	no.visible = not no_text.is_empty()
+	dialog.show()
+
+func clear_prompt() -> void:
+	dialog.hide()
+	scene_picture.hide()
+
+func picture(tex: Texture2D) -> bool:
+	if tex == null:
+		return false
+	scene_picture.texture = tex
+	scene_picture.show()
+	return true
+
+func _remove_overlay(id: String, fade_sec: float) -> void:
+	if not overlays.has(id):
+		return
+	var data: Dictionary = overlays[id]
+	var node: Label = data["node"]
+	var tween: Tween = data["tween"]
+	overlays.erase(id)
+	if tween.is_valid():
+		tween.kill()
+	if fade_sec > 0.0:
+		var out := create_tween()
+		out.tween_property(node, "modulate:a", 0.0, fade_sec)
+		out.tween_callback(node.queue_free)
+	else:
+		node.queue_free()
+
+func overlay_active(id: String) -> bool:
+	return overlays.has(id)
+
+func overlay(step: Dictionary) -> void:
+	var id := str(step.get("overlay_id", "overlay"))
+	if str(step.get("action", "show")) == "remove":
+		_remove_overlay(id, float(step.get("disappear", 0.0)))
+		return
+	_remove_overlay(id, 0.0)
+	var text: String = game.line_text(str(step.get("text", "")))
+	if text.is_empty():
+		return
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.size = Vector2(300, 65)
+	label.z_index = 11
+	var font_size := clampi(int(step.get("size", 16)), 8, 50)
+	label.add_theme_font_size_override("font_size", font_size)
+	var rgb := str(step.get("color", "255,255,255")).split(",")
+	if rgb.size() == 3:
+		label.add_theme_color_override("font_color", Color8(int(rgb[0]), int(rgb[1]), int(rgb[2])))
+	label.add_theme_constant_override("outline_size", 3)
+	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	var anchor := str(step.get("anchor", "center"))
+	var target := Vector2(10.0 + float(step.get("margin_x", 0)), 86.0 + float(step.get("margin_y", 0)))
+	match anchor:
+		"top", "top_left", "top_right":
+			target.y = float(step.get("margin_y", 0)) - 15.0
+		"bottom", "bottom_left", "bottom_right":
+			target.y = 171.0 - float(step.get("margin_y", 0))
+	if anchor.ends_with("right"):
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		target.x = 10.0 - float(step.get("margin_x", 0))
+	elif anchor.ends_with("left"):
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.position = target
+	add_child(label)
+	var appear := maxf(0.0, float(step.get("appear", 0.2)))
+	var delay := maxf(0.0, float(step.get("delay", 0.0)))
+	var anim := create_tween()
+	overlays[id] = {"node": label, "tween": anim, "persist": step.get("persist", false)}
+	label.modulate.a = 0.0
+	if delay > 0.0:
+		anim.tween_interval(delay)
+	if str(step.get("mode", "")) == "scroll":
+		label.position.x += -320.0 if step.get("scroll_enter", "left") == "left" else 320.0
+		anim.tween_property(label, "position", target, appear)
+		anim.parallel().tween_property(label, "modulate:a", 1.0, appear)
+	else:
+		anim.tween_property(label, "modulate:a", 1.0, appear)
+	if not bool(step.get("hold_forever", false)):
+		anim.tween_interval(maxf(0.0, float(step.get("hold", 2.0))))
+		anim.tween_property(label, "modulate:a", 0.0, maxf(0.0, float(step.get("disappear", 0.25))))
+		anim.tween_callback(func() -> void:
+			if overlays.has(id) and overlays[id]["node"] == label:
+				overlays.erase(id)
+			label.queue_free()
+		)
+
+func clear_overlays() -> void:
+	for id in overlays.keys():
+		_remove_overlay(str(id), 0.0)
+
+func choose_character(kids: Array) -> void:
+	selector.z_index = 20
+	selector.position = Vector2(25, 44)
+	selector.custom_minimum_size = Vector2(270, 155)
+	_panel(selector, Color("#192740fa"))
+	var stack := VBoxContainer.new()
+	selector.add_child(stack)
+	var title := Label.new()
+	title.text = "어떤 친구와 시작할까?"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stack.add_child(title)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	stack.add_child(grid)
+	for kid in kids:
+		var spec: Dictionary = game.data.characters.get(kid, {})
+		var pick := _button(str(spec.get("name", kid)))
+		pick.custom_minimum_size = Vector2(80, 48)
+		pick.pressed.connect(_select.bind(str(kid)))
+		grid.add_child(pick)
+	selector.show()
+	set_fade(0.5, 0.2)
+
+func _select(id: String) -> void:
+	selector.hide()
+	game.enter_field(id)
+
+func notify(text: String) -> void:
+	tip.text = text
+	toast_timer.start(3.5)
+
+func render_state() -> void:
+	if game.startup_phase < 2:
+		options_button.visible = true
+	elif game.startup_phase == 15:
+		options_button.visible = false
+	skip.visible = game.vm.can_skip() and not dialog.visible and not options.visible
+	if touch_enabled:
+		touch.visible = game.startup_phase == 2 and not game.vm.active() and not options.visible

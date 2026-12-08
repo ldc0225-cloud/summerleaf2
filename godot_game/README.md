@@ -1,0 +1,34 @@
+# 짱겜 Godot 런타임
+
+기존 짱겜을 보존한 채 옮기는 별도 Godot 4 프로젝트. 320×240 내부 화면과 Compatibility 렌더러를 사용한다. **Pygame의 `main.py`, `engine.py`, 에디터 저장 형식은 변경하지 않는다.**
+
+## 실행 및 편집
+
+- 저장소 루트에서 `godot --path godot_game`을 실행하면 배경/이벤트 파일을 기존 저장소에서 읽는다. 스테이징한 내용이 있다면 그 버전이 기본이다. 항상 최신 편집기 저장 파일을 읽으려면 `godot --path godot_game -- --source-tree`를 사용한다.
+- 이벤트 Studio에서 기존 **F5**는 Pygame 재생, **Shift+F5**는 Godot 미리보기. Godot 경로를 찾지 못하면 `JJANG_GODOT_BIN`에 실행 파일 경로를 지정한다. 선택한 맵, 시작 좌표, 진행도 값이 전달된다. 미리보기는 Godot 본편 세이브를 읽지도 쓰지도 않는다.
+- 방향키/WASD 또는 방향패드로 이동. Z/Enter 또는 A 버튼은 대화·상호작용, X/Space 또는 B 버튼은 점프, Esc/Start는 설정. 안드로이드에서는 화면 방향패드와 A/B도 제공한다.
+- Godot판 세이브는 별도 `user://jjang-godot-save-v1.json`. Pygame판 저장 파일은 건드리지 않으며 아직 가져오기 기능은 없다.
+- **부드럽게 표현**은 320×240 화면 텍스처의 필터만 바꾼다. CPU의 픽셀 재보간은 하지 않는다. 타이틀과 인트로에서도 설정을 열어 ‘부드럽게 표현’과 성능 기록을 켤 수 있다. 기록은 앱 내부에 저장되며, 설정의 **최근 성능 기록 복사**로 채팅에 붙여 넣을 수 있다. 개발 실행 옵션 `--perf-auto`로 게임을 켤 때부터 기록할 수도 있다.
+
+## 스테이징과 테스트 (APK 없이)
+
+1. `python godot_game/tools/stage_content.py`로 편집기 원본을 읽어 Lite용 리소스 사본과 애니메이션 매니페스트를 만든다. `--full-audio`를 지정한 경우에만 MP3/Ogg를 포함한다.
+2. `godot --headless --path godot_game --editor --import`로 정식 리소스를 임포트한다.
+3. Linux 예시: `JJANG_GODOT_TEST_SAVE=/tmp/jjang-smoke-fresh.json godot --headless --fixed-fps 60 --path godot_game --script res://tests/runtime_smoke.gd`. 기존에 없던 임시 테스트 파일을 지정한다. 일반 실행의 세이브에 영향이 없다. 디스플레이가 있는 환경에서 `--headless`를 빼고 `JJANG_GODOT_SCREENSHOTS`에 존재하는 디렉터리를 지정하면 실제 화면 비교도 한다.
+
+설치에 필요한 데이터가 실제 패키지에 들어가는지도 APK 없이 확인할 수 있다. 위의 스테이징 및 임포트 후 저장소 루트에서 다음을 실행한다. Android 프리셋을 쓰되 APK가 아니라 데이터 팩만 만든다.
+
+```sh
+out=$(mktemp -d)
+project="$PWD/godot_game"
+godot --headless --path "$project" --export-pack "Android Lite Preview" "$out/jjang-preview.pck"
+cp "$project/tests/runtime_smoke.gd" "$out/"
+(
+  cd "$out" && JJANG_GODOT_REQUIRE_PACK=1 JJANG_GODOT_TEST_SAVE="$out/jjang-smoke-packed.json" \
+    godot --headless --fixed-fps 60 --main-pack "$out/jjang-preview.pck" --script "$out/runtime_smoke.gd"
+)
+```
+
+Android용 프리셋은 별도 패키지 이름의 ARM64 미리보기다. SDK 및 내보내기 템플릿 설정, APK 생성, 실기기 설치는 하지 않았다. 이 브랜치는 Pygame APK 워크플로가 자동으로 돌지 않는 작업 브랜치다.
+
+[현재 옮긴 범위와 남은 작업](../docs/godot-migration-status.md)

@@ -2710,6 +2710,9 @@ class StudioWindow(QMainWindow):
         act_jump = QAction("게임에서 재생", self)
         act_jump.setShortcut(QKeySequence("F5"))
         act_jump.triggered.connect(self.jump_to_game)
+        act_godot = QAction("Godot에서 재생", self)
+        act_godot.setShortcut(QKeySequence("Shift+F5"))
+        act_godot.triggered.connect(self.jump_to_godot)
         act_ed = QAction("맵 에디터", self)
         act_ed.setShortcut(QKeySequence("F6"))
         act_ed.triggered.connect(self.open_map_editor)
@@ -2721,6 +2724,7 @@ class StudioWindow(QMainWindow):
         tb.addAction(act_reload)
         tb.addAction(act_val)
         tb.addAction(act_jump)
+        tb.addAction(act_godot)
         tb.addAction(act_ed)
         tb.addAction(act_flow)
 
@@ -4847,6 +4851,25 @@ class StudioWindow(QMainWindow):
             self.statusBar().showMessage(msg + "  (세이브 파일은 덮지 않음)")
         except Exception as e:
             QMessageBox.warning(self, "재생", str(e))
+
+    def jump_to_godot(self):
+        eid, mid, pos, stage = self._selected_playable()
+        if not eid:
+            QMessageBox.information(self, "Godot 재생", "이벤트를 선택하세요.")
+            return
+        if self.dirty:
+            answer = QMessageBox.question(self, "Godot 재생", "저장하지 않은 내용이 있습니다. 저장하고 재생할까요?")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            self.save_all()
+            if self.dirty:
+                return
+        try:
+            from tools.godot_preview import launch_preview
+            launch_preview(eid, mid, pos, stage)
+            self.statusBar().showMessage(f"Godot 미리보기: {eid}  (게임 저장은 변경하지 않음)")
+        except Exception as e:
+            QMessageBox.warning(self, "Godot 재생", str(e))
 
     def open_map_editor(self):
         eid, mid, pos, _stage = self._selected_playable()

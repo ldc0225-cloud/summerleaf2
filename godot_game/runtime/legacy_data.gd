@@ -1,0 +1,191 @@
+extends RefCounted
+## Read-only source of truth: JSON + assets emitted by the existing editor.
+const IMAGE_EXTS := ["png", "jpg", "jpeg", "webp"]
+var root := ""
+var maps: Dictionary
+var objects: Dictionary
+var characters: Dictionary
+var events: Dictionary
+var manifest: Dictionary
+var music_alias: Dictionary
+var images: Dictionary
+var textures: Dictionary
+var missing: Dictionary
+var mask_order: Array[String] = []
+var background_order: Array[String] = []
+
+func boot(use_source := false) -> bool:
+	if not use_source and FileAccess.file_exists("res://content/world_data.json"):
+		root = "res://content"
+	else:
+		root = ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+	maps = json("world_data.json")
+	objects = json("object_defs.json")
+	characters = json("char_defs.json")
+	events = json("events.json")
+	manifest = json("asset_manifest.json") if FileAccess.file_exists(root.path_join("asset_manifest.json")) else {}
+	music_alias = json("music_alias.json") if FileAccess.file_exists(root.path_join("music_alias.json")) else {"cheongyo_08_mr": "김희동 청요 08 달님에게 MR.mp3"}
+	return not maps.is_empty() and not events.is_empty() and not characters.is_empty()
+
+func json(file: String) -> Dictionary:
+	var path := root.path_join(file)
+	if not FileAccess.file_exists(path):
+		return {}
+	var raw := FileAccess.get_file_as_string(path).trim_prefix("\ufeff")
+	var result: Variant = JSON.parse_string(raw)
+	return result if result is Dictionary else {}
+
+func event(event_id: String) -> Dictionary:
+	for group: String in ["LOCAL", "GLOBAL", "SYNC", "FRAGMENTS"]:
+		var catalog: Dictionary = events.get(group, {})
+		if catalog.has(event_id):
+			return catalog[event_id]
+	return {}
+
+func asset(relative: String) -> String:
+	return root.path_join("assets").path_join(relative)
+
+func font() -> Font:
+	var path := asset("fonts/NanumGothic.ttf")
+	if ResourceLoader.exists(path, "FontFile"):
+		return load(path)
+	var font_file := FontFile.new()
+	if font_file.load_dynamic_font(path) == OK:
+		return font_file
+	return ThemeDB.fallback_font
+
+func texture(relative: String) -> Texture2D:
+	if relative.is_empty():
+		return null
+	if textures.has(relative):
+		return textures[relative]
+	var path := asset(relative)
+	var tex: Texture2D
+	if ResourceLoader.exists(path, "Texture2D"):
+		tex = load(path)
+	elif FileAccess.file_exists(path):
+		var img := Image.load_from_file(path)
+		if img != null and not img.is_empty():
+			tex = ImageTexture.create_from_image(img)
+	if tex == null:
+		missing[relative] = true
+	textures[relative] = tex
+	if relative.begins_with("images/bg/"):
+		background_order.append(relative)
+		while background_order.size() > 3:
+			textures.erase(background_order.pop_front())
+	return tex
+
+func mask(relative: String) -> Image:
+	if images.has(relative):
+		mask_order.erase(relative)
+		mask_order.append(relative)
+		return images[relative]
+	var path := asset(relative)
+	var img: Image
+	if ResourceLoader.exists(path, "Texture2D"):
+		var tex: Texture2D = load(path)
+		if tex != null:
+			img = tex.get_image()
+	elif FileAccess.file_exists(path):
+		img = Image.load_from_file(path)
+	if img != null and img.is_compressed() and img.decompress() != OK:
+		return null
+	images[relative] = img
+	mask_order.append(relative)
+	while mask_order.size() > 2:
+		images.erase(mask_order.pop_front())
+	return img
+
+func folder(relative: String) -> PackedStringArray:
+	if manifest.has(relative):
+		return PackedStringArray(manifest[relative])
+	if not manifest.is_empty() or not DirAccess.dir_exists_absolute(asset(relative)):
+		return PackedStringArray()
+	var files := DirAccess.get_files_at(asset(relative))
+	return files
+
+func _frame_order(a: String, b: String) -> bool:
+	var ka := a.get_basename().get_slice("_", a.get_basename().get_slice_count("_") - 1)
+	var kb := b.get_basename().get_slice("_", b.get_basename().get_slice_count("_") - 1)
+	return ka.to_int() < kb.to_int() if ka.is_valid_int() and kb.is_valid_int() and ka != kb else a < b
+
+func frames_in(folder_name: String, prefix: String = "") -> Array[Texture2D]:
+	var names: Array[String] = []
+	for file: String in folder(folder_name):
+		if file.get_extension().to_lower() in IMAGE_EXTS and file.begins_with(prefix):
+			names.append(file)
+	names.sort_custom(_frame_order)
+	var frames: Array[Texture2D] = []
+	for name: String in names:
+		var tex := texture(folder_name.path_join(name))
+		if tex != null:
+			frames.append(tex)
+	return frames
+
+func actor_frames(actor_id: String, anim: String, right: bool) -> Dictionary:
+	var base := "images/character".path_join(actor_id)
+	var side := "right" if right else "left"
+	var exact := anim + "_" + side
+	var frames := frames_in(base.path_join(exact))
+	if frames.is_empty():
+		frames = frames_in(base, exact + "_")
+	var flip := false
+	if frames.is_empty() and right:
+		frames = frames_in(base.path_join(anim + "_left"))
+		if frames.is_empty():
+			frames = frames_in(base, anim + "_left_")
+		flip = not frames.is_empty()
+	if frames.is_empty():
+		frames = frames_in(base.path_join(anim))
+	if frames.is_empty() and anim != "idle":
+		return actor_frames(actor_id, "idle", right)
+	return {"frames": frames, "flip": flip}
+
+func object_frames(spec: Dictionary) -> Array[Texture2D]:
+	var path := str(spec.get("path", ""))
+	var result: Array[Texture2D] = []
+	if path.is_empty():
+		return result
+	if path.get_extension().is_empty():
+		result = frames_in(path)
+		if not result.is_empty():
+			return result
+	var base := path.get_file().get_basename()
+	var marker := base.rfind("_")
+	if marker >= 0 and (base.substr(marker + 1).is_valid_int() or base.ends_with("_")):
+		result = frames_in(path.get_base_dir(), base.substr(0, marker + 1))
+	if result.is_empty():
+		var tex := texture(path)
+		if tex != null:
+			result.append(tex)
+	return result
+
+func audio(key: String) -> AudioStream:
+	var name := str(music_alias.get(key, key))
+	if not name.get_extension().to_lower() in ["mp3", "ogg", "wav"]:
+		name += ".mp3"
+	var path := asset("musics/" + name)
+	if ResourceLoader.exists(path, "AudioStream"):
+		return load(path)
+	if FileAccess.file_exists(path) and name.get_extension().to_lower() == "mp3":
+		var mp3 := AudioStreamMP3.new()
+		mp3.data = FileAccess.get_file_as_bytes(path)
+		return mp3
+	return null
+
+static func vec(raw: Variant, fallback: Vector2 = Vector2.ZERO) -> Vector2:
+	if raw is Array and raw.size() >= 2 and (raw[0] is int or raw[0] is float) and (raw[1] is int or raw[1] is float):
+		return Vector2(float(raw[0]), float(raw[1]))
+	return fallback
+
+static func terrain(image: Image, p: Vector2) -> String:
+	var q := Vector2i(p)
+	if image == null or not Rect2i(Vector2i.ZERO, image.get_size()).has_point(q):
+		return "oob"
+	var c := image.get_pixelv(q)
+	if c.r8 <= 90 and c.g8 <= 90 and c.b8 >= 200:
+		return "ditch"
+	if (c.r8 > 180 and c.g8 > 180 and c.b8 > 180) or (c.r8 > c.g8 and c.r8 > c.b8) or (c.g8 > c.r8 and c.g8 > c.b8) or (c.b8 > c.r8 and c.b8 > c.g8):
+		return "walk"
+	return "wall"

@@ -1,0 +1,365 @@
+extends RefCounted
+## Stack interpreter for editor-authored events. Unknown gameplay steps stop
+## the event instead of skipping ahead and committing unrelated progress.
+signal finished(event_id: String, ok: bool)
+var game
+var stack: Array[Dictionary] = []
+var top_id := ""
+var pause := 0.0
+var prompt := ""
+var motion_wait: Node2D
+var escape_overlay := ""
+var escape_at := -1
+var unsupported: Dictionary = {}
+var conditions := RegEx.new()
+var literal_tokens := RegEx.new()
+var checkpoint: Dictionary = {}
+
+func _init() -> void:
+	conditions.compile("(?i)^\\s*([a-z_][a-z_0-9]*)\\s*(==|!=|>=|<=|>|<|notin|in)\\s*(.+?)\\s*$")
+	literal_tokens.compile("[\"'][^\"']*[\"']|[^,]+")
+
+func active() -> bool:
+	return not stack.is_empty()
+
+func start(event_id: String) -> bool:
+	if active():
+		return false
+	var item: Dictionary = game.data.event(event_id)
+	if item.is_empty():
+		return false
+	top_id = event_id
+	checkpoint = game.checkpoint_event()
+	_reset_waits()
+	_push(event_id, item)
+	return true
+
+func _push(event_id: String, item: Dictionary) -> void:
+	stack.append({"id": event_id, "steps": item.get("steps", []), "cursor": 0, "result": item.get("result", {}), "choice": 0, "last_condition": false, "loop_at": -1})
+
+func _reset_waits() -> void:
+	pause = 0.0
+	prompt = ""
+	motion_wait = null
+	escape_at = -1
+	escape_overlay = ""
+
+func abort() -> void:
+	if not active():
+		return
+	var id := top_id
+	stack.clear()
+	_reset_waits()
+	game.clear_prompt()
+	if not checkpoint.is_empty():
+		game.restore_event(checkpoint)
+	checkpoint.clear()
+	finished.emit(id, false)
+
+func literal(raw: String) -> Variant:
+	var rhs := raw.strip_edges()
+	if rhs.length() >= 2 and ((rhs.begins_with("\"") and rhs.ends_with("\"")) or (rhs.begins_with("'") and rhs.ends_with("'"))):
+		return rhs.substr(1, rhs.length() - 2)
+	if rhs.is_valid_int():
+		if rhs.length() > 1 and rhs.begins_with("0"):
+			return rhs
+		return rhs.to_int()
+	if rhs.is_valid_float():
+		return rhs.to_float()
+	if rhs.to_lower() == "true" or rhs.to_lower() == "false":
+		return rhs.to_lower() == "true"
+	return rhs
+
+func test_condition(raw: Variant) -> bool:
+	if raw == null or str(raw).strip_edges().is_empty():
+		return true
+	var text := str(raw).strip_edges().replace(" not in ", " notin ").replace(" && ", " and ").replace(" || ", " or ")
+	for group: String in split_logic(text, "or"):
+		var hit := true
+		for atom: String in split_logic(group, "and"):
+			if not test_atom(atom):
+				hit = false
+				break
+		if hit:
+			return true
+	return false
+
+func split_logic(text: String, word: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	var quote := ""
+	var start_at := 0
+	var token := " " + word + " "
+	var i := 0
+	while i < text.length():
+		var char := text[i]
+		if char == "\"" or char == "'":
+			if quote == char:
+				quote = ""
+			elif quote.is_empty():
+				quote = char
+		elif quote.is_empty() and text.substr(i, token.length()).to_lower() == token:
+			out.append(text.substr(start_at, i - start_at))
+			i += token.length()
+			start_at = i
+			continue
+		i += 1
+	out.append(text.substr(start_at))
+	return out
+
+func test_atom(atom: String) -> bool:
+	var match_data := conditions.search(atom)
+	if match_data == null:
+		return false
+	var key := match_data.get_string(1)
+	var op := match_data.get_string(2).to_lower()
+	var lhs: Variant = game.lookup(key, "" if key == "progress_status" else (0 if key.begins_with("progress_") else null))
+	var raw_rhs := match_data.get_string(3)
+	if op == "in" or op == "notin":
+		var contains := false
+		for token: RegExMatch in literal_tokens.search_all(raw_rhs.trim_prefix("[").trim_suffix("]").trim_prefix("(").trim_suffix(")")):
+			contains = contains or equal_values(lhs, literal(token.get_string()))
+		return contains if op == "in" else not contains
+	var rhs: Variant = literal(raw_rhs)
+	match op:
+		"==": return equal_values(lhs, rhs)
+		"!=": return not equal_values(lhs, rhs)
+	if not (lhs is int or lhs is float or (lhs is String and lhs.is_valid_float())):
+		return false
+	if not (rhs is int or rhs is float or (rhs is String and rhs.is_valid_float())):
+		return false
+	var left_num := float(lhs)
+	var right_num := float(rhs)
+	match op:
+		"<": return left_num < right_num
+		"<=": return left_num <= right_num
+		">": return left_num > right_num
+		">=": return left_num >= right_num
+	return false
+
+func equal_values(a: Variant, b: Variant) -> bool:
+	if (a is int or a is float or a is bool) and (b is int or b is float or b is bool):
+		return float(a) == float(b)
+	return typeof(a) == typeof(b) and a == b
+
+func next_marker(state: Dictionary, opener: String, closer: String) -> void:
+	var depth := 0
+	var steps: Array = state["steps"]
+	for index: int in range(state["cursor"], steps.size()):
+		var kind := str(steps[index].get("type", "")).to_upper()
+		if kind == opener:
+			depth += 1
+		if kind == closer:
+			if depth == 0:
+				state["cursor"] = index + 1
+				return
+			depth -= 1
+	state["cursor"] = steps.size()
+
+func can_skip() -> bool:
+	return escape_at >= 0 and (escape_overlay.is_empty() or not game.overlay_active(escape_overlay))
+
+func confirm(accept := true) -> void:
+	if not active():
+		return
+	if prompt == "choice":
+		var state := stack.back() as Dictionary
+		state["choice"] = 1 if accept else 2
+		if not accept:
+			next_marker(state, "", "END_ROUTE_A")
+	elif prompt.is_empty():
+		if can_skip():
+			var state := stack.back() as Dictionary
+			if int(state["loop_at"]) >= 0:
+				next_marker(state, "", "LOOP_END")
+				state["loop_at"] = -1
+			else:
+				state["cursor"] = escape_at
+			if is_instance_valid(game.player):
+				game.player.clear_motion()
+			pause = 0.0
+			motion_wait = null
+			escape_at = -1
+			escape_overlay = ""
+		return
+	prompt = ""
+	pause = 0.0
+	game.clear_prompt()
+
+func update(dt: float) -> void:
+	if not active():
+		return
+	if pause > 0.0:
+		pause = maxf(0.0, pause - dt)
+		if pause > 0.0:
+			return
+		if prompt == "auto":
+			prompt = ""
+			game.clear_prompt()
+	if not prompt.is_empty():
+		return
+	if is_instance_valid(motion_wait) and not motion_wait.path.is_empty():
+		return
+	motion_wait = null
+	# Limit immediate work per frame and stack depth so malformed JSON cannot hang.
+	for _i in 32:
+		if stack.is_empty():
+			var ended := top_id
+			checkpoint.clear()
+			_reset_waits()
+			finished.emit(ended, true)
+			return
+		var state := stack.back() as Dictionary
+		var steps: Array = state["steps"]
+		var index := int(state["cursor"])
+		if index >= steps.size():
+			game.apply_result(state["result"], false)
+			stack.pop_back()
+			continue
+		state["cursor"] = index + 1
+		var step: Dictionary = steps[index]
+		perform(step, state)
+		if pause > 0.0 or not prompt.is_empty() or is_instance_valid(motion_wait):
+			return
+
+func unported(kind: String, state: Dictionary, critical: bool) -> void:
+	var key := "%s:%s" % [state["id"], kind]
+	if not unsupported.has(key):
+		unsupported[key] = true
+		print("[PORT_PENDING] ", key)
+	if critical:
+		abort()
+		game.notify("이 이벤트는 Godot판으로 옮기는 중이에요.")
+
+func perform(step: Dictionary, state: Dictionary) -> void:
+	var kind := str(step.get("type", "")).to_upper()
+	match kind:
+		"WAIT", "INTERVAL":
+			pause = maxf(0.0, float(step.get("val", 0.0)))
+		"CONDITION":
+			var expr := str(step.get("condition", step.get("expr", "")))
+			if expr.is_empty() and step.has("var") and step.has("op"):
+				expr = "%s %s" % [step["var"], step["op"]]
+			var chain := str(step.get("chain", step.get("cond_chain", ""))).to_lower()
+			if game.on(step.get("else", false)): chain = "else"
+			if game.on(step.get("elif", false)): chain = "elif"
+			var previous := bool(state["last_condition"])
+			var passed := test_condition(expr)
+			if chain == "else":
+				passed = not previous
+			elif chain in ["elif", "elseif", "else_if"]:
+				passed = not previous and passed
+			else:
+				previous = false
+			state["last_condition"] = previous or passed
+			if not passed:
+				next_marker(state, "CONDITION", "CONDITION_SKIP")
+		"CONDITION_SKIP", "END_ROUTE_B":
+			pass
+		"END_ROUTE_A":
+			if state.get("choice") == 1:
+				next_marker(state, "", "END_ROUTE_B")
+			state["choice"] = 0
+		"RESULT":
+			var values := step.duplicate()
+			values.erase("type")
+			values.erase("session")
+			game.apply_result(values, bool(step.get("session", false)))
+		"CALL_EVENT":
+			var id := str(step.get("target", step.get("event_id", "")))
+			var entry: Dictionary = game.data.event(id)
+			if entry.is_empty() or stack.size() >= 16:
+				unported(kind + ":" + id, state, true)
+			else:
+				_push(id, entry)
+		"MAP":
+			if not game.load_map(str(step.get("target", "")), step.get("pos"), str(step.get("dir", ""))):
+				unported(kind, state, true)
+		"MOVE":
+			var movers: Array = game.actor_list(str(step.get("target", "player")))
+			for actor in movers:
+				var points: PackedVector2Array = game.waypoints(step.get("pos"))
+				actor.set_dir(str(step.get("dir", "")))
+				if points.is_empty():
+					continue
+				if bool(step.get("instant", false)):
+					actor.clear_motion()
+					actor.position = points[-1]
+					actor.previous = actor.position
+				else:
+					actor.motion(points, 96.0 * float(step.get("speed", 1.0)), bool(step.get("loop", false)))
+					if bool(step.get("wait", false)) and not actor.path_loop:
+						motion_wait = actor
+		"PLACE":
+			game.place(step)
+		"CHANGE":
+			for actor in game.actor_list(str(step.get("target", "player"))):
+				if not actor.is_prop and not str(step.get("to", "")).is_empty():
+					actor.change_skin(str(step["to"]))
+		"FOLLOW_START", "FOLLOW_STOP":
+			game.follow(step, kind == "FOLLOW_START")
+		"PLAYER_VISIBLE":
+			game.player.visible = game.on(step.get("val", 1))
+		"TUNE":
+			game.tune(step)
+		"GAME_OPTIONS_BUTTON":
+			game.options_button.visible = game.on(step.get("val", 1))
+		"GAME_DEBUG_BUTTON", "CURSOR_VISIBLE":
+			pass
+		"CAMERA":
+			game.set_camera(step)
+		"ZOOM":
+			game.set_zoom(step)
+		"SHEAR", "TILT":
+			game.set_perspective(step, kind)
+		"FADEIN", "FADEOUT":
+			pause = maxf(0.0, float(step.get("val", 0.3)))
+			game.fade_to(0.0 if kind == "FADEIN" else 1.0, pause)
+		"SAY", "NOTICE":
+			var label: String = game.line_text(str(step.get("text", "")))
+			if not label.is_empty():
+				game.show_prompt(label, "계속", "", str(step.get("who", "")))
+				if step.get("auto", false):
+					prompt = "auto"
+					pause = maxf(0.15, float(step.get("val", 2.0)))
+				else:
+					prompt = "talk"
+		"SELECTBOX":
+			prompt = "choice"
+			game.show_prompt(game.line_text(str(step.get("text", ""))), str(step.get("yes_text", "응!")), str(step.get("no_text", "아니야")))
+		"OVERLAY_UI":
+			if str(step.get("content", "text")) in ["text", ""]:
+				game.overlay(step)
+			else:
+				unported(kind + ":non_text", state, false)
+		"SCREEN":
+			if game.picture(str(step.get("picture", ""))):
+				game.show_prompt("", "계속")
+				prompt = "auto" if step.get("auto", false) else "talk"
+				if prompt == "auto":
+					pause = maxf(0.1, float(step.get("val", 1.0)))
+		"MUSIC_PLAY":
+			game.music_play(step)
+		"MUSIC_STOP", "MUSIC_END":
+			game.music_stop(step)
+		"EVT_STOP_BEGIN":
+			escape_at = int(state["cursor"]) + 1
+			escape_overlay = str(step.get("after_overlay", ""))
+		"SCREEN_FX":
+			if not game.screen_fx(step):
+				unported(kind + ":" + str(step.get("kind", "")), state, false)
+		"ENTITY_FX":
+			game.entity_fx(step)
+		"ANIM_ONCE", "ACTION_ANIM":
+			game.animation_step(step)
+		"CARRY":
+			game.carry(step)
+		"LOOP_START":
+			state["loop_at"] = int(state["cursor"])
+		"LOOP_END":
+			if int(state["loop_at"]) >= 0:
+				state["cursor"] = int(state["loop_at"])
+				pause = maxf(pause, 0.0167)
+		"DEV_CMD", "MINIGAME_PLAY", "3D_ROTATE":
+			unported(kind, state, true)
+		_:
+			unported(kind, state, true)

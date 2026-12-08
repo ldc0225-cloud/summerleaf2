@@ -1,0 +1,946 @@
+extends Node
+
+const Legacy := preload("res://runtime/legacy_data.gd")
+const Actor := preload("res://runtime/actor.gd")
+const Events := preload("res://runtime/events.gd")
+const Ui := preload("res://runtime/game_ui.gd")
+const Perf := preload("res://runtime/perf_log.gd")
+const LOGICAL := Vector2i(320, 240)
+const KIDS := ["summer_k", "dani_k", "igyeong_k", "yuha_k", "hyeon_k", "rockie_k"]
+const PARENTS := {"summer_k": "carrot_a", "igyeong_k": "redtilefish_a", "dani_k": "jjanga_a", "yuha_k": "firefly_a", "hyeon_k": "travel_a", "rockie_k": "sugar_a"}
+const NEW_POS := Vector2(653, 1360)
+const SAVE := "user://jjang-godot-save-v1.json"
+var data := Legacy.new()
+var vm := Events.new()
+var perf := Perf.new()
+var last_perf_path := ""
+var ui: Ui
+var view := SubViewport.new()
+var output := TextureRect.new()
+var world := Node2D.new()
+var props := Node2D.new()
+var bg := Sprite2D.new()
+var clouds := Node2D.new()
+var cloud_sprites: Array[Sprite2D] = []
+var cloud_phase := 0.0
+var cloud_active := false
+var music := AudioStreamPlayer.new()
+var music_key := ""
+var music_loop := false
+var music_fx: Tween
+var options_button: Button
+var actor_nodes: Array[Actor] = []
+var actors_by_key: Dictionary = {}
+var player: Actor
+var carried: Actor
+var shade: Texture2D
+var world_map: Dictionary
+var walk_mask: Image
+var map_id := ""
+var blockers: Array[Actor] = []
+var blocked_zones: Array[Dictionary] = []
+var prior_zones: Dictionary = {}
+var save_data: Dictionary = {}
+var session: Dictionary = {}
+var saved_disk: Dictionary = {}
+var save_path := SAVE
+var save_revision := 0
+var startup_phase := 0
+var camera_pos := Vector2.ZERO
+var camera_target := ""
+var camera_fixed := Vector2.ZERO
+var camera_damping := 0.0
+var zoom := 1.0
+var zoom_target := 1.0
+var zoom_seconds := 0.0
+var shear := 0.0
+var shear_goal := 0.0
+var tilt := 1.0
+var tilt_goal := 1.0
+var effect_seconds := 0.0
+var last_skew := INF
+var last_tilt := INF
+var walk_target: Variant = null
+var jump_clock := -1.0
+var jump_start := Vector2.ZERO
+var jump_end := Vector2.ZERO
+var last_dir := Vector2.RIGHT
+var auto_timer := 0.0
+var auto_seen: Dictionary = {}
+var save_timer := 0.0
+var shade_scale := 1.0
+var paused := false
+var playfield_time := 0.0
+var smoke_mode := false
+var preview_mode := false
+
+func _ready() -> void:
+	_use_inputs()
+	var args := OS.get_cmdline_user_args()
+	preview_mode = "--preview" in args
+	if not data.boot("--source-tree" in args):
+		push_error("Missing world_data.json, events.json or char_defs.json.")
+		get_tree().quit(2)
+		return
+	vm.game = self
+	vm.finished.connect(_event_ended)
+	_make_graphics()
+	ui = Ui.new()
+	add_child(ui)
+	ui.setup(self, data.font())
+	last_perf_path = perf.latest_report()
+	ui.copy_log_button.disabled = last_perf_path.is_empty()
+	options_button = ui.options_button
+	var smoke_path := OS.get_environment("JJANG_GODOT_TEST_SAVE")
+	if not smoke_path.is_empty():
+		smoke_mode = true
+		save_path = smoke_path
+	_load_save()
+	var launch_event := ""
+	var target_map := ""
+	var target_pos: Variant = null
+	var stage := ""
+	for arg: String in args:
+		if arg == "--perf-auto":
+			perf.begin()
+		elif arg.begins_with("--event="):
+			launch_event = arg.trim_prefix("--event=")
+		elif arg.begins_with("--map="):
+			target_map = arg.trim_prefix("--map=")
+		elif arg.begins_with("--at="):
+			var coords := arg.trim_prefix("--at=").split(",")
+			if coords.size() == 2 and coords[0].is_valid_float() and coords[1].is_valid_float():
+				target_pos = Vector2(coords[0].to_float(), coords[1].to_float())
+		elif arg.begins_with("--stage="):
+			stage = arg.trim_prefix("--stage=")
+	if preview_mode and stage.contains("="):
+		var assignment := stage.split("=", true, 1)
+		session[assignment[0].strip_edges()] = vm.literal(assignment[1])
+	if not launch_event.is_empty():
+		startup_phase = 2
+		session["gamestart"] = 2
+		var ev: Dictionary = data.event(launch_event)
+		var work_map := target_map if not target_map.is_empty() else str(ev.get("work_map", ev.get("map_id", "bg_jjangpu")))
+		if not data.maps.has(work_map):
+			work_map = "bg_jjangpu"
+		if not load_map(work_map, target_pos if target_pos != null else save_data.get("player_pos", NEW_POS)):
+			get_tree().quit(3)
+			return
+		if not vm.start(launch_event):
+			push_error("Event not found: " + launch_event)
+			get_tree().quit(3)
+	elif not load_map("bg_title"):
+		get_tree().quit(3)
+	else:
+		ui.set_fade(1.0, 0.0)
+		vm.start("ev_intro_scene")
+
+func _exit_tree() -> void:
+	if is_instance_valid(music) and music.is_inside_tree():
+		music.stop()
+		music.stream = null
+
+func _make_graphics() -> void:
+	view.size = LOGICAL
+	view.disable_3d = true
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view.transparent_bg = false
+	add_child(view)
+	clouds.hide()
+	world.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	view.add_child(world)
+	bg.centered = false
+	bg.z_index = -4096
+	world.add_child(bg)
+	props.y_sort_enabled = true
+	world.add_child(props)
+	clouds.z_index = 1000
+	world.add_child(clouds)
+	for i in 3:
+		var cloud := Sprite2D.new()
+		cloud.texture = data.texture("images/fx/cloud%d.png" % (i + 1))
+		cloud.modulate.a = 0.24
+		clouds.add_child(cloud)
+		cloud_sprites.append(cloud)
+	output.texture = view.get_texture()
+	output.position = Vector2.ZERO
+	output.size = Vector2(LOGICAL)
+	output.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	output.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(output)
+	var ellipse := Image.create(24, 8, false, Image.FORMAT_RGBA8)
+	for y in ellipse.get_height():
+		for x in ellipse.get_width():
+			var n := Vector2((x - 11.5) / 11.5, (y - 3.5) / 3.5)
+			if n.length_squared() <= 1.0:
+				ellipse.set_pixel(x, y, Color.WHITE)
+	shade = ImageTexture.create_from_image(ellipse)
+	add_child(music)
+	music.finished.connect(func() -> void: if music_loop: music.play())
+
+func _use_inputs() -> void:
+	_bind("go_left", [KEY_LEFT, KEY_A], [JOY_BUTTON_DPAD_LEFT])
+	_bind("go_right", [KEY_RIGHT, KEY_D], [JOY_BUTTON_DPAD_RIGHT])
+	_bind("go_up", [KEY_UP, KEY_W], [JOY_BUTTON_DPAD_UP])
+	_bind("go_down", [KEY_DOWN, KEY_S], [JOY_BUTTON_DPAD_DOWN])
+	_bind("confirm", [KEY_ENTER, KEY_Z], [JOY_BUTTON_A])
+	_bind("jump", [KEY_SPACE, KEY_X], [JOY_BUTTON_B])
+	_bind("menu", [KEY_ESCAPE], [JOY_BUTTON_START])
+
+func _bind(action: String, keys: Array, buttons: Array) -> void:
+	if InputMap.has_action(action):
+		return
+	InputMap.add_action(action)
+	for key: Key in keys:
+		var e := InputEventKey.new()
+		e.physical_keycode = key
+		InputMap.action_add_event(action, e)
+	for index: JoyButton in buttons:
+		var e := InputEventJoypadButton.new()
+		e.button_index = index
+		InputMap.action_add_event(action, e)
+
+func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
+	if not data.maps.has(id):
+		push_warning("Unknown map: " + id)
+		return false
+	var spec: Dictionary = data.maps[id]
+	var tex := data.texture("images/bg/" + str(spec.get("bg_img", "")))
+	var mask_image := data.mask("images/bg/" + str(spec.get("mask_img", "")))
+	if tex == null or mask_image == null:
+		push_warning("Map art or mask unavailable: " + id)
+		return false
+	var player_skin := str(save_data.get("player_char", "summer_k"))
+	if is_instance_valid(player):
+		player_skin = player.actor_id
+	for node: Node in props.get_children():
+		props.remove_child(node)
+		node.queue_free()
+	actor_nodes.clear()
+	actors_by_key.clear()
+	blockers.clear()
+	blocked_zones.clear()
+	prior_zones.clear()
+	carried = null
+	walk_target = null
+	jump_clock = -1.0
+	map_id = id
+	world_map = spec
+	for zone: Dictionary in spec.get("event_zones", []):
+		if zone.get("block") is Dictionary:
+			blocked_zones.append(zone)
+	walk_mask = mask_image
+	bg.texture = tex
+	var default_at: Vector2 = Legacy.vec(spec.get("start_pos"), NEW_POS)
+	var pos: Vector2 = at if at is Vector2 else Legacy.vec(at, default_at)
+	player = _spawn(player_skin, "player", pos, {}, false)
+	player.set_dir(direction)
+	for entry: Dictionary in spec.get("objects", []):
+		_map_entity(entry, true)
+	for entry: Dictionary in spec.get("npcs", []):
+		_map_entity(entry, false)
+	camera_target = "player"
+	camera_pos = pos
+	_restore_props(id)
+	var field: Dictionary = spec.get("field", {})
+	shear_goal = 24.0 if field.get("shear_on", false) else 0.0
+	tilt_goal = 0.76 if field.get("tilt_on", false) else 1.0
+	shear = shear_goal
+	tilt = tilt_goal
+	cloud_active = false
+	clouds.hide()
+	var track := str(field.get("music", ""))
+	if startup_phase == 2 and not track.is_empty():
+		music_play({"music": track, "loop": field.get("music_loop", true), "volume": field.get("music_volume", 0.8)})
+	ui.map_changed()
+	_project_world()
+	return true
+
+func _map_entity(entry: Dictionary, prop: bool) -> void:
+	var id := str(entry.get("name", ""))
+	if id.is_empty():
+		return
+	var inherited: Dictionary = (data.objects if prop else data.characters).get(id, {}).duplicate(true)
+	inherited.merge(entry, true)
+	var t := Legacy.vec(entry.get("pos"))
+	var key := str(entry.get("instance_id", "%s@%s_%s" % [id, int(t.x), int(t.y)]))
+	if actors_by_key.has(key):
+		key += ":%d" % actor_nodes.size()
+	var actor := _spawn(id, key, t, inherited, prop)
+	if prop and inherited.get("collision", false):
+		blockers.append(actor)
+
+func _spawn(id: String, key: String, at: Vector2, entry: Dictionary, prop: bool) -> Actor:
+	var actor := Actor.new()
+	actor.setup(id, key, at, entry, data, prop, shade)
+	props.add_child(actor)
+	actor_nodes.append(actor)
+	actor.visual.transform.y = Vector2(-last_skew / last_tilt, 1.0 / last_tilt) if is_finite(last_skew) and is_finite(last_tilt) else Vector2.DOWN
+	actors_by_key[key] = actor
+	return actor
+
+func _remove_actor(actor: Actor) -> void:
+	if actor == player:
+		player.visible = false
+		return
+	actors_by_key.erase(actor.instance_key)
+	actor_nodes.erase(actor)
+	blockers.erase(actor)
+	actor.queue_free()
+
+func _resolve(key: String) -> String:
+	if key == "player_parent":
+		return str(save_data.get("parent_char", "carrot_a"))
+	if key.ends_with("_parent"):
+		return str(PARENTS.get(_resolve(key.trim_suffix("_parent")), key))
+	if key.begins_with("ally") and key.substr(4).is_valid_int():
+		var other := KIDS.duplicate()
+		other.erase(str(save_data.get("player_char", KIDS[0])))
+		var index := key.substr(4).to_int() - 1
+		if index >= 0 and index < other.size():
+			return str(other[index])
+	return key
+
+func actor_list(targets: String) -> Array[Actor]:
+	var found: Array[Actor] = []
+	for raw: String in targets.split(",", false):
+		var key := _resolve(raw.strip_edges())
+		if actors_by_key.has(key):
+			var exact: Actor = actors_by_key[key]
+			if not found.has(exact):
+				found.append(exact)
+			continue
+		var nearest: Actor
+		var dist := INF
+		for candidate: Actor in actor_nodes:
+			if candidate.actor_id == key:
+				var test_dist := player.position.distance_squared_to(candidate.position)
+				if test_dist < dist:
+					dist = test_dist
+					nearest = candidate
+		if nearest != null and not found.has(nearest):
+			found.append(nearest)
+	return found
+
+func waypoints(raw: Variant) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	if raw is Array and not raw.is_empty():
+		if raw[0] is Array:
+			for entry in raw:
+				points.append(Legacy.vec(entry))
+		elif raw.size() > 1:
+			points.append(Legacy.vec(raw))
+	return points
+
+func place(step: Dictionary) -> void:
+	var entries := str(step.get("target", step.get("name", ""))).split(",", false)
+	for raw: String in entries:
+		var key := _resolve(raw.strip_edges())
+		var matches := actor_list(key)
+		if str(step.get("action", "")).to_lower() == "remove":
+			for actor: Actor in matches:
+				if actor.authored.get("_port_persist", false) or step.get("persist", false):
+					_track_prop(actor, true)
+				_remove_actor(actor)
+			continue
+		var at: Vector2 = Legacy.vec(step.get("pos"), player.position)
+		var actor: Actor
+		if not matches.is_empty():
+			actor = matches[0]
+		elif data.characters.has(key) or data.objects.has(key):
+			var prop := not data.characters.has(key)
+			var source: Dictionary = (data.objects if prop else data.characters).get(key, {}).duplicate(true)
+			actor = _spawn(key, key, at, source, prop)
+			if prop and source.get("collision", false):
+				blockers.append(actor)
+		if actor == null:
+			continue
+		if step.has("pos"):
+			actor.position = at
+			actor.previous = at
+		actor.visible = true
+		actor.clear_motion()
+		actor.set_dir(str(step.get("dir", "")))
+		if step.has("height"):
+			actor.height_offset = float(step["height"])
+		if step.has("layer"):
+			actor.z_index = clampi(int(step["layer"]), -100, 100)
+		if actor != player and step.get("persist", false) and startup_phase == 2:
+			actor.authored["_port_persist"] = true
+			_track_prop(actor, false)
+
+func _track_prop(actor: Actor, removed: bool) -> void:
+	var maps_saved: Dictionary = save_data.get("placed_by_map", {})
+	if not maps_saved.has(map_id):
+		maps_saved[map_id] = {}
+	var scene_save: Dictionary = maps_saved[map_id]
+	scene_save[actor.instance_key] = {"id": actor.actor_id, "pos": [actor.position.x, actor.position.y],
+		"prop": actor.is_prop, "removed": removed, "layer": actor.z_index,
+		"height": actor.height_offset, "dir": "right" if actor.right else "left"}
+	save_data["placed_by_map"] = maps_saved
+
+func _restore_props(id: String) -> void:
+	var maps_saved: Dictionary = save_data.get("placed_by_map", {})
+	var entries: Dictionary = maps_saved.get(id, {})
+	for key in entries:
+		var entry: Dictionary = entries[key]
+		var actor: Actor = actors_by_key.get(key)
+		if entry.get("removed", false):
+			if actor != null:
+				_remove_actor(actor)
+			continue
+		var restored_pos := Legacy.vec(entry.get("pos"), player.position)
+		if actor == null:
+			var prop := bool(entry.get("prop", true))
+			var actor_id := str(entry.get("id", ""))
+			var definitions := data.objects if prop else data.characters
+			if not definitions.has(actor_id):
+				continue
+			var definition: Dictionary = definitions[actor_id].duplicate(true)
+			actor = _spawn(actor_id, str(key), restored_pos, definition, prop)
+			if prop and definition.get("collision", false):
+				blockers.append(actor)
+		actor.position = restored_pos
+		actor.previous = restored_pos
+		actor.height_offset = float(entry.get("height", 0))
+		actor.z_index = clampi(int(entry.get("layer", 0)), -100, 100)
+		actor.set_dir(str(entry.get("dir", "left")))
+		actor.authored["_port_persist"] = true
+
+func follow(step: Dictionary, enabled: bool) -> void:
+	var leader := actor_list(str(step.get("leader", "player")))
+	var group := actor_list(str(step.get("follower", step.get("target", ""))))
+	for i in group.size():
+		var actor := group[i]
+		actor.following = leader[0] if enabled and not leader.is_empty() and leader[0] != actor else null
+		actor.follow_distance = float(step.get("dist", 28.0)) + 18.0 * i
+		actor.follow_speed = 96.0 * float(step.get("speed", 1.0))
+		if is_instance_valid(actor.following):
+			actor.following.record_trail = true
+
+func tune(step: Dictionary) -> void:
+	for actor: Actor in actor_list(str(step.get("target", "player"))):
+		if step.has("visible"):
+			actor.visible = on(step["visible"])
+		if step.has("alpha"):
+			actor.modulate.a = clampf(float(step["alpha"]) / 255.0, 0.0, 1.0)
+		if step.has("height"):
+			actor.height_offset = float(step["height"])
+		if step.has("layer"):
+			actor.z_index = clampi(int(step["layer"]), -100, 100)
+
+func carry(step: Dictionary) -> void:
+	var targets := actor_list(str(step.get("target", "")))
+	if str(step.get("action", "")) == "pick" and not targets.is_empty() and targets[0].is_prop:
+		carried = targets[0]
+		carried.visible = true
+	elif carried != null:
+		carried.position = Legacy.vec(step.get("pos"), player.position + last_dir * 15.0)
+		carried.height_offset = 0.0
+		carried = null
+
+func animation_step(step: Dictionary) -> void:
+	var id := str(step.get("name", ""))
+	if str(step.get("type", "")) == "ANIM_ONCE" and not id.is_empty():
+		var frames: Array[Texture2D] = data.frames_in("images/event/" + id)
+		if not frames.is_empty():
+			var position := Legacy.vec(step.get("pos"), player.position)
+			var effect := _spawn(id, "__effect_%d" % Time.get_ticks_usec(), position, {}, true)
+			effect.frames = frames
+			effect.anim_interval = maxf(0.02, float(step.get("delay", 80)) / 1000.0)
+			effect.draw_frame(0)
+			effect.visual.transform.x = Vector2.RIGHT
+			effect.visual.transform.y = Vector2(-last_skew / last_tilt, 1.0 / last_tilt)
+			create_tween().tween_callback(func() -> void: if is_instance_valid(effect): _remove_actor(effect)).set_delay(effect.anim_interval * frames.size())
+			return
+	for actor: Actor in actor_list(str(step.get("target", "player"))):
+		actor.forced_anim = str(step.get("anim", step.get("action", "idle")))
+		actor.forced_time = maxf(0.12, float(step.get("val", 0.5)))
+		actor.set_dir(str(step.get("dir", "")))
+
+func _walkable(at: Vector2, cross_actor := true) -> bool:
+	if Legacy.terrain(walk_mask, at) != "walk":
+		return false
+	if cross_actor:
+		for zone: Dictionary in blocked_zones:
+			if _zone_rect(zone).has_point(at):
+				var block: Dictionary = zone["block"]
+				var value := JSON.stringify(block.get("val"))
+				if vm.test_condition("%s %s %s" % [block.get("var", ""), block.get("op", "=="), value]):
+					return false
+		for b: Actor in blockers:
+			if b == carried or not b.visible or b.z_index != player.z_index:
+				continue
+			var width := 8.0 if b.visual.texture == null else maxf(2.0, b.visual.texture.get_width() * 0.5 - 2.0)
+			var d := at - b.position
+			if absf(d.x) < width and d.y > -8.0 and d.y < 1.0:
+				return false
+	return true
+
+func _walk_delta(delta: Vector2) -> void:
+	var x := player.position + Vector2(delta.x, 0)
+	if delta.x != 0.0 and _walkable(x): player.position.x = x.x
+	var y := player.position + Vector2(0, delta.y)
+	if delta.y != 0.0 and _walkable(y): player.position.y = y.y
+
+func _try_jump() -> void:
+	if jump_clock >= 0.0:
+		return
+	jump_start = player.position
+	jump_end = jump_start
+	for distance in range(30, 3, -2):
+		var target := jump_start + last_dir.normalized() * distance
+		if _walkable(target):
+			jump_end = target
+			break
+	jump_clock = 0.0
+	walk_target = null
+
+func _field_move(dt: float) -> void:
+	if jump_clock >= 0.0:
+		jump_clock += dt
+		var alpha := clampf(jump_clock / 0.48, 0.0, 1.0)
+		player.ground_jump = 32.0 * sin(alpha * PI)
+		player.position = jump_start.lerp(jump_end, alpha)
+		if alpha >= 1.0:
+			jump_clock = -1.0
+			player.ground_jump = 0.0
+		return
+	var axis := Input.get_vector("go_left", "go_right", "go_up", "go_down")
+	if axis.length_squared() > 0.01:
+		walk_target = null
+	elif walk_target is Vector2:
+		var off := (walk_target as Vector2) - player.position
+		if off.length() <= 3.0:
+			walk_target = null
+		else:
+			axis = off.normalized()
+	if axis.length_squared() > 0.01:
+		last_dir = axis.normalized()
+		_walk_delta(axis * 96.0 * dt)
+
+func _zone_ok(zone: Dictionary) -> bool:
+	var filters: Dictionary = zone.get("conditions", {})
+	for key in filters:
+		if key in ["when", "condition", "expr"]:
+			if not vm.test_condition(filters[key]): return false
+		elif key == "min_laugh_point":
+			if int(lookup("laugh_point", 0)) < int(filters[key]): return false
+		elif not vm.equal_values(lookup(str(key), 0 if str(key).begins_with("progress_") else null), filters[key]):
+			return false
+	return true
+
+func _zone_rect(zone: Dictionary) -> Rect2:
+	var raw: Array = zone.get("rect", [])
+	return Rect2(raw[0], raw[1], raw[2], raw[3]) if raw.size() == 4 else Rect2()
+
+func _trigger_in_range(confirm: bool) -> bool:
+	for zone: Dictionary in world_map.get("event_zones", []):
+		var id := str(zone.get("event_id", ""))
+		var trigger := str(zone.get("trigger", "contact_confirm"))
+		var inside := _zone_rect(zone).has_point(player.position)
+		var entered: bool = inside and not prior_zones.get(id, false)
+		if not confirm:
+			prior_zones[id] = inside
+		if inside and _zone_ok(zone) and ((confirm and trigger in ["contact_confirm", "confirm"]) or (not confirm and entered and trigger in ["contact_player", "contact", "auto"])):
+			if vm.start(id):
+				return true
+	return false
+
+func _interact_actor() -> bool:
+	var choices: Array[Dictionary] = []
+	for actor: Actor in actor_nodes:
+		if actor == player or not actor.visible:
+			continue
+		var interact: Dictionary = actor.authored.get("interact", {}) if actor.authored.get("interact", {}) is Dictionary else {}
+		if not interact.get("enabled", false):
+			continue
+		var distance := player.position.distance_to(actor.position + Legacy.vec(interact.get("offset")))
+		if distance > float(interact.get("range", 16 if actor.is_prop else 48)):
+			continue
+		for binding: Dictionary in interact.get("bindings", []):
+			if vm.test_condition(binding.get("condition", "")):
+				choices.append({"event": str(binding.get("event_id", "")), "score": float(binding.get("priority", 0)) * 1000.0 - distance})
+	choices.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["score"] > b["score"])
+	for option: Dictionary in choices:
+		if vm.start(option["event"]):
+			return true
+	return false
+
+func _auto_event() -> void:
+	if startup_phase != 2 or preview_mode:
+		return
+	var selected := ""
+	var rank := -2147483648
+	for group: String in ["GLOBAL", "LOCAL"]:
+		var catalog: Dictionary = data.events.get(group, {})
+		for id in catalog:
+			var event: Dictionary = catalog[id]
+			var scope := str(event.get("map_id", ""))
+			if scope not in ["", "ALL", "__GLOBAL__", map_id]:
+				continue
+			if str(event.get("trigger", "")) != "auto":
+				continue
+			var condition := str(event.get("condition", ""))
+			var signature := "%s:%s" % [map_id, id]
+			if condition.is_empty() or not vm.test_condition(condition):
+				auto_seen.erase(signature)
+				continue
+			if auto_seen.get(signature, false):
+				continue
+			var score := int(event.get("priority", 0))
+			if score > rank:
+				rank = score
+				selected = id
+	if not selected.is_empty() and vm.start(selected):
+		auto_seen["%s:%s" % [map_id, selected]] = true
+
+func action() -> void:
+	if paused:
+		return
+	if vm.active():
+		vm.confirm()
+	elif startup_phase == 2:
+		if not _trigger_in_range(true):
+			_interact_actor()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("menu", false):
+		ui.toggle_options()
+		get_viewport().set_input_as_handled()
+		return
+	if paused:
+		return
+	if event.is_action_pressed("confirm", false):
+		action()
+	elif event.is_action_pressed("jump", false) and not vm.active() and startup_phase == 2 and not paused:
+		_try_jump()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if vm.active():
+			vm.confirm()
+		elif startup_phase == 2 and not paused:
+			var pos: Vector2 = world.transform.affine_inverse() * event.position
+			if _walkable(pos):
+				walk_target = pos
+
+func _physics_process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec() if perf.active else 0
+	if player == null:
+		return
+	if not paused:
+		if not vm.active() and startup_phase == 2:
+			_field_move(dt)
+		vm.update(dt)
+		for actor: Actor in actor_nodes:
+			actor.update_actor(dt)
+		if is_instance_valid(carried):
+			carried.position = player.position + Vector2(12 if player.right else -12, -6)
+			carried.height_offset = 10.0 + player.ground_jump
+		if not vm.active() and startup_phase == 2:
+			_trigger_in_range(false)
+			auto_timer += dt
+			if auto_timer >= 0.2 and not vm.active():
+				auto_timer = 0.0
+				_auto_event()
+			playfield_time += dt
+		if not smoke_mode and not preview_mode and startup_phase == 2 and not vm.active():
+			save_timer += dt
+			if save_timer >= 4.0:
+				save_timer = 0.0
+				write_save()
+		_update_camera(dt)
+	ui.render_state()
+	if t0 > 0 and not paused:
+		perf.add_physics(float(Time.get_ticks_usec() - t0) / 1000.0)
+
+func _process(_dt: float) -> void:
+	if not perf.active or ui == null:
+		return
+	var tag := "map=%s event=%s actors=%d smooth=%s" % [
+		map_id, vm.top_id if vm.active() else "field", actor_nodes.size(),
+		bool(save_data.get("smooth", false))]
+	if perf.sample(tag, paused):
+		toggle_recording()
+
+func toggle_recording() -> void:
+	if perf.active:
+		var path := perf.save()
+		if not path.is_empty():
+			last_perf_path = path
+			ui.copy_log_button.disabled = false
+		ui.notify("성능 기록 저장: " + path.get_file() if not path.is_empty() else "성능 기록 저장 실패")
+	else:
+		perf.begin()
+	ui.record_button.text = "기록 끝내고 저장" if perf.active else "성능 기록 시작"
+
+func copy_performance_log() -> void:
+	var report := FileAccess.get_file_as_string(last_perf_path) if not last_perf_path.is_empty() else ""
+	if report.is_empty() or not DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+		ui.notify("복사할 수 없어요.")
+		return
+	DisplayServer.clipboard_set(report)
+	ui.notify("성능 기록을 복사했어요.")
+
+func set_camera(step: Dictionary) -> void:
+	var mode := str(step.get("mode", "follow_player"))
+	camera_target = "" if mode == "fixed" else str(step.get("target", "player"))
+	if camera_target.is_empty():
+		camera_fixed = Vector2(float(step.get("x", camera_pos.x)), float(step.get("y", camera_pos.y)))
+	camera_damping = float(step.get("duration_sec", 0.0)) if step.get("smooth", false) else 0.0
+
+func set_zoom(step: Dictionary) -> void:
+	zoom_target = clampf(float(step.get("val", step.get("strength", 1.35))), 0.5, 3.0) if on(step.get("on", true)) else 1.0
+	zoom_seconds = maxf(0.0, float(step.get("duration_sec", 0.0)))
+
+func set_perspective(step: Dictionary, kind: String) -> void:
+	var enabled := on(step.get("on", true))
+	var amount := clampf(float(step.get("strength", 1.0)), 0.0, 1.5)
+	if kind == "SHEAR":
+		shear_goal = 24.0 * amount if enabled else 0.0
+	else:
+		tilt_goal = 1.0 - 0.24 * minf(1.0, amount) if enabled else 1.0
+	effect_seconds = maxf(0.0, float(step.get("duration_sec", 0)))
+
+func _update_camera(dt: float) -> void:
+	var target := camera_fixed
+	if not camera_target.is_empty():
+		var candidates := actor_list(camera_target)
+		target = candidates[0].position if not candidates.is_empty() else player.position
+	camera_pos = target if camera_damping <= 0.0 else camera_pos.lerp(target, clampf(dt * 4.0 / camera_damping, 0, 1))
+	zoom = zoom_target if zoom_seconds <= 0.0 else move_toward(zoom, zoom_target, 2.5 * dt / zoom_seconds)
+	shear = shear_goal if effect_seconds <= 0.0 else move_toward(shear, shear_goal, 32.0 * dt / effect_seconds)
+	tilt = tilt_goal if effect_seconds <= 0.0 else move_toward(tilt, tilt_goal, dt / effect_seconds)
+	if cloud_active:
+		cloud_phase += 12.0 * dt
+		for i in cloud_sprites.size():
+			cloud_sprites[i].position = camera_pos + Vector2(fposmod(cloud_phase + i * 123.0, 390.0) - 195.0, fposmod(cloud_phase * 0.65 + i * 64.0, 290.0) - 145.0)
+	_project_world()
+
+func _project_world() -> void:
+	var skew := -shear / float(LOGICAL.y)
+	var x_basis := Vector2(zoom, 0.0)
+	var y_basis := Vector2(skew, tilt * zoom)
+	if bg.texture != null and zoom > 0.0:
+		var limits := bg.texture.get_size()
+		var half := Vector2(LOGICAL) * 0.5 / Vector2(zoom, tilt * zoom)
+		for i in 2:
+			camera_pos[i] = clampf(camera_pos[i], half[i], limits[i] - half[i]) if limits[i] >= half[i] * 2.0 else limits[i] * 0.5
+	var pivot := x_basis * camera_pos.x + y_basis * camera_pos.y
+	world.transform = Transform2D(x_basis, y_basis, Vector2(LOGICAL) * 0.5 - pivot)
+	if not is_equal_approx(last_skew, skew / zoom) or not is_equal_approx(last_tilt, tilt):
+		last_skew = skew / zoom
+		last_tilt = tilt
+		# Background is affine; compensate sprite image basis so artwork remains upright.
+		# Physics and foot Y-sort stay in the original world coordinates.
+		for actor: Actor in actor_nodes:
+			actor.visual.transform.x = Vector2(1, 0)
+			actor.visual.transform.y = Vector2(-last_skew / tilt, 1.0 / tilt)
+
+func checkpoint_event() -> Dictionary:
+	if startup_phase != 2 or player == null:
+		return {}
+	return {"map": map_id, "position": player.position, "save": save_data.duplicate(true),
+		"session": session.duplicate(true), "skin": player.actor_id,
+		"disk": saved_disk.duplicate(true), "save_revision": save_revision}
+
+func restore_event(checkpoint: Dictionary) -> void:
+	if save_revision != checkpoint["save_revision"] and not preview_mode:
+		var prior: Dictionary = checkpoint["disk"]
+		if prior.is_empty():
+			var path := ProjectSettings.globalize_path(save_path)
+			if FileAccess.file_exists(save_path) and DirAccess.remove_absolute(path) != OK:
+				push_error("Cannot remove an incomplete Godot bookmark.")
+			else:
+				saved_disk.clear()
+		elif not _write_save_data(prior):
+			push_error("Cannot restore the previous Godot bookmark.")
+	save_data = checkpoint["save"]
+	session = checkpoint["session"]
+	load_map(checkpoint["map"], checkpoint["position"])
+	player.change_skin(checkpoint["skin"])
+	ui.clear_overlays()
+	ui.set_fade(0.0, 0.0)
+	ui.options_button.show()
+
+func _event_ended(id: String, ok: bool) -> void:
+	if id == "ev_intro_scene" and startup_phase == 0:
+		startup_phase = 1
+		session["gamestart"] = 1
+		vm.start("ev_gl_demo_02")
+	elif id == "ev_gl_demo_02" and startup_phase == 1:
+		if saved_disk.is_empty():
+			startup_phase = 15
+			options_button.hide()
+			session["gamestart"] = 15
+			ui.choose_character(KIDS)
+		else:
+			enter_field(str(saved_disk.get("player_char", KIDS[0])))
+	elif ok and startup_phase == 2 and not smoke_mode:
+		write_save()
+
+func enter_field(id: String) -> void:
+	startup_phase = 2
+	session.clear()
+	session["gamestart"] = 2
+	save_data["field_boot_ready"] = 0
+	save_data["player_char"] = id
+	save_data["parent_char"] = PARENTS.get(id, "carrot_a")
+	player.change_skin(id)
+	var new_map := str(save_data.get("current_map", "bg_jjangpu"))
+	var at := Legacy.vec(save_data.get("player_pos"), NEW_POS)
+	if not load_map(new_map, at):
+		load_map("bg_jjangpu", NEW_POS)
+	zoom_target = 1.0
+	zoom_seconds = 0.0
+	ui.clear_overlays()
+	ui.set_fade(0.0, 0.4)
+	ui.options_button.show()
+	if not saved_disk.is_empty():
+		vm.start("ev_gl_field_boot")
+
+func _load_save() -> void:
+	save_data = {"mainprogress": "010100", "player_char": KIDS[0], "parent_char": "carrot_a",
+		"current_map": "bg_jjangpu", "player_pos": [653, 1360], "progress_flower1_1": 1001,
+		"progress_flower1_ground": 0, "progress_status": "", "laugh_point": 0, "field_boot_ready": 0}
+	if not preview_mode and FileAccess.file_exists(save_path):
+		var parser := JSON.new()
+		var parsed := parser.parse(FileAccess.get_file_as_string(save_path))
+		var old: Variant = parser.data if parsed == OK else null
+		if old is Dictionary:
+			saved_disk = old
+			save_data.merge(old, true)
+	set_display_smooth(bool(save_data.get("smooth", false)))
+
+func write_save() -> bool:
+	if player == null or startup_phase != 2 or preview_mode:
+		return false
+	save_data["current_map"] = map_id
+	save_data["player_pos"] = [roundi(player.position.x), roundi(player.position.y)]
+	return _write_save_data(save_data)
+
+func _write_save_data(values: Dictionary) -> bool:
+	var tmp := save_path + ".tmp"
+	var file := FileAccess.open(tmp, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(JSON.stringify(values, "\t"))
+	file.close()
+	if DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(save_path)) != OK:
+		return false
+	saved_disk = values.duplicate(true)
+	save_revision += 1
+	return true
+
+func lookup(key: String, fallback: Variant = null) -> Variant:
+	return session.get(key, save_data.get(key, fallback))
+
+func apply_result(values: Dictionary, local: bool) -> void:
+	var dest := session if local else save_data
+	var changed := false
+	var persistent := false
+	for raw_key in values:
+		var key := str(raw_key)
+		var value: Variant = values[raw_key]
+		if key in ["type", "session", "gamestart"] or value == null or (value is String and value.strip_edges().is_empty()):
+			continue
+		if key == "add_laugh_point":
+			save_data["laugh_point"] = float(save_data.get("laugh_point", 0)) + float(value)
+			persistent = true
+			continue
+		if key.begins_with("+="):
+			key = key.trim_prefix("+=").strip_edges()
+			if key.is_empty():
+				continue
+			var current: Variant = dest.get(key, save_data.get(key, 0))
+			value = float(current) + float(value) if str(current).is_valid_float() and str(value).is_valid_float() else value
+		dest[key] = value
+		if not local:
+			session.erase(key)
+		changed = true
+	if (persistent or (changed and not local)) and startup_phase == 2 and not preview_mode:
+		# The last committed progress survives closing the game while dialogue is open.
+		# Use the event entry position unless an authored MAP step set a new one.
+		if not vm.checkpoint.is_empty() and map_id == vm.checkpoint["map"]:
+			var entry: Vector2 = vm.checkpoint["position"]
+			save_data["current_map"] = map_id
+			save_data["player_pos"] = [roundi(entry.x), roundi(entry.y)]
+			if not _write_save_data(save_data):
+				push_error("Cannot save the Godot story bookmark.")
+		elif not write_save():
+			push_error("Cannot save the Godot story bookmark.")
+
+func line_text(text: String) -> String:
+	for key in save_data:
+		text = text.replace("{%s}" % key, str(lookup(str(key))))
+	for key in session:
+		text = text.replace("{%s}" % key, str(session[key]))
+	var character: Dictionary = data.characters.get(str(save_data.get("player_char", KIDS[0])), {})
+	var display_name := str(character.get("name", "여름이"))
+	return text.replace("\"player\"", display_name).replace("{player_call}", display_name)
+
+func set_display_smooth(smooth: bool) -> void:
+	output.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if smooth else CanvasItem.TEXTURE_FILTER_NEAREST
+	save_data["smooth"] = smooth
+
+func on(value: Variant) -> bool:
+	if value is bool:
+		return value
+	if value is float or value is int:
+		return value != 0
+	return str(value).to_lower() in ["on", "true", "1"]
+
+func fade_to(alpha: float, secs: float) -> void: ui.set_fade(alpha, secs)
+func show_prompt(text: String, yes := "계속", no := "", actor := "") -> void: ui.show_prompt(text, yes, no, actor)
+func clear_prompt() -> void: ui.clear_prompt()
+func notify(text: String) -> void: ui.notify(text)
+func overlay(step: Dictionary) -> void: ui.overlay(step)
+func overlay_active(id: String) -> bool: return ui.overlay_active(id)
+func picture(path: String) -> bool: return ui.picture(data.texture("images/screen/" + path))
+
+func screen_fx(step: Dictionary) -> bool:
+	var kind := str(step.get("kind", ""))
+	if kind != "cloud":
+		return false
+	cloud_active = on(step.get("on", true))
+	clouds.visible = cloud_active
+	return true
+
+func entity_fx(step: Dictionary) -> void:
+	var rgb := str(step.get("color", "255,220,100")).split(",")
+	var color := Color.WHITE
+	if rgb.size() == 3 and str(step.get("action", "")) not in ["stop", "off", "clear"]:
+		color = Color8(int(rgb[0]), int(rgb[1]), int(rgb[2]))
+	for actor: Actor in actor_list(str(step.get("target", ""))):
+		actor.visual.modulate = color
+
+func music_play(step: Dictionary) -> void:
+	var requested := str(step.get("music", ""))
+	if music.playing and requested == music_key:
+		return
+	var stream := data.audio(requested)
+	if stream == null:
+		return # Lite and tracks not in the partial cue-name map are optional.
+	if music_fx != null:
+		music_fx.kill()
+	music.stream = stream
+	music_key = requested
+	music_loop = step.get("loop", true)
+	var target_db := linear_to_db(clampf(float(step.get("volume", 0.8)), 0.001, 1.0))
+	var fade := maxf(0.0, float(step.get("fade_in", 0.0)))
+	music.volume_db = -50.0 if fade > 0.0 else target_db
+	music.play()
+	if fade > 0.0:
+		music_fx = create_tween()
+		music_fx.tween_property(music, "volume_db", target_db, fade)
+
+func music_stop(step: Dictionary) -> void:
+	if music_fx != null:
+		music_fx.kill()
+	music_loop = false
+	var fade := maxf(0.0, float(step.get("fade_out", 0.0)))
+	if fade <= 0.0:
+		music.stop()
+	else:
+		music_fx = create_tween()
+		music_fx.tween_property(music, "volume_db", -50.0, fade)
+		music_fx.tween_callback(music.stop)
