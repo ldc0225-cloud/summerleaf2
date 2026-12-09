@@ -62,6 +62,17 @@ func tick(game, blocked: bool) -> void:
 		if is_instance_valid(actor):
 			_apply(actor, row["patch"])
 
+func set_ground_layer(actor: Actor, layer: int) -> void:
+	# Keep the zone's displayed override, but restore the layer from the
+	# latest actual step when the player leaves or a cutscene starts.
+	if active >= 0:
+		for row: Dictionary in touched:
+			if row["actor"] == actor and row["base"].has("layer"):
+				row["base"]["layer"] = layer
+				return
+	if actor.z_index != layer:
+		actor.z_index = layer
+
 func _add(actor: Actor, raw: Variant) -> void:
 	if not raw is Dictionary or not is_instance_valid(actor):
 		return

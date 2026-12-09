@@ -335,6 +335,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	var default_at: Vector2 = Legacy.vec(spec.get("start_pos"), NEW_POS)
 	var pos: Vector2 = at if at is Vector2 else Legacy.vec(at, default_at)
 	player = _spawn(player_skin, "player", pos, {}, false)
+	_ground_player_at(pos)
 	player.set_dir(direction)
 	for entry: Dictionary in spec.get("objects", []):
 		_map_entity(entry, true)
@@ -910,7 +911,8 @@ func _tick_ambient_npc(actor: Actor, dt: float) -> void:
 		return
 
 func _walkable(at: Vector2, cross_actor := true) -> bool:
-	if Legacy.terrain(walk_mask, at) != "walk":
+	var layer := Legacy.terrain_layer(walk_mask, at)
+	if layer < 0:
 		return false
 	if cross_actor:
 		for zone: Dictionary in blocked_zones:
@@ -920,7 +922,7 @@ func _walkable(at: Vector2, cross_actor := true) -> bool:
 				if vm.test_condition("%s %s %s" % [block.get("var", ""), block.get("op", "=="), value]):
 					return false
 		for b: Actor in blockers:
-			if b == carried or not b.visible or b.z_index != player.z_index:
+			if b == carried or not b.visible or b.z_index != layer:
 				continue
 			var width := 8.0 if b.visual.texture == null else maxf(2.0, b.visual.texture.get_width() * 0.5 - 2.0)
 			var d := at - b.position
@@ -928,11 +930,17 @@ func _walkable(at: Vector2, cross_actor := true) -> bool:
 				return false
 	return true
 
+func _ground_player_at(at: Vector2) -> void:
+	player.position = at
+	var layer := Legacy.terrain_layer(walk_mask, at)
+	if layer >= 0:
+		field_presence.set_ground_layer(player, layer)
+
 func _walk_delta(delta: Vector2) -> void:
 	var x := player.position + Vector2(delta.x, 0)
-	if delta.x != 0.0 and _walkable(x): player.position.x = x.x
+	if delta.x != 0.0 and _walkable(x): _ground_player_at(x)
 	var y := player.position + Vector2(0, delta.y)
-	if delta.y != 0.0 and _walkable(y): player.position.y = y.y
+	if delta.y != 0.0 and _walkable(y): _ground_player_at(y)
 
 func _clear_walk_route(keep_approach := false) -> void:
 	if not keep_approach:
@@ -996,7 +1004,7 @@ func _follow_walk_route(dt: float) -> void:
 		route_wait = 0.0
 		last_dir = offset / dist
 		remaining_time -= minf(remaining_time, dist / pace)
-		player.position = target
+		_ground_player_at(target)
 		if player.position.distance_to(waypoint) < 0.05:
 			walk_index += 1
 	if walk_index >= walk_points.size():

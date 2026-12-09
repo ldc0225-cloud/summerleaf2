@@ -204,13 +204,34 @@ static func vec(raw: Variant, fallback: Vector2 = Vector2.ZERO) -> Vector2:
 		return Vector2(float(raw[0]), float(raw[1]))
 	return fallback
 
-static func terrain(image: Image, p: Vector2) -> String:
+# Nonnegative cells are walkable and retain the same layer numbers as Pygame.
+const MASK_OUTSIDE := -3
+const MASK_DITCH := -2
+const MASK_WALL := -1
+
+static func terrain_layer(image: Image, p: Vector2) -> int:
 	var q := Vector2i(p)
 	if image == null or not Rect2i(Vector2i.ZERO, image.get_size()).has_point(q):
-		return "oob"
+		return MASK_OUTSIDE
 	var c := image.get_pixelv(q)
-	if c.r8 <= 90 and c.g8 <= 90 and c.b8 >= 200:
-		return "ditch"
-	if (c.r8 > 180 and c.g8 > 180 and c.b8 > 180) or (c.r8 > c.g8 and c.r8 > c.b8) or (c.g8 > c.r8 and c.g8 > c.b8) or (c.b8 > c.r8 and c.b8 > c.g8):
-		return "walk"
-	return "wall"
+	var r := c.r8
+	var g := c.g8
+	var b := c.b8
+	if r <= 90 and g <= 90 and b >= 200:
+		return MASK_DITCH
+	if r > 180 and g > 180 and b > 180:
+		return 0
+	if r > g and r > b:
+		return 1
+	if g > r and g > b:
+		return 2
+	if b > r and b > g:
+		return 3
+	return MASK_WALL
+
+static func terrain(image: Image, p: Vector2) -> String:
+	match terrain_layer(image, p):
+		MASK_OUTSIDE: return "oob"
+		MASK_DITCH: return "ditch"
+		MASK_WALL: return "wall"
+		_: return "walk"
