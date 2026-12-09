@@ -380,7 +380,7 @@ func _start_run() -> void:
 	var view := RaceView.new()
 	add_child(view)
 	move_child(view, 0)
-	if not view.setup(game.data, cfg, trial.path, map, trial.riders, trial.ids, trial.extras):
+	if not view.setup(game.data, cfg, trial.path, map, trial.riders, trial.ids, trial.extras, row):
 		view.queue_free()
 		game.notify("레이스 화면을 준비하지 못했어요.")
 		return

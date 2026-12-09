@@ -1,0 +1,188 @@
+extends SceneTree
+## Play all shipped chapter-one events from a clean save. Teleport between
+## authored interaction points only; the triggers still use normal field input.
+const Game := preload("res://game.tscn")
+const Arena := preload("res://runtime/bullfrog_arena.gd")
+const Battle := preload("res://runtime/bullfrog_battle.gd")
+const P := Battle.Phase
+var game
+var checks := 0
+var failures: Array[String] = []
+var opened := {}
+var illustrations := {}
+var illustrated_dialogue := false
+var speech_art := false
+var captured_picture := false
+var dt := 1.0 / 60.0
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func need(ok: bool, label: String) -> bool:
+	checks += 1
+	if not ok:
+		failures.append(label)
+		push_error(label)
+	return ok
+
+func tick() -> void:
+	game._physics_process(dt)
+	for row: Dictionary in game.vm.stack:
+		opened[row["id"]] = true
+	if game.ui.scene_picture.visible:
+		illustrations[game.ui.scene_picture.texture.resource_path] = true
+		illustrated_dialogue = illustrated_dialogue or game.vm.prompt == "talk"
+	if not game.ui.bubble_rows.is_empty():
+		var sprite: Sprite2D = game.ui.bubble_rows[0]["sprite"]
+		speech_art = speech_art or (sprite.texture != null and sprite.texture.resource_path.contains("speechbubble"))
+
+func settle() -> bool:
+	for _i in 12000:
+		if game.vm.prompt in ["choice", "talk"]:
+			game.ui.yes.pressed.emit()
+		tick()
+		var screenshot := OS.get_environment("JJANG_CHAPTER_SCREENSHOT")
+		if not captured_picture and not screenshot.is_empty() and game.ui.scene_picture.visible and game.vm.prompt == "talk":
+			captured_picture = true
+			for _frame in 50:
+				await process_frame
+			await RenderingServer.frame_post_draw
+			var image := root.get_texture().get_image()
+			need(image is Image and image.save_png(screenshot) == OK, "illustrated dialogue renders at actual viewport size")
+		if not game.vm.active():
+			return true
+	return need(false, "event never finished: " + game.vm.top_id)
+
+func visit(pos: Vector2, id: String, tap: bool) -> bool:
+	game.player.position = pos
+	game.player.previous = pos
+	game.player.clear_motion()
+	game._clear_walk_route()
+	game.camera_damping = 0.0
+	game._update_camera(dt)
+	game._sync_field_hints()
+	if tap:
+		var point: Vector2 = game._world_to_hud(pos)
+		for hint: Dictionary in game.ui.field_hints:
+			if hint["event"] == id:
+				point = hint["at"]
+				break
+		var input := InputEventMouseButton.new()
+		input.position = point
+		input.button_index = MOUSE_BUTTON_LEFT
+		input.pressed = true
+		game._unhandled_input(input)
+	else:
+		tick()
+	return need(game.vm.active() and game.vm.top_id == id, "original field interaction starts " + id) and await settle()
+
+func route(from: Vector2i, destinations: Array, arena: Arena) -> Vector2i:
+	if from in destinations:
+		return Arena.INVALID_TILE
+	var queue: Array[Vector2i] = [from]
+	var first := {from: Arena.INVALID_TILE}
+	while not queue.is_empty():
+		var at: Vector2i = queue.pop_front()
+		for d: Vector2i in Arena.CARDINAL:
+			var next := at + d
+			if first.has(next) or not arena.can_jump(at, next):
+				continue
+			first[next] = next if at == from else first[at]
+			if next in destinations:
+				return first[next]
+			queue.append(next)
+	return Arena.INVALID_TILE
+
+func win_battle() -> bool:
+	if not need(is_instance_valid(game.bullfrog), "story opens playable boss battle"):
+		return false
+	var b: Battle = game.bullfrog.battle
+	b.rng.seed = 9417
+	for _i in 30500:
+		if b.moving_allowed():
+			var targets: Array = []
+			if b.phase == P.WAVES and b.settled < b.waves.size():
+				targets = b.waves[b.settled].safe
+			elif b.phase in [P.ALLY_READY, P.COUNTER] and b.ally != Arena.INVALID_TILE:
+				targets = [b.ally]
+			if not targets.is_empty():
+				var next := route(b.tile, targets, b.arena)
+				if next != Arena.INVALID_TILE:
+					game.bullfrog.jump_to(next)
+		tick()
+		if game.vm.top_id == "ev_bullfrog_exit" and game.vm.active():
+			return await settle()
+	return need(false, "chapter boss could not be won")
+
+func run() -> void:
+	var save := OS.get_environment("JJANG_GODOT_TEST_SAVE")
+	if not save.get_file().begins_with("jjang-smoke-") or FileAccess.file_exists(save):
+		quit(3)
+		return
+	game = Game.instantiate()
+	root.add_child(game)
+	game.set_physics_process(false)
+	game.vm.abort()
+	game.vm.abort() # Abort of the intro starts the demo; skip both for this chapter test.
+	game.ui._select("summer_k")
+	for _i in 30:
+		tick()
+		if game.vm.active():
+			await settle()
+		if game.lookup("mainprogress") == "010200":
+			break
+	need(game.lookup("mainprogress") == "010200", "new story plays actual first meeting")
+	var flowers: Array = game.actor_list("flower1_")
+	if need(not flowers.is_empty(), "first meeting authored flower exists"):
+		var foot: Vector2 = flowers[0].position
+		await visit(foot - Vector2(6, 0), "ev_flower1_1", true)
+	need(game.lookup("progress_flower1_1") == 1002 and is_instance_valid(game.carried), "picked flower sets temporary progress")
+	await visit(Vector2(659, 2142), "ev_flower1_talk", true)
+	need(game.lookup("progress_flower1_1") == 1003, "planting commits progress")
+	await visit(Vector2(659, 2142), "ev_flower1_talk", true)
+	need(game.lookup("progress_flower1_1") == 1003, "dry flower cannot advance without water")
+	await visit(Vector2(752, 1936), "ev_wateringcan", true)
+	need(game.lookup("progress_wateringcan") == 1002 and is_instance_valid(game.carried) and game.carried.actor_id == "wateringcan2", "clean save can pick up a full watering can")
+	await visit(Vector2(659, 2142), "ev_flower1_talk", true)
+	need(game.lookup("progress_flower1_1") == 1004 and not is_instance_valid(game.carried) and not game.actor_list("wateringcan2").is_empty(), "watering changes plant and returns a refilled can")
+	need(game.actor_list("flower_fairy1_1").is_empty() and not game.actor_list("flower_fairy1_2").is_empty(), "watering swaps to the authored revived sprite")
+	game.load_map(game.map_id, game.player.position)
+	need(not game.actor_list("flower_fairy1_2").is_empty(), "revived plant remains after map reload")
+	await visit(Vector2(659, 2142), "ev_flower1_talk", true)
+	need(game.lookup("progress_flower1_1") == 1005 and opened.get("ev_flower1_4_1", false), "first fairy dialogue plays the illustrated story")
+	need(illustrations.size() == 9 and illustrated_dialogue and not game.ui.scene_picture.visible, "all nine illustrations stay behind narrations and hide on removal")
+	need(speech_art, "character dialogue uses authored animated speech bubbles")
+	var revived: Array = game.actor_list("flower_fairy1_2")
+	if need(not revived.is_empty() and revived[0].tint_material != null, "revived flower restores its persistent pulse"):
+		var strength: float = revived[0].tint_material.get_shader_parameter("strength")
+		revived[0]._tick_entity_tint(0.25)
+		need(not is_equal_approx(strength, revived[0].tint_material.get_shader_parameter("strength")), "pulse strength follows original timeline")
+	await visit(Vector2(559, 1912), "ev_jjangpu_inside", true)
+	need(game.map_id == "bg_jjangpu" and game.lookup("progress_flower1_1") == 1006 and game._followers().size() >= 5, "interior group scene sets out to the pond")
+	await visit(Vector2(1350, 2504), "ev_gotothepond00", false)
+	need(game.map_id == "bg_pond02" and opened.get("ev_flower1_5_4", false), "pond contact plays the journey and sets up the boss")
+	await visit(Vector2(744, 412), "ev_flower1_5_5_1", false)
+	if await win_battle():
+		need(game.lookup("progress_flower1_1") == 1007 and game.map_id == "bg_pond00", "winning the boss brings the windflower seed back to the near bank")
+		await visit(Vector2(8, 62), "ev_gotothejjangpu3", false)
+		var bookmark: Variant = JSON.parse_string(FileAccess.get_file_as_string(save))
+		need(game.map_id == "bg_jjangpu" and opened.get("ev_flower1_5_6", false) and game.lookup("progress_flower1_1") == 1008, "the real chapter outro plays and completes")
+		need(bookmark is Dictionary and int(bookmark.get("progress_flower1_1", 0)) == 1008, "the completed chapter is written to disk")
+	need(game.vm.unsupported.is_empty(), "chapter encounters no unsupported event commands")
+	var villagers: Array = game.actor_list("nachos_a")
+	if need(not villagers.is_empty() and villagers[0].roam_mode == "wander", "original market NPC loads authored randomwalk"):
+		var npc: Variant = villagers[0]
+		game.camera_pos = npc.position
+		var initial: Vector2 = npc.position
+		seed(39027)
+		for _i in 8:
+			game._tick_ambient_npc(npc, 3.0)
+			if not npc.path.is_empty():
+				break
+		need(not npc.path.is_empty() and npc.path[0].distance_to(npc.origin) <= 64.0 and game._walkable(npc.path[0]), "ambient NPC chooses a reachable point inside its radius")
+		npc.update_actor(0.08)
+		need(npc.position.distance_to(initial) > 0.0, "ambient NPC really walks")
+	print("CHAPTER_ONE checks=", checks, " failures=", failures, " events=", opened)
+	game.queue_free()
+	await process_frame
+	quit(0 if failures.is_empty() else 1)

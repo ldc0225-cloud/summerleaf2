@@ -8,6 +8,7 @@ var game
 var checks := 0
 var failures: Array[String] = []
 var dt := 1.0 / 60.0
+var presentation := {}
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -63,14 +64,42 @@ func drive(b: Battle, mode: String) -> void:
 		if next != Arena.INVALID_TILE:
 			game.bullfrog.jump_to(next)
 
+func take_frame(path: String) -> bool:
+	# Replay ticks deliberately skip real-time Tween updates. Keep the entry fade
+	# out of the phase capture while retaining the battle water tint.
+	game.ui.set_fade(0.0, 0.0)
+	for _i in 12:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var frame := root.get_texture().get_image()
+	return frame != null and frame.save_png(path) == OK
+
 func play(mode: String) -> Dictionary:
 	var b: Battle = game.bullfrog.battle
 	b.rng.seed = 9417
 	var visited := {}
+	var counter_shot := OS.get_environment("JJANG_BULLFROG_COUNTER_SCREENSHOT") if mode == "win" else ""
+	var splash_shot := OS.get_environment("JJANG_BULLFROG_SPLASH_SCREENSHOT") if mode == "win" else ""
 	for _i in 30500:
 		visited[b.phase] = true
 		drive(b, mode)
 		step(1)
+		if is_instance_valid(game.bullfrog):
+			var view = game.bullfrog
+			if b.phase == P.PREP and is_equal_approx(game.zoom, b.sec("counter_zoom_value")):
+				presentation["zoom"] = game.camera_fixed == b.arena.center(b.tile) and is_equal_approx(game.tilt, b.sec("boss_jump_tilt_factor"))
+				if not counter_shot.is_empty() and presentation["zoom"]:
+					need(await take_frame(counter_shot), "rendered counter at its authored zoom and tilt")
+					counter_shot = ""
+			if b.phase == P.ASCENT and is_equal_approx(game.zoom, b.sec("arena_world_zoom")):
+				presentation["restore"] = game.camera_fixed == b.arena.camera_center
+			if b.phase == P.SPLASH and view.splash_screen.visible and view.splash_screen.color.a > 0.8:
+				presentation["splash"] = view.splash_screen.color.b8 == 255 and not view.splashes.is_empty()
+			if b.phase == P.SPLASH and not splash_shot.is_empty() and view.splash_screen.color.a > 0.36:
+				need(await take_frame(splash_shot), "rendered splash with blue water tint")
+				splash_shot = ""
+			if b.phase == P.SINK and not view.splashes.is_empty():
+				presentation["counter_splash"] = not view.splash_screen.visible
 		if game.vm.top_id == "ev_bullfrog_exit" and game.vm.active():
 			break
 	return visited
@@ -122,12 +151,19 @@ func run() -> void:
 	step(360)
 	need(b.phase in [P.TITLE, P.WAIT] and game.player.visible and game.camera_fixed == Vector2(160, 360), "camera pan completes and player enters")
 	need(game.bullfrog.land.size() == 3 and not game.bullfrog.drop_art.is_empty() and not game.bullfrog.boss_art["idle"].is_empty(), "original leaf, water and boss art loaded")
+	need(not game.bullfrog.wave_art.is_empty() and not game.bullfrog.counter_splash_art.is_empty(), "independent landing ripple and counter splash art are loaded")
 	var right := InputEventKey.new()
 	right.physical_keycode = KEY_RIGHT
 	right.pressed = true
 	game._unhandled_input(right)
 	step(30)
 	need(b.tile == Vector2i(1, 6), "keyboard jumps one leaf with a landing arc")
+	need(game.bullfrog.leaf_hits.has(b.tile) and not game.player.shadow.visible, "ripple shares leaf landing trigger and ordinary shadow is suppressed")
+	var warning := {"shadow_at": 0.0, "drop_at": 1.0}
+	var alpha_mid: float = game.bullfrog._warning_alpha(warning, 0.5)
+	var alpha_end: float = game.bullfrog._warning_alpha(warning, 0.97)
+	need(alpha_mid > alpha_end and alpha_end > 0 and game.bullfrog._warning_alpha(warning, 1.0) == 0.0,
+		"warning shadows pulse, fade at both edges and vanish before descent")
 	var pointer := InputEventMouseButton.new()
 	pointer.button_index = MOUSE_BUTTON_LEFT
 	pointer.pressed = true
@@ -159,8 +195,10 @@ func run() -> void:
 	if not begin("ev_flower1_5_5_3"):
 		await cleanup()
 		return
-	var won := play("win")
+	var won := await play("win")
 	need(won.has(P.WAVES) and won.has(P.PREP) and won.has(P.TICKLE) and won.has(P.WIN), "move through the real waves, all counters and victory")
+	need(presentation.get("zoom", false) and presentation.get("restore", false), "counter prep zooms to player's leaf with authored tilt and restores arena on ascent")
+	need(presentation.get("splash", false) and presentation.get("counter_splash", false), "attack splashes fade blue, counter splashes animate without tint")
 	need(game.save_data.get("progress_bullfrog_win") == 1 and game.save_data.get("progress_frog_minigame_win") == 1, "win stores both original victory flags")
 	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(save))
 	need(saved is Dictionary and saved.get("current_map") != "bg_pond01" and saved.get("progress_bullfrog_win") == 1, "winning bookmark is saved outside the arena")
@@ -171,7 +209,7 @@ func run() -> void:
 	if not begin("ev_flower1_5_5_3"):
 		await cleanup()
 		return
-	var lost := play("lose")
+	var lost := await play("lose")
 	need(lost.has(P.LOSE) and game.save_data.get("progress_bullfrog_win") == 2, "repeated failed dodges play the defeat ending")
 	finish_exit(true)
 	need(not game.vm.active() and game.map_id == "bg_pond02" and game.save_data.get("progress_flower1_1") == 1008, "authored defeat offers a rematch")

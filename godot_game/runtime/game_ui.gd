@@ -24,6 +24,16 @@ var record_button: Button
 var copy_log_button: Button
 var selector := PanelContainer.new()
 var scene_picture := TextureRect.new()
+var picture_tween: Tween
+var bubble_rows: Array[Dictionary] = []
+var bubble_frames: Dictionary = {}
+var bubble_elapsed := 0.0
+const BUBBLE_TOKENS := {
+	"...": 1, "…": 1, "dots": 1, "dot": 1,
+	"!!!": 2, "!": 2, "exclaim": 2, "???": 3, "?": 3, "question": 3,
+	"^^": 4, "^_^": 4, "happy": 4, "ㅠㅠ": 5, "ㅜㅜ": 5, "tt": 5, "sad": 5, "angry": 6, "`^'": 6,
+}
+
 var skip: Button
 var tip := Label.new()
 var toast_timer: Timer
@@ -507,7 +517,8 @@ func set_field_hints(hints: Array[Dictionary]) -> void:
 
 func map_changed() -> void:
 	if ready_for_input:
-		scene_picture.hide()
+		hide_picture()
+		clear_say_bubbles()
 		for id in overlays.keys():
 			if not bool(overlays[id]["persist"]):
 				_remove_overlay(str(id), 0.0)
@@ -550,14 +561,83 @@ func show_prompt(text: String, yes_text: String, no_text: String, actor: String)
 
 func clear_prompt() -> void:
 	dialog.hide()
-	scene_picture.hide()
+	clear_say_bubbles()
 
-func picture(tex: Texture2D) -> bool:
+func hide_picture() -> void:
+	if picture_tween != null:
+		picture_tween.kill()
+	scene_picture.hide()
+	scene_picture.texture = null
+
+func picture(tex: Texture2D, transition: String = "") -> bool:
 	if tex == null:
 		return false
+	if picture_tween != null:
+		picture_tween.kill()
 	scene_picture.texture = tex
+	scene_picture.modulate.a = 1.0
 	scene_picture.show()
+	if transition.to_lower() == "fade":
+		scene_picture.modulate.a = 0.0
+		picture_tween = create_tween()
+		picture_tween.tween_property(scene_picture, "modulate:a", 1.0, 0.5)
 	return true
+
+func clear_say_bubbles() -> void:
+	for row: Dictionary in bubble_rows:
+		row["sprite"].hide()
+		row["sprite"].queue_free()
+	bubble_rows.clear()
+
+func show_say_bubbles(step: Dictionary) -> void:
+	clear_say_bubbles()
+	var token := str(step.get("bubble", "default")).strip_edges().to_lower()
+	if token in ["0", "0.0", "false", "f", "no", "n", "off", "none", "null", "hide", "clear"]:
+		return
+	var target := str(step.get("bubble_target", "")).strip_edges()
+	if target.is_empty():
+		target = str(step.get("who", step.get("target", ""))).strip_edges()
+	if target.is_empty():
+		return
+	var set_name: String = token.replace("\\", "/").get_file() if token.begins_with("speechbubble") else "speechbubble%02d" % clampi(int(BUBBLE_TOKENS.get(token, token.to_int() if token.is_valid_int() else 1)), 1, 9)
+	if not bubble_frames.has(set_name):
+		var found: Array[Texture2D] = game.data.frames_in("images/ui/" + set_name)
+		if found.is_empty():
+			found = game.data.frames_in("images/ui", set_name + "_")
+		if found.is_empty():
+			found = game.data.frames_in("images/ui/speechbubble01")
+		bubble_frames[set_name] = found
+	var frames: Array[Texture2D] = bubble_frames[set_name]
+	if frames.is_empty():
+		return
+	bubble_elapsed = 0.0
+	for actor in game.actor_list(target):
+		var sprite := Sprite2D.new()
+		sprite.z_index = 13
+		sprite.texture = frames[0]
+		add_child(sprite)
+		bubble_rows.append({"sprite": sprite, "actor": actor, "frames": frames})
+	_update_say_bubbles(0.0)
+
+func _update_say_bubbles(dt: float) -> void:
+	if bubble_rows.is_empty():
+		return
+	bubble_elapsed += dt
+	for row: Dictionary in bubble_rows:
+		var actor: Variant = row["actor"]
+		var sprite: Sprite2D = row["sprite"]
+		if not is_instance_valid(actor) or not actor.visible or actor.visual.texture == null:
+			sprite.hide()
+			continue
+		var frames: Array[Texture2D] = row["frames"]
+		sprite.texture = frames[floori(bubble_elapsed / 0.14) % frames.size()]
+		var feet: Vector2 = game._world_to_hud(actor.position)
+		var extent: Vector2 = actor.visual.texture.get_size()
+		var draw_scale: float = actor.base_zoom * actor.event_zoom * game.zoom * 0.5
+		var anchor := feet + Vector2(10.0, -10.0 - extent.y * draw_scale -
+			(actor.height_offset + actor.ground_jump) * game.zoom * 0.5)
+		sprite.position = anchor.round()
+		sprite.show()
 
 func _remove_overlay(id: String, fade_sec: float) -> void:
 	if not overlays.has(id):
@@ -673,7 +753,8 @@ func notify(text: String) -> void:
 	tip.text = text
 	toast_timer.start(3.5)
 
-func render_state() -> void:
+func render_state(dt: float = 0.0) -> void:
+	_update_say_bubbles(dt)
 	if game.startup_phase < 2:
 		options_button.visible = true
 	elif game.startup_phase == 15:

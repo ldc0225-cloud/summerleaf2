@@ -292,9 +292,7 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 		"PLACE":
 			game.place(step)
 		"CHANGE":
-			for actor in game.actor_list(str(step.get("target", "player"))):
-				if not actor.is_prop and not str(step.get("to", "")).is_empty():
-					actor.change_skin(str(step["to"]))
+			pause = game.change_event_actor(step)
 		"FOLLOW_START", "FOLLOW_STOP":
 			game.follow(step, kind == "FOLLOW_START")
 		"PLAYER_VISIBLE":
@@ -313,11 +311,13 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 			game.set_perspective(step, kind)
 		"FADEIN", "FADEOUT":
 			pause = maxf(0.0, float(step.get("val", 0.3)))
-			game.fade_to(0.0 if kind == "FADEIN" else 1.0, pause)
+			game.fade_to(0.0 if kind == "FADEIN" else 1.0, pause, step)
 		"SAY", "NOTICE":
 			var label: String = game.line_text(str(step.get("text", "")))
 			if not label.is_empty():
-				game.show_prompt(label, "계속", "", str(step.get("who", "")))
+				game.show_prompt(label, "계속", "", str(step.get("who", "")) if game.on(step.get("show_name", true)) else "")
+				if kind == "SAY":
+					game.ui.show_say_bubbles(step)
 				if step.get("auto", false):
 					prompt = "auto"
 					pause = maxf(0.15, float(step.get("val", 2.0)))
@@ -332,11 +332,15 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 			else:
 				unported(kind + ":non_text", state, false)
 		"SCREEN":
-			if game.picture(str(step.get("picture", ""))):
-				game.show_prompt("", "계속")
-				prompt = "auto" if step.get("auto", false) else "talk"
-				if prompt == "auto":
+			var action := str(step.get("action", "show")).to_lower()
+			if action in ["remove", "hide", "clear", "off"]:
+				game.ui.hide_picture()
+			elif game.picture(str(step.get("picture", "")), str(step.get("transition", ""))):
+				if game.on(step.get("auto", true)):
 					pause = maxf(0.1, float(step.get("val", 1.0)))
+				else:
+					game.show_prompt("", "계속")
+					prompt = "talk"
 		"MUSIC_PLAY":
 			game.music_play(step)
 		"MUSIC_STOP", "MUSIC_END":

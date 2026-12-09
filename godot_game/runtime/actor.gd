@@ -1,5 +1,6 @@
 extends Node2D
 ## Scene nodes stay at their feet for stable Y-sorting. Jump only offsets the art.
+const FieldArt := preload("res://runtime/field_art.gd")
 var visual := Sprite2D.new()
 var shadow: Sprite2D
 var data: RefCounted
@@ -40,15 +41,42 @@ var zoom_elapsed := 0.0
 var zoom_persist := false
 var projection_skew := 0.0
 var projection_tilt := 1.0
+var sprite_upright := 1.0
+var sprite_wall := false
+var sprite_wall_angle := 0.0
+var sprite_hide_player := false
+var sprite_alpha := 1.0
+var backdrop_art := false
+var backdrop_tilt_only := false
 var ground_jump := 0.0
 var event_hop_elapsed := 0.0
 var event_hop_duration := 0.0
 var event_hop_height := 0.0
 var event_hop_loop := false
 var previous := Vector2.ZERO
+var roam_clock := 0.0
+var roam_mode := ""
+var roam_radius := 0.0
+var roam_interval := 3.0
+var roam_running := false
+
+func set_ambient_behavior(raw: Variant) -> void:
+	var spec: Dictionary = raw if raw is Dictionary else {"mode": str(raw)}
+	roam_mode = str(spec.get("mode", "")).strip_edges().to_lower()
+	if roam_mode in ["randomwalk", "random_walk"]:
+		roam_mode = "wander"
+	if roam_mode == "play":
+		roam_mode = "randomplay"
+	var play := roam_mode == "randomplay"
+	roam_radius = maxf(0.0, float(spec.get("radius", 80.0 if play else 64.0)))
+	roam_interval = maxf(0.2, float(spec.get("interval_ms", 2200 if play else 3000)) / 1000.0)
+	roam_clock = 0.0
+	roam_running = false
+
 
 func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefCounted, prop: bool, shade: Texture2D) -> void:
 	data = source
+	set_ambient_behavior(entry.get("behavior", ""))
 	actor_id = id
 	instance_key = key
 	authored = entry
@@ -59,12 +87,18 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 	height_offset = float(entry.get("height", 0.0))
 	right = str(entry.get("dir", "left")).to_lower() == "right"
 	z_index = clampi(int(entry.get("layer", 0)), -100, 100)
+	sprite_upright = FieldArt.sprite_tilt(entry)
+	sprite_wall = prop and FieldArt.is_wall(entry)
+	sprite_wall_angle = FieldArt.wall_angle(entry)
+	sprite_hide_player = prop and FieldArt.on(entry.get("can_hide_player", false))
+	sprite_alpha = clampf(FieldArt.number(entry.get("alpha"), 255.0), 0.0, 255.0) / 255.0
 	if not prop:
 		shadow = Sprite2D.new()
 		shadow.texture = shade
 		shadow.modulate = Color(0, 0, 0, 0.52)
 		add_child(shadow)
 	add_child(visual)
+	update_art_visibility(null, false)
 	set_base_zoom(float(entry.get("zoom", 1.0)))
 	if prop:
 		var spec: Dictionary = data.objects.get(id, {}).duplicate(true)
@@ -80,6 +114,70 @@ func change_skin(id: String) -> void:
 	cached_frames.clear()
 	animation_state = ""
 	select_animation("idle")
+
+const ENTITY_TINT := preload("res://runtime/entity_tint.gdshader")
+var persisted_fx: Dictionary = {}
+var tint_material: ShaderMaterial
+var fx_peak := 0.0
+var fx_cycle := 1.0
+var fx_phase := 0.0
+var fx_pulse := false
+
+func set_entity_fx(step: Dictionary, persist: bool) -> void:
+	if persist:
+		persisted_fx = step.duplicate()
+	var mode := str(step.get("mode", "pulse")).strip_edges().to_lower()
+	var action := str(step.get("action", "start")).strip_edges().to_lower()
+	if step.is_empty() or mode in ["off", "none", "clear", "stop"] or action in ["stop", "clear", "off", "remove", "end"]:
+		if tint_material != null:
+			visual.material = null
+			tint_material = null
+		return
+	var rgb := str(step.get("color", "255,240,160")).split(",")
+	var tint := Color(1.0, 0.94, 0.63)
+	if rgb.size() == 3:
+		tint = Color8(int(rgb[0]), int(rgb[1]), int(rgb[2]))
+	fx_peak = clampf(float(step.get("alpha", 160.0)) / 255.0, 0.0, 1.0)
+	fx_cycle = clampf(float(step.get("cycle_sec", 1.0)), 0.15, 30.0)
+	fx_pulse = not mode in ["tint", "cover", "solid", "overlay"]
+	fx_phase = 0.0
+	# New material means a crossfade snapshot retains its previous tint.
+	tint_material = ShaderMaterial.new()
+	tint_material.shader = ENTITY_TINT
+	tint_material.set_shader_parameter("tint", tint)
+	visual.material = tint_material
+	_tick_entity_tint(0.0)
+
+func _tick_entity_tint(dt: float) -> void:
+	if tint_material == null:
+		return
+	fx_phase += dt
+	var factor := (sin(TAU * fx_phase / fx_cycle) + 1.0) * 0.5 if fx_pulse else 1.0
+	tint_material.set_shader_parameter("strength", fx_peak * factor)
+
+func retarget(id: String, definition: Dictionary, prop: bool, shade: Texture2D) -> void:
+	if authored.get("_port_persist", false):
+		definition["_port_persist"] = true
+	authored = definition
+	is_prop = prop
+	if prop:
+		if is_instance_valid(shadow):
+			shadow.hide()
+		actor_id = id
+		frames = data.object_frames(definition)
+		anim_interval = maxf(0.016, float(definition.get("anim_delay", 120.0)) / 1000.0)
+		anim_elapsed = 0.0
+		visual.flip_h = false
+		draw_frame(0)
+	else:
+		if not is_instance_valid(shadow):
+			shadow = Sprite2D.new()
+			shadow.texture = shade
+			shadow.modulate = Color(0, 0, 0, 0.52)
+			add_child(shadow)
+			move_child(shadow, 0)
+		shadow.show()
+		change_skin(id)
 
 func set_dir(direction: String) -> void:
 	if direction == "right" or direction == "left":
@@ -108,6 +206,8 @@ func draw_frame(index: int) -> void:
 	if visual.texture != tex:
 		visual.texture = tex
 		visual.offset.y = -tex.get_height() * 0.5
+		if sprite_wall:
+			_update_sprite_basis()
 
 func motion(points: PackedVector2Array, speed: float, loop: bool = false) -> void:
 	path = points.duplicate()
@@ -157,8 +257,29 @@ func set_projection(skew: float, tilt: float) -> void:
 
 func _update_sprite_basis() -> void:
 	var amount := base_zoom * event_zoom
-	visual.transform.x = Vector2(amount, 0.0)
-	visual.transform.y = Vector2(-projection_skew, 1.0) * (amount / projection_tilt)
+	var width := float(visual.texture.get_width()) if sprite_wall and visual.texture != null else 1.0
+	var basis := FieldArt.sprite_basis(projection_tilt, projection_skew, width, amount, sprite_upright, sprite_wall_angle, sprite_wall)
+	basis.origin = FieldArt.visual_lift(height_offset + ground_jump, projection_tilt, projection_skew)
+	visual.transform = basis
+
+func set_art_zone(zone: Dictionary) -> void:
+	backdrop_art = not zone.is_empty()
+	backdrop_tilt_only = backdrop_art and FieldArt.on(zone.get("draw_only_when_tilt", true))
+	var draw_layer := clampi(int(FieldArt.number(zone.get("layer"), -50.0)), -2048, 100)
+	visual.z_index = draw_layer - z_index if backdrop_art else 0
+	if is_instance_valid(shadow):
+		shadow.z_index = visual.z_index
+
+func update_art_visibility(focus: Node2D, tilted: bool) -> void:
+	var alpha := 0.0 if backdrop_tilt_only and not tilted else sprite_alpha
+	if alpha > 0.0 and sprite_hide_player and is_instance_valid(focus) and focus.visible and visual.texture != null:
+		var bitmap := visual.texture.get_size() * (base_zoom * event_zoom)
+		if FieldArt.occludes(position, z_index, height_offset, bitmap, focus.position, focus.z_index):
+			alpha = minf(alpha, FieldArt.HIDE_ALPHA)
+	if not is_equal_approx(visual.self_modulate.a, alpha):
+		visual.self_modulate.a = alpha
+	if is_instance_valid(shadow) and backdrop_tilt_only:
+		shadow.self_modulate.a = 1.0 if tilted else 0.0
 
 func resize_for_event(amount: float, duration: float, persist: bool) -> void:
 	event_zoom_origin = event_zoom
@@ -191,6 +312,8 @@ func cancel_event_hop() -> void:
 	event_hop_duration = 0.0
 
 func update_actor(dt: float) -> void:
+	if tint_material != null and fx_pulse:
+		_tick_entity_tint(dt)
 	if event_hop_duration > 0.0:
 		event_hop_elapsed += dt
 		if event_hop_elapsed >= event_hop_duration and not event_hop_loop:
@@ -225,7 +348,7 @@ func update_actor(dt: float) -> void:
 	previous = position
 	if not is_prop:
 		forced_time = maxf(0, forced_time - dt)
-		var next := "walk" if moved.length_squared() > 0.004 else "idle"
+		var next := ("run" if roam_running else "walk") if moved.length_squared() > 0.004 else "idle"
 		if ground_jump > 0.0:
 			next = "jump"
 		if forced_time > 0.0 and not forced_anim.is_empty():
@@ -240,4 +363,6 @@ func update_actor(dt: float) -> void:
 func refresh_height() -> void:
 	if is_instance_valid(shadow):
 		shadow.scale = Vector2.ONE * clampf(1.0 - ground_jump / 100.0, 0.5, 1.0)
-	visual.position.y = -height_offset - ground_jump
+	var at := FieldArt.visual_lift(height_offset + ground_jump, projection_tilt, projection_skew)
+	if not visual.position.is_equal_approx(at):
+		visual.position = at

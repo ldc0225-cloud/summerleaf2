@@ -14,6 +14,14 @@ var ally_art: Array[Texture2D]
 var drop_art: Array[Texture2D]
 var impact_art: Array[Texture2D]
 var splash_art: Array[Texture2D]
+var counter_splash_art: Array[Texture2D]
+var wave_art: Array[Texture2D]
+var splashes: Array[Dictionary] = []
+var splash_screen: ColorRect
+var player_shadow: Sprite2D
+var player_shadow_was_visible := false
+var counter_zoom := false
+var tilted := false
 var game
 var clock := 0.0
 var return_map: String
@@ -39,11 +47,35 @@ func setup(host, arena: Arena, params: Dictionary) -> void:
 	drop_art = _effects("waterdrop_fx_dir")
 	impact_art = _effects("waterdrop_impact_fx_dir")
 	splash_art = _effects("splash_attack_fx_dir")
+	counter_splash_art = _effects("splash_counter_fx_dir")
+	wave_art = _effects("wave_fx_dir")
+	splash_screen = ColorRect.new()
+	splash_screen.size = game.ui.size
+	splash_screen.color = Color.TRANSPARENT
+	splash_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	splash_screen.z_index = 11
+	game.ui.add_child(splash_screen)
+	splash_screen.hide()
+	visibility_changed.connect(func() -> void:
+		if not visible and is_instance_valid(splash_screen):
+			splash_screen.hide()
+		if not visible and is_instance_valid(player_shadow):
+			player_shadow.visible = player_shadow_was_visible
+	)
 	game.camera_target = ""
 	game.camera_damping = 0.0
 	game.camera_fixed = arena.intro_center
-	game.set_zoom({"val": arena.config["arena_world_zoom"], "duration_sec": 0.0})
+	if arena.config.get("world_zoom_auto", true):
+		game.set_zoom({"val": arena.config["arena_world_zoom"], "duration_sec": 0.0})
 	game.player.hide()
+	if is_instance_valid(game.player.shadow):
+		player_shadow = game.player.shadow
+		player_shadow_was_visible = player_shadow.visible
+		player_shadow.hide()
+
+func _exit_tree() -> void:
+	if is_instance_valid(splash_screen):
+		splash_screen.queue_free()
 
 func _effects(key: String) -> Array[Texture2D]:
 	return game.data.frames_in(str(battle.arena.config[key]).trim_prefix("assets/"))
@@ -51,21 +83,80 @@ func _effects(key: String) -> Array[Texture2D]:
 func tick(dt: float) -> void:
 	clock += dt
 	for tile: Vector2i in leaf_hits.keys():
-		if clock - float(leaf_hits[tile]) > 2.0:
+		if clock - float(leaf_hits[tile]) > maxf(2.0, wave_art.size() / maxf(1.0, battle.sec("anim_fps"))):
 			leaf_hits.erase(tile)
+	for i in range(splashes.size() - 1, -1, -1):
+		if clock - float(splashes[i]["start"]) >= float(splashes[i]["span"]):
+			splashes.remove_at(i)
 	var old_phase := battle.phase
 	var old_settled := battle.settled
 	var old_waves := battle.waves.duplicate()
 	var was_jumping := battle.jump_time >= 0.0
 	battle.tick(dt)
+	if old_phase != battle.phase:
+		if battle.phase == P.SPLASH:
+			_spawn_splash(false)
+		elif battle.phase == P.SINK:
+			_spawn_splash(true)
 	if old_phase == P.WAVES:
 		for index in range(old_settled, battle.settled):
 			for tile: Vector2i in old_waves[index].danger:
 				leaf_hits[tile] = clock
 	if (was_jumping and battle.jump_time < 0.0) or (old_phase == P.ENTER and battle.phase == P.TITLE):
 		leaf_hits[battle.tile] = clock
+	_present_camera()
+	_present_splash_fade()
 	_present_player()
 	queue_redraw()
+
+func _present_camera() -> void:
+	var phase := battle.phase
+	var arena := battle.arena
+	var should_tilt := phase in [P.BOSS_JUMP, P.COUNTER, P.PREP, P.ASCENT, P.TICKLE, P.RETURN, P.MISS]
+	if should_tilt != tilted:
+		tilted = should_tilt
+		game.tilt_goal = clampf(battle.sec("boss_jump_tilt_factor"), 0.25, 1.0) if tilted else 1.0
+		game.effect_seconds = battle.sec("boss_tilt_in_sec" if tilted else "boss_tilt_out_sec")
+	var prep := phase == P.PREP
+	if prep != counter_zoom:
+		counter_zoom = prep
+		game.camera_damping = battle.sec("counter_zoom_cam_dur_sec")
+		if arena.config.get("world_zoom_auto", true):
+			var zoom := battle.sec("counter_zoom_value" if prep else "arena_world_zoom")
+			var duration := battle.sec("counter_zoom_in_sec" if prep else "counter_zoom_restore_sec")
+			game.set_zoom({"val": zoom, "duration_sec": duration})
+	game.camera_fixed = arena.center(battle.tile) if prep else arena.camera_center
+	if phase == P.HOLD:
+		game.camera_fixed = arena.intro_center
+	elif phase == P.PAN:
+		var t := battle.elapsed / maxf(0.001, battle.duration)
+		game.camera_fixed = arena.intro_center.lerp(arena.camera_center, smoothstep(0.0, 1.0, t))
+
+func _spawn_splash(counter: bool) -> void:
+	var frames := counter_splash_art if counter and not counter_splash_art.is_empty() else splash_art
+	if frames.is_empty():
+		frames = wave_art
+	if frames.is_empty():
+		return
+	var fps := maxf(1.0, battle.sec("splash_fx_fps"))
+	var offset := float(battle.arena.config["splash_counter_offset_y" if counter else "splash_attack_offset_y"])
+	splashes.append({"start": clock, "span": maxf(0.15, frames.size() / fps),
+		"frames": frames, "fps": fps, "at": _boss_foot() + Vector2(0, offset)})
+
+func _present_splash_fade() -> void:
+	if battle.phase != P.SPLASH:
+		splash_screen.hide()
+		return
+	var fade_in := maxf(0.05, battle.sec("splash_fade_in_sec"))
+	var hold := battle.sec("splash_fade_hold_sec")
+	var fade_out := maxf(0.05, battle.sec("splash_fade_out_sec"))
+	var t := battle.elapsed
+	var weight := minf(clampf(t / fade_in, 0.0, 1.0), clampf(1.0 - (t - fade_in - hold) / fade_out, 0.0, 1.0))
+	var rgb: Array = battle.arena.config["splash_fade_color"]
+	if rgb.size() < 3:
+		rgb = [160, 210, 255]
+	splash_screen.color = Color8(int(rgb[0]), int(rgb[1]), int(rgb[2]), roundi(clampf(battle.sec("splash_fade_alpha_max"), 0.0, 255.0) * weight))
+	splash_screen.visible = is_visible_in_tree() and splash_screen.color.a > 0.0
 
 func _present_player() -> void:
 	var tile := battle.tile
@@ -75,10 +166,6 @@ func _present_player() -> void:
 	var at := arena.center(tile)
 	var height := 0.0
 	var anim := "idle"
-	game.camera_fixed = arena.intro_center if phase == P.HOLD else arena.camera_center
-	if phase == P.PAN:
-		game.camera_fixed = arena.intro_center.lerp(arena.camera_center, smoothstep(0.0, 1.0, t))
-	# Keep the original phase timing; affine projection doesn't yet match Pygame's per-position tilt.
 	game.player.visible = phase not in [P.HOLD, P.PAN, P.DONE]
 	if phase == P.ENTER:
 		at += Vector2(0, arena.tile_size * 1.5 * (1.0 - t))
@@ -118,14 +205,48 @@ func _boss_foot() -> Vector2:
 	var a := battle.arena
 	return a.origin + Vector2(float(a.boss.position.x) + a.boss.size.x * 0.5, a.boss.end.y) * a.tile_size
 
-func painted(frames: Array, at: Vector2, t: float, fps: float, loop: bool, foot := false) -> bool:
+func painted(frames: Array, at: Vector2, t: float, fps: float, loop: bool,
+		foot := false, height := 0.0, draw_size := Vector2.ZERO) -> bool:
 	if frames.is_empty():
 		return false
 	var i := maxi(0, int(t * fps))
 	var image: Texture2D = frames[i % frames.size() if loop else mini(i, frames.size() - 1)]
-	var size := image.get_size()
-	draw_texture(image, (at - size * Vector2(0.5, 1.0 if foot else 0.5)).round())
+	var size := draw_size if draw_size != Vector2.ZERO else image.get_size()
+	if foot or height > 0.0:
+		var upright := _upright_y()
+		draw_set_transform_matrix(Transform2D(Vector2.RIGHT, upright, at - upright * height))
+		draw_texture_rect(image, Rect2((-size * Vector2(0.5, 1.0 if foot else 0.5)).round(), size), false)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
+	else:
+		draw_texture_rect(image, Rect2((at - size * 0.5).round(), size), false)
 	return true
+
+func _upright_y() -> Vector2:
+	var basis: Transform2D = game.world.transform
+	var scale := maxf(0.01, basis.x.x)
+	return Vector2(-basis.y.x, scale) / maxf(0.01, basis.y.y)
+
+func _warning_alpha(wave: Dictionary, t: float) -> float:
+	var begin := float(wave.shadow_at)
+	var end := float(wave.drop_at)
+	if t < begin or t >= end:
+		return 0.0
+	var fade := minf(battle.sec("shadow_fade_sec"), (end - begin) * 0.45)
+	var weight := clampf(minf(t - begin, end - t) / fade, 0.0, 1.0) if fade > 0.001 else 1.0
+	return (80.0 + floorf(40.0 * absf(sin(t * 8.0)))) / 255.0 * weight
+
+func _ellipse(at: Vector2, size: Vector2, color: Color, filled: bool) -> void:
+	var upright := _upright_y()
+	var radii := size * 0.5
+	var points := PackedVector2Array()
+	for i in 25:
+		var v := Vector2.from_angle(TAU * float(i) / 24.0) * radii
+		points.append(at + Vector2(v.x, 0) + upright * (v.y + radii.y * 0.6))
+	if filled:
+		points.remove_at(points.size() - 1)
+		draw_colored_polygon(points, color)
+	else:
+		draw_polyline(points, color, 1.5, true)
 
 func _draw() -> void:
 	if battle.arena == null or battle.phase == P.DONE:
@@ -134,6 +255,13 @@ func _draw() -> void:
 	var phase := battle.phase
 	var t := battle.elapsed
 	var fps := battle.sec("anim_fps")
+	var ripple_duration := wave_art.size() / maxf(1.0, fps)
+	for tile: Vector2i in leaf_hits:
+		var age := clock - float(leaf_hits[tile])
+		if age < ripple_duration:
+			painted(wave_art, a.center(tile), age, fps, false)
+	for burst in splashes:
+		painted(burst["frames"], burst["at"], clock - burst["start"], burst["fps"], false)
 	for tile in a.leaves:
 		var at := a.center(tile)
 		var since := clock - float(leaf_hits.get(tile, -1000.0))
@@ -146,24 +274,30 @@ func _draw() -> void:
 				drawn = painted(land[variant], at, clock, fps, true)
 		if not drawn:
 			draw_circle(at, a.tile_size * 0.44, Color("#66a93f"))
+	var shadows := {}
+	for wave in battle.waves:
+		var alpha := _warning_alpha(wave, t)
+		if alpha > 0.0:
+			for tile: Vector2i in wave.danger:
+				shadows[tile] = maxf(float(shadows.get(tile, 0.0)), alpha)
+	for tile: Vector2i in shadows:
+		_ellipse(a.center(tile), Vector2(0.7, 0.35) * a.tile_size, Color(20.0 / 255.0, 30.0 / 255.0, 60.0 / 255.0, shadows[tile]), true)
 	for wave in battle.waves:
 		if t < float(wave.shadow_at) or t >= float(wave.end_at):
 			continue
 		for tile: Vector2i in wave.danger:
 			var at := a.center(tile)
-			if t < float(wave.impact_at):
-				var alpha := minf(1.0, (t - float(wave.shadow_at)) / maxf(0.001, battle.sec("shadow_fade_sec")))
-				draw_circle(at, a.tile_size * 0.30, Color(0.14, 0.13, 0.36, alpha * 0.64))
 			if t >= float(wave.impact_at):
 				painted(impact_art, at, t - float(wave.impact_at), battle.sec("drop_anim_fps"), false)
 			elif t >= float(wave.drop_at):
 				var f := clampf((t - float(wave.drop_at)) / maxf(0.001, battle.sec("drop_fall_sec")), 0.0, 1.0)
-				var drop_at := at - Vector2(0, battle.sec("drop_start_height") * (1.0 - f))
-				if not painted(drop_art, drop_at, t - float(wave.drop_at), battle.sec("drop_anim_fps"), false):
-					draw_circle(drop_at, 4.0, Color.SKY_BLUE)
+				var height := battle.sec("drop_start_height") * (1.0 - f)
+				if not painted(drop_art, at, t - float(wave.drop_at), battle.sec("drop_anim_fps"), false, false, height):
+					draw_circle(at - _upright_y() * height, 4.0, Color.SKY_BLUE)
 	if battle.ally != Arena.INVALID_TILE:
 		var at := a.center(battle.ally)
-		draw_arc(at, a.tile_size * 0.43, 0.0, TAU, 18, Color("#fce981"), 1.5, true)
+		if phase in [P.ALLY_READY, P.COUNTER]:
+			_ellipse(at, Vector2(1.0, 0.5) * a.tile_size, Color8(255, 230, 80, 140), false)
 		painted(ally_art, at, clock, fps, true, true)
 	var state := "idle"
 	var offset := 0.0
@@ -189,10 +323,9 @@ func _draw() -> void:
 		P.RISE:
 			state = "emerge"
 	var foot := _boss_foot()
-	if phase == P.SPLASH or phase == P.SINK:
-		painted(splash_art, foot - Vector2(0, 28), t, battle.sec("splash_fx_fps"), false, true)
 	if phase not in [P.SPLASH, P.SUBMERGED]:
-		painted(boss_art[state], foot - Vector2(0, offset), clock if state == "idle" else t, fps, state in ["idle", "jumpfly"], true)
+		painted(boss_art[state], foot, clock if state == "idle" else t, fps,
+			state in ["idle", "jumpfly"], true, offset, Vector2(a.boss.size) * a.tile_size)
 
 func caption() -> String:
 	match battle.phase:

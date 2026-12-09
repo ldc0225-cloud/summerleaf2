@@ -1,5 +1,7 @@
 extends Node2D
 ## Screen-space racing view with one GPU map pass and depth-sorted authored billboards.
+const FieldArt := preload("res://runtime/field_art.gd")
+const Legacy := preload("res://runtime/legacy_data.gd")
 const Extras := preload("res://runtime/race_extras.gd")
 const Lens := preload("res://runtime/mode7_camera.gd")
 const Drive := preload("res://runtime/race_drive.gd")
@@ -17,6 +19,8 @@ var item_art: Dictionary = {}
 var legacy_data
 var extras: Extras
 var rain_phase := 0.0
+var course_art: Array[Dictionary] = []
+var art_clock := 0.0
 var map: Texture2D
 var riders: Array[Drive] = []
 var labels: Array[String] = []
@@ -29,7 +33,7 @@ var minimap := Rect2()
 var minimap_scale := 0.0625
 var minimap_texture: Texture2D
 
-func setup(legacy, cfg: Dictionary, path: PathRules, raw_map: Texture2D, racers: Array[Drive], ids: Array[String], effects: Extras = null) -> bool:
+func setup(legacy, cfg: Dictionary, path: PathRules, raw_map: Texture2D, racers: Array[Drive], ids: Array[String], effects: Extras = null, scene: Dictionary = {}) -> bool:
 	if racers.is_empty() or raw_map == null:
 		return false
 	config = cfg
@@ -55,6 +59,9 @@ func setup(legacy, cfg: Dictionary, path: PathRules, raw_map: Texture2D, racers:
 	ground_present.show_behind_parent = true
 	add_child(ground_present)
 	font = legacy.font()
+	for row in scene.get("objects", []):
+		if row is Dictionary:
+			_load_course_art(row)
 	for key in ["front", "left"]:
 		art[key] = legacy.frames_in("images/character/racing/moveinchworm_racing_" + key)
 	for id in ids:
@@ -96,6 +103,7 @@ func display_options(scale: float, show_map: bool) -> void:
 func show_tick(dt: float, ceremony := false) -> void:
 	if not riders.is_empty():
 		rain_phase = fposmod(rain_phase + dt * 260.0, 240.0)
+		art_clock += maxf(0.0, dt)
 		_camera_update(dt, ceremony)
 
 func _frames(racer: Drive) -> Array:
@@ -103,15 +111,15 @@ func _frames(racer: Drive) -> Array:
 	var series: Array = art.get(key, [])
 	return art.get("front", []) if series.is_empty() else series
 
-func _draw_sprite(tex: Texture2D, feet: Vector2, scale: float, flip: bool) -> void:
+func _draw_sprite(tex: Texture2D, feet: Vector2, scale: float, flip: bool, tint := Color.WHITE) -> void:
 	var dim := tex.get_size() * scale
 	var at := (feet - Vector2(dim.x * 0.5, dim.y)).round()
 	if flip:
 		draw_set_transform(at + Vector2(dim.x, 0), 0.0, Vector2(-1, 1))
-		draw_texture_rect(tex, Rect2(Vector2.ZERO, dim), false)
+		draw_texture_rect(tex, Rect2(Vector2.ZERO, dim), false, tint)
 		draw_set_transform(Vector2.ZERO)
 	else:
-		draw_texture_rect(tex, Rect2(at, dim), false)
+		draw_texture_rect(tex, Rect2(at, dim), false, tint)
 
 func _draw_racer(i: int, pixel: Vector4) -> void:
 	if pixel.z <= 0.0:
@@ -204,10 +212,93 @@ func _draw_weather() -> void:
 			var at := Vector2(fposmod(i * 97.0 + rain_phase * 0.2, 320.0), fposmod(i * 67.0 + rain_phase, 240.0))
 			draw_line(at, at + Vector2(-2, 8), Color(0.69, 0.84, 1.0, 0.43), 1.0)
 
+func _load_course_art(row: Dictionary) -> void:
+	var object_id := str(row.get("name", ""))
+	if object_id.is_empty():
+		return
+	var spec: Dictionary = legacy_data.objects.get(object_id, {}).duplicate()
+	spec.merge(row, true)
+	if not FieldArt.on(spec.get("visible", spec.get("is_visible", true))):
+		return
+	var frames: Array[Texture2D] = legacy_data.object_frames(spec)
+	if frames.is_empty():
+		return
+	course_art.append({
+		"frames": frames, "at": Legacy.vec(spec.get("pos")), "height": FieldArt.number(spec.get("height"), 0.0),
+		"wall": FieldArt.is_wall(spec), "axis": FieldArt.wall_axis(FieldArt.wall_angle(spec)),
+		"scale": clampf(FieldArt.number(spec.get("zoom"), 1.0), 0.5, 2.0),
+		"tint": Color(1.0, 1.0, 1.0, clampf(FieldArt.number(spec.get("alpha"), 255.0) / 255.0, 0.0, 1.0)),
+		"layer": int(FieldArt.number(spec.get("layer"), 0.0)),
+		"period": maxf(0.016, FieldArt.number(spec.get("anim_delay"), 120.0) / 1000.0),
+	})
+
+func _queue_prop(prop: Dictionary, order: Array[Dictionary]) -> void:
+	var frames: Array = prop["frames"]
+	var tex: Texture2D = frames[int(art_clock / float(prop["period"])) % frames.size()]
+	var center: Vector2 = prop["at"]
+	var height := float(prop["height"])
+	var scale := float(prop["scale"])
+	var pixel := camera.project(center, height)
+	if not prop["wall"]:
+		if pixel.z <= 0.0:
+			return
+		var dim := tex.get_size() * scale * pixel.z
+		var box := Rect2(Vector2(pixel.x - dim.x * 0.5, pixel.y - dim.y), dim)
+		if box.intersects(Rect2(Vector2.ZERO, Vector2(SIZE))):
+			order.append({"prop": prop, "pixel": pixel, "texture": tex, "layer": prop["layer"]})
+		return
+	var line: Vector2 = prop["axis"] * tex.get_width()
+	var edge := center - line * 0.5
+	var span := FieldArt.wall_span(camera.origin, camera.forward, edge, line, maxf(1.0, camera.near * 0.25) + 0.001)
+	if span.y <= span.x:
+		return
+	var a := camera.project(edge + line * span.x, height)
+	var b := camera.project(edge + line * span.y, height)
+	var bitmap_height := tex.get_height() * scale
+	var top := minf(a.y - bitmap_height * a.z, b.y - bitmap_height * b.z)
+	var bottom := maxf(a.y, b.y)
+	var bounds := Rect2(minf(a.x, b.x) - 1.0, top, maxf(2.0, absf(b.x - a.x) + 2.0), bottom - top)
+	if bounds.intersects(Rect2(Vector2.ZERO, Vector2(SIZE))):
+		order.append({"prop": prop, "pixel": Vector4(0, 0, 1, maxf(pixel.w, minf(a.w, b.w))),
+			"texture": tex, "layer": prop["layer"], "edge": edge, "line": line, "span": span, "ends": Vector2(a.w, b.w)})
+
+func _draw_prop(row: Dictionary) -> void:
+	var prop: Dictionary = row["prop"]
+	var tex: Texture2D = row["texture"]
+	var tint: Color = prop["tint"]
+	var scale: float = prop["scale"]
+	var depth: Vector4 = row["pixel"]
+	if not prop["wall"]:
+		_draw_sprite(tex, Vector2(depth.x, depth.y), depth.z * scale, false, tint)
+		return
+	var ends: Vector2 = row["ends"]
+	var ratio := maxf(ends.x, ends.y) / maxf(0.001, minf(ends.x, ends.y))
+	# A projected wall's width and height change with depth. A few GPU quads
+	# suffice instead of the original one CPU blit per image column.
+	var strips := clampi(ceili(ratio * 2.0), 2, 16) if ratio > 1.04 else 1
+	var along: Vector2 = row["line"]
+	var edge: Vector2 = row["edge"]
+	var span: Vector2 = row["span"]
+	var height: float = prop["height"]
+	var tall := float(tex.get_height()) * scale
+	var a := camera.project(edge + along * span.x, height)
+	var shades := PackedColorArray([tint])
+	for index in strips:
+		var ua := lerpf(span.x, span.y, float(index) / strips)
+		var ub := lerpf(span.x, span.y, float(index + 1) / strips)
+		var b := camera.project(edge + along * ub, height)
+		var x1 := b.x if absf(b.x - a.x) >= 1.0 else a.x + (1.0 if b.x >= a.x else -1.0)
+		var vertices := PackedVector2Array([Vector2(a.x, a.y - tall * a.z), Vector2(x1, b.y - tall * b.z), Vector2(x1, b.y), Vector2(a.x, a.y)])
+		var uv := PackedVector2Array([Vector2(ua, 0), Vector2(ub, 0), Vector2(ub, 1), Vector2(ua, 1)])
+		draw_polygon(vertices, shades, uv, tex)
+		a = b
+
 func _draw() -> void:
 	if map == null:
 		return
 	var order: Array[Dictionary] = []
+	for prop in course_art:
+		_queue_prop(prop, order)
 	for i in riders.size():
 		_draw_trail(riders[i])
 		order.append({"index": i, "pixel": camera.project(riders[i].world)})
@@ -215,9 +306,14 @@ func _draw() -> void:
 		for item in extras.items:
 			if not item["taken"]:
 				order.append({"item": item, "pixel": camera.project(extras.position_of(item), float(config.get("item_draw_height", 10.0)))})
-	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["pixel"].w > b["pixel"].w)
+	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var al := int(a.get("layer", 0))
+		var bl := int(b.get("layer", 0))
+		return al < bl if al != bl else a["pixel"].w > b["pixel"].w)
 	for row in order:
-		if row.has("item"):
+		if row.has("prop"):
+			_draw_prop(row)
+		elif row.has("item"):
 			_draw_item(row["item"], row["pixel"])
 		else:
 			_draw_racer(row["index"], row["pixel"])

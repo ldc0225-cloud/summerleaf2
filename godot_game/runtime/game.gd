@@ -1,5 +1,6 @@
 extends Node
 
+const FieldArt := preload("res://runtime/field_art.gd")
 const Legacy := preload("res://runtime/legacy_data.gd")
 const Actor := preload("res://runtime/actor.gd")
 const Events := preload("res://runtime/events.gd")
@@ -42,6 +43,8 @@ var music_loop := false
 var music_fx: Tween
 var options_button: Button
 var actor_nodes: Array[Actor] = []
+var field_art_watch: Array[Actor] = []
+var field_backdrop_zones: Array = []
 var actors_by_key: Dictionary = {}
 var player: Actor
 var carried: Actor
@@ -93,6 +96,9 @@ var tilt_goal := 1.0
 var effect_seconds := 0.0
 var last_skew := INF
 var last_tilt := INF
+var shear_reverse := false
+var authored_shear: Dictionary = {}
+var authored_tilt: Dictionary = {}
 var walk_target: Variant = null
 var walk_route: FieldRoute
 var walk_points := PackedVector2Array()
@@ -275,6 +281,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		props.remove_child(node)
 		node.queue_free()
 	actor_nodes.clear()
+	field_art_watch.clear()
 	actors_by_key.clear()
 	blockers.clear()
 	blocked_zones.clear()
@@ -283,6 +290,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	_clear_walk_route()
 	map_id = id
 	world_map = spec
+	field_backdrop_zones = spec.get("bg_zones", [])
 	for zone: Dictionary in spec.get("event_zones", []):
 		if zone.get("block") is Dictionary:
 			blocked_zones.append(zone)
@@ -317,8 +325,11 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		else:
 			ride.free()
 	var field: Dictionary = spec.get("field", {})
-	shear_goal = 24.0 if field.get("shear_on", false) else 0.0
-	tilt_goal = 0.76 if field.get("tilt_on", false) else 1.0
+	authored_shear.clear()
+	authored_tilt.clear()
+	shear_reverse = FieldArt.on(field.get("reverse_tilt", false))
+	shear_goal = FieldArt.DEFAULT_SHEAR if FieldArt.on(field.get("shear_on", false)) else 0.0
+	tilt_goal = FieldArt.DEFAULT_TILT if FieldArt.on(field.get("tilt_on", false)) else 1.0
 	shear = shear_goal
 	tilt = tilt_goal
 	clouds.clear()
@@ -356,17 +367,26 @@ func _spawn(id: String, key: String, at: Vector2, entry: Dictionary, prop: bool)
 	actor.setup(id, key, at, entry, data, prop, shade)
 	props.add_child(actor)
 	actor_nodes.append(actor)
+	if key != "player":
+		var backdrop := FieldArt.backdrop_zone(at, field_backdrop_zones)
+		if not backdrop.is_empty():
+			actor.set_art_zone(backdrop)
+		if actor.backdrop_art or actor.sprite_hide_player:
+			field_art_watch.append(actor)
 	if is_finite(last_skew) and is_finite(last_tilt):
 		actor.set_projection(last_skew, last_tilt)
 	actors_by_key[key] = actor
 	return actor
 
 func _remove_actor(actor: Actor) -> void:
+	if carried == actor:
+		carried = null
 	if actor == player:
 		player.visible = false
 		return
 	actors_by_key.erase(actor.instance_key)
 	actor_nodes.erase(actor)
+	field_art_watch.erase(actor)
 	blockers.erase(actor)
 	actor.queue_free()
 
@@ -385,13 +405,22 @@ func _resolve(key: String) -> String:
 
 func actor_list(targets: String) -> Array[Actor]:
 	var found: Array[Actor] = []
-	for raw: String in targets.split(",", false):
-		var key := _resolve(raw.strip_edges())
+	for raw: String in targets.replace(";", ",").split(",", false):
+		var token := raw.strip_edges()
+		if token.to_lower() in ["all_npcs", "allnpc", "all_npc", "*npcs"]:
+			for member: Actor in actor_nodes:
+				if member != player and not member.is_prop and not found.has(member):
+					found.append(member)
+			continue
+		var key := _resolve(token)
 		if actors_by_key.has(key):
 			var exact: Actor = actors_by_key[key]
-			if not found.has(exact):
-				found.append(exact)
-			continue
+			# A named PLACE tracks a stable save key, but CHANGE replaces its
+			# old event name. Explicit map instance IDs remain addressable.
+			if exact.actor_id == key or exact.authored.get("_renamed_key", "") != key or key == "player":
+				if not found.has(exact):
+					found.append(exact)
+				continue
 		var nearest: Actor
 		var dist := INF
 		for candidate: Actor in actor_nodes:
@@ -415,17 +444,27 @@ func waypoints(raw: Variant) -> PackedVector2Array:
 	return points
 
 func place(step: Dictionary) -> void:
-	var entries := str(step.get("target", step.get("name", ""))).split(",", false)
+	var entries := str(step.get("target", step.get("name", ""))).replace(";", ",").split(",", false)
+	if str(step.get("action", "")).to_lower() == "remove":
+		for actor: Actor in actor_list(",".join(entries)):
+			if actor.authored.get("_port_persist", false) or step.get("persist", false):
+				_track_prop(actor, true)
+			_remove_actor(actor)
+		return
+	var slot := 0
 	for raw: String in entries:
 		var key := _resolve(raw.strip_edges())
 		var matches := actor_list(key)
-		if str(step.get("action", "")).to_lower() == "remove":
-			for actor: Actor in matches:
-				if actor.authored.get("_port_persist", false) or step.get("persist", false):
-					_track_prop(actor, true)
-				_remove_actor(actor)
-			continue
 		var at: Vector2 = Legacy.vec(step.get("pos"), player.position)
+		var spacing := maxf(0.0, float(step.get("spacing", 50.0)))
+		if entries.size() > 1:
+			match str(step.get("group", step.get("layout", "circle"))).to_lower():
+				"left", "l": at.x -= spacing * slot
+				"up", "top", "u": at.y -= spacing * slot
+				"down", "bottom", "d": at.y += spacing * slot
+				"right", "r": at.x += spacing * slot
+				_: at += Vector2.from_angle(-PI * 0.5 + TAU * slot / entries.size()) * spacing
+		slot += 1
 		var actor: Actor
 		if not matches.is_empty():
 			actor = matches[0]
@@ -461,7 +500,8 @@ func _track_prop(actor: Actor, removed: bool) -> void:
 	var scene_save: Dictionary = maps_saved[map_id]
 	scene_save[actor.instance_key] = {"id": actor.actor_id, "pos": [actor.position.x, actor.position.y],
 		"prop": actor.is_prop, "removed": removed, "layer": actor.z_index,
-		"height": actor.height_offset, "zoom": actor.base_zoom, "dir": "right" if actor.right else "left"}
+		"height": actor.height_offset, "zoom": actor.base_zoom, "dir": "right" if actor.right else "left",
+		"entity_fx": actor.persisted_fx.duplicate(), "renamed_key": actor.authored.get("_renamed_key", "")}
 	save_data["placed_by_map"] = maps_saved
 
 func _restore_props(id: String) -> void:
@@ -485,6 +525,9 @@ func _restore_props(id: String) -> void:
 			actor = _spawn(actor_id, str(key), restored_pos, definition, prop)
 			if prop and definition.get("collision", false):
 				blockers.append(actor)
+		var appearance := str(entry.get("id", actor.actor_id))
+		if actor.actor_id != appearance:
+			_replace_actor_skin(actor, appearance)
 		actor.position = restored_pos
 		actor.previous = restored_pos
 		actor.height_offset = float(entry.get("height", 0))
@@ -492,6 +535,10 @@ func _restore_props(id: String) -> void:
 		actor.z_index = clampi(int(entry.get("layer", 0)), -100, 100)
 		actor.set_dir(str(entry.get("dir", "left")))
 		actor.authored["_port_persist"] = true
+		actor.authored["_renamed_key"] = str(entry.get("renamed_key", ""))
+		var effect: Dictionary = entry.get("entity_fx", {})
+		if not effect.is_empty():
+			actor.set_entity_fx(effect, true)
 
 # FOLLOW_START and FOLLOW_STOP own the roster. PLACE remove hides a scene
 # actor without changing who travels with the player or appears after reload.
@@ -598,6 +645,55 @@ func tune(step: Dictionary) -> void:
 		if step.has("layer"):
 			actor.z_index = clampi(int(step["layer"]), -100, 100)
 
+func _replace_actor_skin(actor: Actor, id: String) -> bool:
+	if actor == player:
+		if not data.characters.has(id):
+			return false
+		actor.change_skin(id)
+		return true
+	var to_prop: bool = data.objects.has(id)
+	if not to_prop and not data.characters.has(id):
+		return false
+	var defs: Dictionary = data.objects if to_prop else data.characters
+	var definition: Dictionary = defs[id].duplicate(true)
+	if actor.instance_key == actor.actor_id or actor.authored.has("_renamed_key"):
+		definition["_renamed_key"] = actor.instance_key
+	actor.retarget(id, definition, to_prop, shade)
+	blockers.erase(actor)
+	if to_prop and on(actor.authored.get("collision", false)):
+		blockers.append(actor)
+	return true
+
+func change_event_actor(step: Dictionary) -> float:
+	var targets := str(step.get("target", step.get("from", ""))).strip_edges()
+	var id := str(step.get("to", step.get("new_name", step.get("name", "")))).strip_edges()
+	var selected := actor_list(targets)
+	if is_instance_valid(carried) and targets in ["", "held", "@held", "player.held", "hand"]:
+		selected = [carried]
+	var seconds := maxf(0.0, float(step.get("speed", step.get("fade", 0.0)))) if selected.size() == 1 else 0.0
+	var changed := false
+	for actor: Actor in selected:
+		var ghost: Sprite2D
+		if seconds > 0.0 and actor.visual.texture != null:
+			ghost = actor.visual.duplicate() as Sprite2D
+		if not _replace_actor_skin(actor, id):
+			if ghost != null:
+				ghost.free()
+			continue
+		changed = true
+		if actor != player and on(step.get("persist", false)) and startup_phase == 2:
+			actor.authored["_port_persist"] = true
+			_track_prop(actor, false)
+		if ghost != null:
+			actor.add_child(ghost)
+			var opacity := actor.visual.modulate.a
+			actor.visual.modulate.a = 0.0
+			var crossfade := create_tween().bind_node(actor).set_parallel(true)
+			crossfade.tween_property(ghost, "modulate:a", 0.0, seconds)
+			crossfade.tween_property(actor.visual, "modulate:a", opacity, seconds)
+			crossfade.chain().tween_callback(ghost.queue_free)
+	return seconds if changed else 0.0
+
 func carry(step: Dictionary) -> void:
 	var targets := actor_list(str(step.get("target", "")))
 	if str(step.get("action", "")) == "pick" and not targets.is_empty() and targets[0].is_prop:
@@ -619,7 +715,7 @@ func animation_step(step: Dictionary) -> void:
 			effect.anim_interval = maxf(0.02, float(step.get("delay", 80)) / 1000.0)
 			effect.draw_frame(0)
 			effect.set_projection(last_skew, last_tilt)
-			create_tween().tween_callback(func() -> void: if is_instance_valid(effect): _remove_actor(effect)).set_delay(effect.anim_interval * frames.size())
+			create_tween().bind_node(effect).tween_callback(_remove_actor.bind(effect)).set_delay(effect.anim_interval * frames.size())
 			return
 	for actor: Actor in actor_list(str(step.get("target", "player"))):
 		actor.forced_anim = str(step.get("anim", step.get("action", "idle")))
@@ -630,6 +726,54 @@ func animation_step(step: Dictionary) -> void:
 		else:
 			actor.cancel_event_hop()
 		actor.set_dir(str(step.get("dir", "")))
+
+func _tick_ambient_npc(actor: Actor, dt: float) -> void:
+	if actor.roam_mode not in ["wander", "randomplay"] or actor == player or actor.is_prop or not actor.visible or is_instance_valid(actor.following):
+		return
+	actor.roam_clock = maxf(0.0, actor.roam_clock - dt)
+	if actor.roam_clock > 0.0 or not actor.path.is_empty() or actor.forced_time > 0.0 or actor.event_hop_duration > 0.0:
+		return
+	# Cutscene directives and activity-owned actors take priority over ambient movement.
+	if actor.position.distance_squared_to(camera_pos) > 450.0 * 450.0:
+		return
+	var play := actor.roam_mode == "randomplay"
+	var action := randf() if play else 0.33
+	actor.roam_running = false
+	actor.roam_clock = randf_range(maxf(0.5, actor.roam_interval * 0.5), actor.roam_interval + 0.9) if play else actor.roam_interval
+	if action < 0.28:
+		actor.right = randf() < 0.5
+		actor.roam_clock = randf_range(0.7, 2.4)
+		return
+	var hop := action >= 0.86
+	var duration := randf_range(0.30, 0.52)
+	# An authored market NPC starts on the transparent edge of the walk mask.
+	# Recover to a nearby valid foot position before testing straight segments.
+	if not _walkable(actor.position):
+		var anchor: Variant = null
+		for r in range(2, 19, 2):
+			for i in 16:
+				var foot := actor.position + Vector2.from_angle(TAU * i / 16.0) * r
+				if _walkable(foot):
+					anchor = foot
+					break
+			if anchor != null:
+				break
+		if anchor == null:
+			return
+		actor.position = anchor
+		actor.previous = anchor
+	for _attempt in 10:
+		var target := actor.origin + Vector2.from_angle(randf() * TAU) * actor.roam_radius * sqrt(randf())
+		if hop:
+			target = actor.position + Vector2.from_angle(randf() * TAU) * randf_range(6.0, 20.0)
+		var length := actor.position.distance_to(target)
+		if length < 5.0 or target.distance_to(actor.origin) > actor.roam_radius or not FieldRoute.is_clear(actor.position, target, _walkable):
+			continue
+		actor.roam_running = action >= 0.62 and not hop
+		actor.motion(PackedVector2Array([target]), length / duration if hop else (112.0 if actor.roam_running else 56.0))
+		if hop:
+			actor.event_hop(duration, randf_range(24.0, 42.0), false)
+		return
 
 func _walkable(at: Vector2, cross_actor := true) -> bool:
 	if Legacy.terrain(walk_mask, at) != "walk":
@@ -1438,8 +1582,11 @@ func _physics_process(dt: float) -> void:
 		if not vm.active() and startup_phase == 2 and not field_activity_active():
 			_field_move(dt)
 		vm.update(dt)
+		var allow_ambient := not field_activity_active()
 		for actor: Actor in actor_nodes:
 			if not hidden_party.has(actor) and (actor != player or (not is_instance_valid(bullfrog) and not _lotus_active() and not _swing_active() and not is_instance_valid(baseball))):
+				if allow_ambient and not actor.is_prop and not actor.roam_mode.is_empty() and (not vm.active() or actor.roam_mode == "randomplay"):
+					_tick_ambient_npc(actor, dt)
 				actor.update_actor(dt)
 		if is_instance_valid(racing) and not vm.active():
 			racing.tick(dt)
@@ -1485,7 +1632,7 @@ func _physics_process(dt: float) -> void:
 				write_save()
 		_update_camera(dt)
 	_sync_field_hints()
-	ui.render_state()
+	ui.render_state(dt)
 	if t0 > 0 and not paused:
 		perf.add_physics(float(Time.get_ticks_usec() - t0) / 1000.0)
 
@@ -1559,13 +1706,34 @@ func screen_to_world(hud_point: Vector2) -> Vector2:
 	return world.transform.affine_inverse() * view_point
 
 func set_perspective(step: Dictionary, kind: String) -> void:
-	var enabled := on(step.get("on", true))
-	var amount := clampf(float(step.get("strength", 1.0)), 0.0, 1.5)
+	var duration := maxf(0.0, FieldArt.number(step.get("duration_sec", step.get("duration")), 1.0))
 	if kind == "SHEAR":
-		shear_goal = 24.0 * amount if enabled else 0.0
+		shear_goal = FieldArt.shear_target(step)
+		authored_shear = {"from": shear, "to": shear_goal, "duration": duration, "elapsed": 0.0}
+		if duration == 0.0:
+			shear = shear_goal
 	else:
-		tilt_goal = 1.0 - 0.24 * minf(1.0, amount) if enabled else 1.0
-	effect_seconds = maxf(0.0, float(step.get("duration_sec", 0)))
+		tilt_goal = FieldArt.tilt_target(step)
+		authored_tilt = {"from": tilt, "to": tilt_goal, "duration": duration, "elapsed": 0.0}
+		var reverse: Variant = step.get("reverse_tilt", step.get("reverse"))
+		if reverse != null and not str(reverse).strip_edges().is_empty():
+			shear_reverse = FieldArt.on(reverse)
+		if duration == 0.0:
+			tilt = tilt_goal
+
+func _field_axis(current: float, goal: float, timed: Dictionary, dt: float, legacy_rate: float) -> float:
+	if not timed.is_empty():
+		if not is_equal_approx(float(timed["to"]), goal):
+			# Activities can override these public goals for their own sequences.
+			timed.clear()
+		else:
+			var fraction := 1.0 if float(timed["duration"]) <= 0.0 else clampf((float(timed["elapsed"]) + dt) / float(timed["duration"]), 0.0, 1.0)
+			var next := lerpf(float(timed["from"]), goal, fraction)
+			timed["elapsed"] += dt
+			if fraction >= 1.0:
+				timed.clear()
+			return next
+	return goal if effect_seconds <= 0.0 else move_toward(current, goal, legacy_rate * dt / effect_seconds)
 
 func _update_camera(dt: float) -> void:
 	var target := camera_fixed
@@ -1578,8 +1746,8 @@ func _update_camera(dt: float) -> void:
 		zoom = lerpf(zoom_origin, zoom_target, zoom_elapsed / zoom_seconds)
 		if zoom_elapsed >= zoom_seconds:
 			zoom_seconds = 0.0
-	shear = shear_goal if effect_seconds <= 0.0 else move_toward(shear, shear_goal, 32.0 * dt / effect_seconds)
-	tilt = tilt_goal if effect_seconds <= 0.0 else move_toward(tilt, tilt_goal, dt / effect_seconds)
+	shear = _field_axis(shear, shear_goal, authored_shear, dt, 32.0)
+	tilt = _field_axis(tilt, tilt_goal, authored_tilt, dt, 1.0)
 	if output.visible:
 		ambient.tick(dt)
 	_project_world()
@@ -1599,7 +1767,7 @@ func _project_world() -> void:
 		view.size = raster
 	var raster_scale := float(raster.x) / CAMERA_REFERENCE.x
 	var render_zoom := zoom * raster_scale
-	var skew := -shear / float(HUD_SIZE.y) * 2.0 * raster_scale
+	var skew := FieldArt.shear_basis(shear, tilt, render_zoom, raster.y, shear_reverse)
 	var x_basis := Vector2(render_zoom, 0.0)
 	var y_basis := Vector2(skew, tilt * render_zoom)
 	if bg.texture != null:
@@ -1608,7 +1776,12 @@ func _project_world() -> void:
 		for i in 2:
 			camera_pos[i] = clampf(camera_pos[i], half[i], limits[i] - half[i]) if limits[i] >= half[i] * 2.0 else limits[i] * 0.5
 	var pivot := x_basis * camera_pos.x + y_basis * camera_pos.y
-	world.transform = Transform2D(x_basis, y_basis, Vector2(raster) * 0.5 - pivot + ambient.shake * raster_scale)
+	var framing := Vector2(raster) * 0.5 - pivot
+	if bg.texture != null and tilt < 0.99:
+		# Match the authored compressed background's lower-edge clamp: narrow
+		# interiors leave space above the field, not a void below the floor.
+		framing.y += maxf(0.0, float(raster.y) - (framing.y + y_basis.y * bg.texture.get_height()))
+	world.transform = Transform2D(x_basis, y_basis, framing + ambient.shake * raster_scale)
 	if not is_equal_approx(last_skew, skew / render_zoom) or not is_equal_approx(last_tilt, tilt):
 		last_skew = skew / render_zoom
 		last_tilt = tilt
@@ -1616,6 +1789,10 @@ func _project_world() -> void:
 		# Physics and foot Y-sort stay in the original world coordinates.
 		for actor: Actor in actor_nodes:
 			actor.set_projection(last_skew, last_tilt)
+	var tilted := tilt < 0.99
+	for actor in field_art_watch:
+		if is_instance_valid(actor):
+			actor.update_art_visibility(player, tilted)
 
 func checkpoint_event() -> Dictionary:
 	if startup_phase != 2 or player == null:
@@ -1646,6 +1823,8 @@ func restore_event(checkpoint: Dictionary) -> void:
 func _event_ended(id: String, ok: bool) -> void:
 	for actor: Actor in actor_nodes:
 		actor.end_event_zoom(ok)
+		actor.set_entity_fx(actor.persisted_fx, false)
+	ui.hide_picture()
 	if id == "ev_intro_scene" and startup_phase == 0:
 		startup_phase = 1
 		session["gamestart"] = 1
@@ -1683,7 +1862,7 @@ func enter_field(id: String) -> void:
 func _load_save() -> void:
 	save_data = {"mainprogress": "010100", "player_char": KIDS[0], "parent_char": "carrot_a",
 		"current_map": "bg_jjangpu", "player_pos": [653, 1360], "progress_flower1_1": 1001,
-		"progress_bullfrog_win": 0, "progress_flower1_ground": 0, "progress_status": "", "laugh_point": 0, "field_boot_ready": 0, "event_followers": []}
+		"progress_bullfrog_win": 0, "progress_wateringcan": 1001, "progress_flower1_ground": 0, "progress_status": "", "laugh_point": 0, "field_boot_ready": 0, "event_followers": []}
 	if not preview_mode and FileAccess.file_exists(save_path):
 		var parser := JSON.new()
 		var parsed := parser.parse(FileAccess.get_file_as_string(save_path))
@@ -1831,13 +2010,20 @@ func on(value: Variant) -> bool:
 		return value != 0
 	return str(value).to_lower() in ["on", "true", "1"]
 
-func fade_to(alpha: float, secs: float) -> void: ui.set_fade(alpha, secs)
+func fade_to(alpha: float, secs: float, step: Dictionary = {}) -> void:
+	var raw := str(step.get("color", "")).split(",")
+	if raw.size() == 3:
+		ui.fade.color = Color8(int(raw[0]), int(raw[1]), int(raw[2]), roundi(ui.fade.color.a * 255.0))
+	elif alpha > 0.0:
+		ui.fade.color = Color(0.0, 0.0, 0.0, ui.fade.color.a)
+	ui.set_fade(alpha, secs)
 func show_prompt(text: String, yes := "계속", no := "", actor := "") -> void: ui.show_prompt(text, yes, no, actor)
 func clear_prompt() -> void: ui.clear_prompt()
 func notify(text: String) -> void: ui.notify(text)
 func overlay(step: Dictionary) -> void: ui.overlay(step)
 func overlay_active(id: String) -> bool: return ui.overlay_active(id)
-func picture(path: String) -> bool: return ui.picture(data.texture("images/screen/" + path))
+func picture(path: String, transition: String = "") -> bool:
+	return ui.picture(data.texture("images/screen/" + path), transition)
 
 func screen_fx(step: Dictionary) -> bool:
 	var kind := str(step.get("kind", "cloud")).strip_edges().to_lower()
@@ -1855,12 +2041,18 @@ func screen_fx(step: Dictionary) -> bool:
 	return ambient.configure(kind, step, on(step.get("on", true)))
 
 func entity_fx(step: Dictionary) -> void:
-	var rgb := str(step.get("color", "255,220,100")).split(",")
-	var color := Color.WHITE
-	if rgb.size() == 3 and str(step.get("action", "")) not in ["stop", "off", "clear"]:
-		color = Color8(int(rgb[0]), int(rgb[1]), int(rgb[2]))
-	for actor: Actor in actor_list(str(step.get("target", ""))):
-		actor.visual.modulate = color
+	var target := str(step.get("target", step.get("who", "player")))
+	var selected := actor_list(target)
+	# Older authored pulse cues use a swapped separator in the flower name.
+	# Prefer exact names so projects can still define such names themselves.
+	if selected.is_empty() and target.begins_with("flower1_fairy1_"):
+		selected = actor_list(target.replace("flower1_fairy1_", "flower_fairy1_"))
+	for actor: Actor in selected:
+		var persist := on(step.get("persist", false))
+		actor.set_entity_fx(step, persist)
+		if persist and actor != player and startup_phase == 2:
+			actor.authored["_port_persist"] = true
+			_track_prop(actor, false)
 
 func music_play(step: Dictionary) -> void:
 	var requested := str(step.get("music", ""))
