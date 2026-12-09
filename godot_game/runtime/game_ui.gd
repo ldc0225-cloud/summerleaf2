@@ -12,6 +12,14 @@ var yes := Button.new()
 var no := Button.new()
 var options := PanelContainer.new()
 var smooth_btn := CheckButton.new()
+var options_music: Button
+var options_display: Button
+var options_restart: Button
+var restart_panel := PanelContainer.new()
+var restart_yes: Button
+var restart_no: Button
+const DISPLAY_MODES := ["fit", "smooth", "integer"]
+const DISPLAY_MODE_LABELS := ["화면: 일반", "화면: 부드럽게", "화면: 정수배"]
 var record_button: Button
 var copy_log_button: Button
 var selector := PanelContainer.new()
@@ -19,8 +27,10 @@ var scene_picture := TextureRect.new()
 var skip: Button
 var tip := Label.new()
 var toast_timer: Timer
-var touch: Node2D
-var touch_enabled := false
+var field_hints: Array[Dictionary] = []
+var field_hint_layer := Node2D.new()
+var field_hint_sprites: Array[Sprite2D] = []
+var field_hint_frames: Dictionary = {}
 var ready_for_input := false
 var baseball_exit: Button
 var baseball_caption: Label
@@ -90,7 +100,7 @@ func setup(target: Node, font: Font) -> void:
 	add_child(selector)
 	selector.hide()
 	_setup_options()
-	_setup_touch()
+	_setup_field_hints()
 	_setup_fishing()
 	lotus_exit = _button("징검다리 그만두기")
 	lotus_exit.position = Vector2(8, 8)
@@ -352,17 +362,35 @@ func _setup_dialog() -> void:
 
 func _setup_options() -> void:
 	options.z_index = 20
-	options.position = Vector2(63, 51)
-	options.custom_minimum_size = Vector2(194, 121)
+	options.position = Vector2(63, 12)
+	options.custom_minimum_size = Vector2(194, 0)
 	_panel(options, Color("#182a41fa"))
 	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 2)
 	options.add_child(stack)
 	var title_label := Label.new()
 	title_label.text = "설정"
+	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(title_label)
+	options_music = _button("음악 끄기")
+	options_music.pressed.connect(func() -> void:
+		game.set_music_enabled(not bool(game.save_data.get("music_enabled", true)))
+		_refresh_options()
+	)
+	stack.add_child(options_music)
+	options_display = _button(DISPLAY_MODE_LABELS[0])
+	options_display.pressed.connect(func() -> void:
+		var next := (DISPLAY_MODES.find(_options_display_mode()) + 1) % DISPLAY_MODES.size()
+		game.set_display_present_mode(DISPLAY_MODES[next])
+		_refresh_options()
+	)
+	stack.add_child(options_display)
 	smooth_btn.text = "부드럽게 표현"
 	smooth_btn.focus_mode = Control.FOCUS_NONE
-	smooth_btn.toggled.connect(func(on: bool) -> void: game.set_display_smooth(on))
+	smooth_btn.toggled.connect(func(on: bool) -> void:
+		game.set_display_present_mode("smooth" if on else "fit")
+		_refresh_options()
+	)
 	stack.add_child(smooth_btn)
 	record_button = _button("성능 기록 시작")
 	record_button.pressed.connect(func() -> void: game.toggle_recording())
@@ -371,6 +399,9 @@ func _setup_options() -> void:
 	copy_log_button.pressed.connect(func() -> void: game.copy_performance_log())
 	copy_log_button.disabled = true
 	stack.add_child(copy_log_button)
+	options_restart = _button("처음부터 다시 시작")
+	options_restart.pressed.connect(_ask_restart)
+	stack.add_child(options_restart)
 	var back := _button("게임으로 돌아가기")
 	back.pressed.connect(toggle_options)
 	stack.add_child(back)
@@ -384,34 +415,95 @@ func _setup_options() -> void:
 	stack.add_child(quit_button)
 	add_child(options)
 	options.hide()
+	restart_panel.z_index = 21
+	restart_panel.position = Vector2(30, 79)
+	restart_panel.custom_minimum_size = Vector2(260, 0)
+	_panel(restart_panel, Color("#182a41fa"))
+	var confirm := VBoxContainer.new()
+	restart_panel.add_child(confirm)
+	var warning := Label.new()
+	warning.text = "처음부터 다시 시작할까요?\n현재 이야기 진행은 초기화돼요."
+	warning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	confirm.add_child(warning)
+	var choices := HBoxContainer.new()
+	choices.alignment = BoxContainer.ALIGNMENT_CENTER
+	confirm.add_child(choices)
+	restart_no = _button("취소")
+	restart_no.pressed.connect(_cancel_restart)
+	choices.add_child(restart_no)
+	restart_yes = _button("처음부터 시작")
+	restart_yes.pressed.connect(_confirm_restart)
+	choices.add_child(restart_yes)
+	add_child(restart_panel)
+	restart_panel.hide()
 
-func _setup_touch() -> void:
-	if not OS.has_feature("mobile"):
+func _options_display_mode() -> String:
+	var saved := str(game.save_data.get("display_present_mode", "smooth" if game.save_data.get("smooth", false) else "fit"))
+	return saved if saved in DISPLAY_MODES else "fit"
+
+func _refresh_options() -> void:
+	options_music.text = "음악 끄기" if bool(game.save_data.get("music_enabled", true)) else "음악 켜기"
+	var mode := _options_display_mode()
+	options_display.text = DISPLAY_MODE_LABELS[DISPLAY_MODES.find(mode)]
+	smooth_btn.set_pressed_no_signal(mode == "smooth")
+	options_restart.disabled = game.preview_mode
+
+func _ask_restart() -> void:
+	if not options.visible or options_restart.disabled:
 		return
-	touch = Node2D.new()
-	add_child(touch)
-	touch.z_index = 13
-	for spec: Array in [
-		["go_left", "◀", Vector2(6, 194)], ["go_right", "▶", Vector2(66, 194)],
-		["go_up", "▲", Vector2(36, 166)], ["go_down", "▼", Vector2(36, 210)],
-		["jump", "B", Vector2(247, 198)], ["confirm", "A", Vector2(282, 181)],
-	]:
-		var hit := TouchScreenButton.new()
-		hit.position = spec[2]
-		hit.action = spec[0]
-		var shape := RectangleShape2D.new()
-		shape.size = Vector2(29, 27)
-		hit.shape = shape
-		touch.add_child(hit)
-		var label := Label.new()
-		label.text = spec[1]
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.size = Vector2(29, 27)
-		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		label.modulate = Color(1, 1, 1, 0.78)
-		hit.add_child(label)
-	touch_enabled = true
+	options.hide()
+	restart_panel.show()
+	game.paused = true
+
+func _cancel_restart() -> void:
+	restart_panel.hide()
+	options.show()
+	game.paused = true
+
+func _confirm_restart() -> void:
+	if not restart_panel.visible or game.preview_mode:
+		return
+	restart_panel.hide()
+	game.paused = false
+	if not game.restart_story():
+		options.show()
+		game.paused = true
+		notify("다시 시작할 수 없어요. 기존 진행은 유지됐어요.")
+
+func _setup_field_hints() -> void:
+	field_hint_layer.z_index = 9
+	add_child(field_hint_layer)
+	for _i in 6:
+		var sprite := Sprite2D.new()
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		field_hint_layer.add_child(sprite)
+		sprite.hide()
+		field_hint_sprites.append(sprite)
+
+func set_field_hints(hints: Array[Dictionary]) -> void:
+	field_hints = hints
+	var tick := int(Time.get_ticks_msec() / 110.0)
+	for i in field_hint_sprites.size():
+		var sprite := field_hint_sprites[i]
+		if i >= hints.size():
+			sprite.hide()
+			continue
+		var row := hints[i]
+		var name := str(row["set"]).strip_edges()
+		if name.is_empty():
+			name = "pushbutton01"
+		if not field_hint_frames.has(name):
+			var frames: Array = game.data.frames_in("images/ui/" + name)
+			if frames.is_empty():
+				frames = game.data.frames_in("images/ui/pushbutton01")
+			field_hint_frames[name] = frames
+		var list: Array = field_hint_frames[name]
+		if list.is_empty():
+			sprite.hide()
+		else:
+			sprite.texture = list[posmod(tick, list.size())]
+			sprite.position = (row["at"] as Vector2).round()
+			sprite.show()
 
 func map_changed() -> void:
 	if ready_for_input:
@@ -421,11 +513,14 @@ func map_changed() -> void:
 				_remove_overlay(str(id), 0.0)
 
 func toggle_options() -> void:
+	if restart_panel.visible:
+		_cancel_restart()
+		return
 	if not options.visible and (game.startup_phase == 15 or (game.startup_phase == 2 and game.vm.active())):
 		return
 	options.visible = not options.visible
 	game.paused = options.visible
-	smooth_btn.set_pressed_no_signal(bool(game.save_data.get("smooth", false)))
+	_refresh_options()
 	if not options.visible and game.startup_phase == 2:
 		game.write_save()
 
@@ -584,5 +679,3 @@ func render_state() -> void:
 	elif game.startup_phase == 15:
 		options_button.visible = false
 	skip.visible = game.vm.can_skip() and not dialog.visible and not options.visible
-	if touch_enabled:
-		touch.visible = game.startup_phase == 2 and not game.vm.active() and not options.visible and not game.field_activity_active()

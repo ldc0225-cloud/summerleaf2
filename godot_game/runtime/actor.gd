@@ -41,6 +41,10 @@ var zoom_persist := false
 var projection_skew := 0.0
 var projection_tilt := 1.0
 var ground_jump := 0.0
+var event_hop_elapsed := 0.0
+var event_hop_duration := 0.0
+var event_hop_height := 0.0
+var event_hop_loop := false
 var previous := Vector2.ZERO
 
 func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefCounted, prop: bool, shade: Texture2D) -> void:
@@ -175,7 +179,24 @@ func end_event_zoom(ok: bool) -> void:
 		zoom_persist = false
 		_update_sprite_basis()
 
+func event_hop(duration: float, height: float, repeat: bool) -> void:
+	event_hop_elapsed = 0.0
+	event_hop_duration = maxf(0.1, duration)
+	event_hop_height = maxf(0.0, height)
+	event_hop_loop = repeat
+
+func cancel_event_hop() -> void:
+	if event_hop_duration > 0.0:
+		ground_jump = 0.0
+	event_hop_duration = 0.0
+
 func update_actor(dt: float) -> void:
+	if event_hop_duration > 0.0:
+		event_hop_elapsed += dt
+		if event_hop_elapsed >= event_hop_duration and not event_hop_loop:
+			cancel_event_hop()
+		else:
+			ground_jump = sin(PI * fposmod(event_hop_elapsed, event_hop_duration) / event_hop_duration) * event_hop_height
 	if zoom_duration > 0.0:
 		zoom_elapsed = minf(zoom_elapsed + dt, zoom_duration)
 		event_zoom = lerpf(event_zoom_origin, event_zoom_target, zoom_elapsed / zoom_duration)

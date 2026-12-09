@@ -134,11 +134,15 @@ func run() -> void:
 		quit(1)
 		return
 	step(182)
-	need(race.session.state == Session.State.RACING and race.left.visible and not race.left.disabled, "countdown unlocks lane controls")
+	need(race.session.state == Session.State.RACING, "countdown unlocks lane controls")
 	pad(JOY_BUTTON_DPAD_LEFT)
 	need(race.session.riders[0].lane_target == -1, "controller selects left lane")
-	race.right.pressed.emit()
-	need(race.session.riders[0].lane_target == 0, "screen button selects adjacent lane")
+	var tap := InputEventMouseButton.new()
+	tap.position = Vector2(250, 181)
+	tap.pressed = true
+	tap.button_index = MOUSE_BUTTON_LEFT
+	game._unhandled_input(tap)
+	need(race.session.riders[0].lane_target == 0, "tapping right-hand lane selects adjacent lane")
 	pad(JOY_BUTTON_START)
 	var time := race.session.elapsed
 	step(20)

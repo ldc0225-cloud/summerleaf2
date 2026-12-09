@@ -754,20 +754,20 @@ func tick(dt: float) -> void:
 func caption() -> String:
 	match state:
 		State.MENU: return ""
-		State.INTRO: return "야구 경기장 · A로 시작"
+		State.INTRO: return "야구 경기장 · 터치해서 시작"
 		State.TURN_FADE: return _turn_label() + " 차례!"
 		State.AIM: return "%s %d/%d · 방향 맞추기" % [_turn_label(), (second_carries.size() if batting_second else carries.size()) + 1, _swings()]
 		State.POWER: return "파워를 맞춰 누르기"
 		State.CONFIRM, State.PAUSE: return _turn_label() + (" · 초강력 타격!" if plan.get("kind") == S.POWER else " · 스윙!")
 		State.CATCH: return "공을 잡았어요!"
-		State.DEMO_END: return "결과 · A로 계속"
+		State.DEMO_END: return "결과 · 터치해서 계속"
 		State.NPC_SUMMARY: return "%s %d/%d · %dm" % [str(rules.field.get("npc_name", "NPC")), story_reveal + 1,
 			_swings(), Rules.nearest_even(second_carries[story_reveal] / maxf(0.1, rules.num("px_per_meter", 7.2)))]
 		State.RESULT:
 			var outcome := "파울" if last["is_foul"] else "홈런!" if last["is_home_run"] else "%dm" % roundi(float(last["meters"]))
 			return outcome + (" · " + last["label"] if not str(last["label"]).is_empty() else "") + (" · " + round_message if not round_message.is_empty() else "")
-		State.RECORD: return "기록 %dm · 홈런 %d · A로 계속" % [Rules.nearest_even(rules.top_three_meters(carries)), homers]
-		State.MATCH_END: return "경기 종료 · A로 계속"
+		State.RECORD: return "기록 %dm · 홈런 %d · 터치해서 계속" % [Rules.nearest_even(rules.top_three_meters(carries)), homers]
+		State.MATCH_END: return "경기 종료 · 터치해서 계속"
 	return ""
 
 func scoreboard() -> String:

@@ -35,8 +35,6 @@ var board := PanelContainer.new()
 var heading := Label.new()
 var rows: Array[Button] = []
 var banner := Label.new()
-var left: Button
-var right: Button
 var stop: Button
 var closing := false
 var stored := false
@@ -129,8 +127,6 @@ func _build_ui() -> void:
 	banner.add_theme_constant_override("outline_size", 4)
 	banner.add_theme_color_override("font_outline_color", Color("#20233a"))
 	add_child(banner)
-	left = _on_screen_button("◀", Vector2(104, 205), func() -> void: steer(-1))
-	right = _on_screen_button("▶", Vector2(174, 205), func() -> void: steer(1))
 	stop = _on_screen_button("옵션", Vector2(8, 8), func() -> void: _open_options(true))
 
 func _on_screen_button(label: String, at: Vector2, action: Callable) -> Button:
@@ -232,8 +228,6 @@ func _sync_menu() -> void:
 	board.visible = page != Page.RUN and not closing
 	var running := page == Page.RUN and not closing
 	banner.visible = running
-	left.visible = running
-	right.visible = running
 	stop.visible = running
 	for i in rows.size():
 		var item := rows[i]
@@ -429,15 +423,15 @@ func _update_banner() -> void:
 			text = "%d / %d 바퀴    %d:%05.2f" % [session.riders[0].lap + 1, session.laps, floori(seconds / 60.0), fposmod(seconds, 60.0)]
 			if versus:
 				text += "    %d등" % session.place(0)
+			if seconds < 4.0:
+				text += "\n왼쪽·오른쪽 코스를 터치해요"
 			if session.extras != null and session.extras.message_time > 0.0:
 				text += "\n" + session.extras.message
 		_:
 			text = _result_text()
 	if banner.text != text:
 		banner.text = text
-	var can_steer := session.state == Session.State.RACING
-	left.disabled = not can_steer
-	right.disabled = not can_steer
+
 
 func steer(direction: int) -> void:
 	if page == Page.RUN and session != null and not closing:
@@ -453,6 +447,9 @@ func input_event(event: InputEvent) -> void:
 			steer(-1)
 		elif event.is_action_pressed("go_right", false):
 			steer(1)
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			if absf(event.position.x - 160.0) > 14.0:
+				steer(-1 if event.position.x < 160.0 else 1)
 	elif event.is_action_pressed("confirm", false):
 		choose(selection)
 	elif page != Page.RECORDS and not entries.is_empty():

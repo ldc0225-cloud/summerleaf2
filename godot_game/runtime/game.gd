@@ -5,6 +5,8 @@ const Actor := preload("res://runtime/actor.gd")
 const Events := preload("res://runtime/events.gd")
 const Ui := preload("res://runtime/game_ui.gd")
 const Perf := preload("res://runtime/perf_log.gd")
+const CloudShadows := preload("res://runtime/cloud_shadows.gd")
+const FieldRoute := preload("res://runtime/field_route.gd")
 const Racing := preload("res://runtime/racing.gd")
 const Baseball := preload("res://runtime/baseball.gd")
 const BaseballRules := preload("res://runtime/baseball_rules.gd")
@@ -31,10 +33,7 @@ var output := TextureRect.new()
 var world := Node2D.new()
 var props := Node2D.new()
 var bg := Sprite2D.new()
-var clouds := Node2D.new()
-var cloud_sprites: Array[Sprite2D] = []
-var cloud_phase := 0.0
-var cloud_active := false
+var clouds := CloudShadows.new()
 var music := AudioStreamPlayer.new()
 var music_key := ""
 var music_loop := false
@@ -74,6 +73,7 @@ var saved_disk: Dictionary = {}
 var intro_followers: Array = []
 var save_path := SAVE
 var save_revision := 0
+var restarting_story := false
 var startup_phase := 0
 var camera_pos := Vector2.ZERO
 var camera_target := ""
@@ -92,9 +92,11 @@ var effect_seconds := 0.0
 var last_skew := INF
 var last_tilt := INF
 var walk_target: Variant = null
-var jump_clock := -1.0
-var jump_start := Vector2.ZERO
-var jump_end := Vector2.ZERO
+var walk_route: FieldRoute
+var walk_points := PackedVector2Array()
+var walk_index := 0
+var route_wait := 0.0
+var replan_count := 0
 var last_dir := Vector2.RIGHT
 var auto_timer := 0.0
 var auto_seen: Dictionary = {}
@@ -187,12 +189,7 @@ func _make_graphics() -> void:
 	world.add_child(props)
 	clouds.z_index = 1000
 	world.add_child(clouds)
-	for i in 3:
-		var cloud := Sprite2D.new()
-		cloud.texture = data.texture("images/fx/cloud%d.png" % (i + 1))
-		cloud.modulate.a = 0.24
-		clouds.add_child(cloud)
-		cloud_sprites.append(cloud)
+	clouds.setup(data)
 	output.texture = view.get_texture()
 	output.position = Vector2.ZERO
 	output.size = Vector2(HUD_SIZE)
@@ -279,8 +276,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	blocked_zones.clear()
 	prior_zones.clear()
 	carried = null
-	walk_target = null
-	jump_clock = -1.0
+	_clear_walk_route()
 	map_id = id
 	world_map = spec
 	for zone: Dictionary in spec.get("event_zones", []):
@@ -321,8 +317,10 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	tilt_goal = 0.76 if field.get("tilt_on", false) else 1.0
 	shear = shear_goal
 	tilt = tilt_goal
-	cloud_active = false
-	clouds.hide()
+	clouds.clear()
+	var effects: Variant = field.get("screen_fx", {})
+	if effects is Dictionary and effects.get("cloud") is Dictionary:
+		clouds.configure(effects["cloud"])
 	var track := str(field.get("music", ""))
 	if startup_phase == 2 and not track.is_empty():
 		music_play({"music": track, "loop": field.get("music_loop", true), "volume": field.get("music_volume", 0.8)})
@@ -616,7 +614,12 @@ func animation_step(step: Dictionary) -> void:
 			return
 	for actor: Actor in actor_list(str(step.get("target", "player"))):
 		actor.forced_anim = str(step.get("anim", step.get("action", "idle")))
-		actor.forced_time = maxf(0.12, float(step.get("val", 0.5)))
+		var duration := maxf(0.12, float(step.get("val", 0.5)))
+		actor.forced_time = duration
+		if actor.forced_anim in ["jump", "hop"]:
+			actor.event_hop(duration, float(step.get("height", 50.0)), on(step.get("loop", false)))
+		else:
+			actor.cancel_event_hop()
 		actor.set_dir(str(step.get("dir", "")))
 
 func _walkable(at: Vector2, cross_actor := true) -> bool:
@@ -644,89 +647,225 @@ func _walk_delta(delta: Vector2) -> void:
 	var y := player.position + Vector2(0, delta.y)
 	if delta.y != 0.0 and _walkable(y): player.position.y = y.y
 
-func _try_jump() -> void:
-	if jump_clock >= 0.0:
-		return
-	jump_start = player.position
-	jump_end = jump_start
-	for distance in range(30, 3, -2):
-		var target := jump_start + last_dir.normalized() * distance
-		if _walkable(target):
-			jump_end = target
-			break
-	jump_clock = 0.0
+func _clear_walk_route() -> void:
 	walk_target = null
+	walk_route = null
+	walk_points.clear()
+	walk_index = 0
+	route_wait = 0.0
+	replan_count = 0
+
+func _set_walk_target(at: Vector2, retry := false) -> void:
+	if not retry:
+		_clear_walk_route()
+	else:
+		walk_points.clear()
+		walk_index = 0
+	walk_route = FieldRoute.new()
+	walk_route.setup(player.position, at, _walkable)
+	walk_target = walk_route.goal if not walk_route.done or walk_route.found else null
+	if walk_target == null:
+		_clear_walk_route()
+
+func _follow_walk_route(dt: float) -> void:
+	if walk_target == null:
+		return
+	if walk_route != null:
+		walk_route.tick()
+		if not walk_route.done:
+			return
+		if not walk_route.found:
+			_clear_walk_route()
+			return
+		walk_points = walk_route.waypoints
+		walk_route = null
+	if walk_index >= walk_points.size():
+		_clear_walk_route()
+		return
+	var remaining := 96.0 * dt
+	while remaining > 0.0001 and walk_index < walk_points.size():
+		var waypoint := walk_points[walk_index]
+		var offset := waypoint - player.position
+		var dist := offset.length()
+		if dist < 0.05:
+			walk_index += 1
+			continue
+		var target := player.position.move_toward(waypoint, remaining)
+		if not FieldRoute.is_clear(player.position, target, _walkable):
+			route_wait += dt
+			if route_wait >= 0.35:
+				if replan_count >= 4:
+					_clear_walk_route()
+				else:
+					replan_count += 1
+					route_wait = 0.0
+					_set_walk_target(walk_target, true)
+			return
+		route_wait = 0.0
+		last_dir = offset / dist
+		remaining -= minf(remaining, dist)
+		player.position = target
+		if dist <= 96.0 * dt and player.position.distance_to(waypoint) < 0.05:
+			walk_index += 1
+	if walk_index >= walk_points.size():
+		_clear_walk_route()
 
 func _field_move(dt: float) -> void:
-	if jump_clock >= 0.0:
-		jump_clock += dt
-		var alpha := clampf(jump_clock / 0.48, 0.0, 1.0)
-		player.ground_jump = 32.0 * sin(alpha * PI)
-		player.position = jump_start.lerp(jump_end, alpha)
-		if alpha >= 1.0:
-			jump_clock = -1.0
-			player.ground_jump = 0.0
-		return
 	var axis := Input.get_vector("go_left", "go_right", "go_up", "go_down")
 	if axis.length_squared() > 0.01:
-		walk_target = null
-	elif walk_target is Vector2:
-		var off := (walk_target as Vector2) - player.position
-		if off.length() <= 3.0:
-			walk_target = null
-		else:
-			axis = off.normalized()
-	if axis.length_squared() > 0.01:
+		_clear_walk_route()
 		last_dir = axis.normalized()
 		_walk_delta(axis * 96.0 * dt)
+	else:
+		_follow_walk_route(dt)
 
 func _zone_ok(zone: Dictionary) -> bool:
-	var filters: Dictionary = zone.get("conditions", {})
+	var filters: Variant = zone.get("conditions", {})
+	if not filters is Dictionary:
+		return true
+	var mp: Variant = filters.get("mainprogress")
+	if mp != null and str(mp) != "" and str(lookup("mainprogress", "")) != str(mp):
+		return false
+	var expr := str(filters.get("when", ""))
+	if expr.is_empty():
+		expr = str(filters.get("condition", ""))
+	if expr.is_empty():
+		expr = str(filters.get("expr", ""))
+	if not expr.is_empty() and not vm.test_condition(expr):
+		return false
 	for key in filters:
-		if key in ["when", "condition", "expr"]:
-			if not vm.test_condition(filters[key]): return false
-		elif key == "min_laugh_point":
-			if int(lookup("laugh_point", 0)) < int(filters[key]): return false
+		if key in ["mainprogress", "when", "condition", "expr"]:
+			continue
+		if key == "min_laugh_point":
+			if int(lookup("laugh_point", 0)) < int(filters[key]):
+				return false
 		elif not vm.equal_values(lookup(str(key), 0 if str(key).begins_with("progress_") else null), filters[key]):
 			return false
 	return true
 
 func _zone_rect(zone: Dictionary) -> Rect2:
 	var raw: Array = zone.get("rect", [])
-	return Rect2(raw[0], raw[1], raw[2], raw[3]) if raw.size() == 4 else Rect2()
+	return Rect2(raw[0], raw[1], raw[2], raw[3]).abs() if raw.size() == 4 else Rect2()
 
-func _trigger_in_range(confirm: bool) -> bool:
-	for zone: Dictionary in world_map.get("event_zones", []):
-		var id := str(zone.get("event_id", ""))
-		var trigger := str(zone.get("trigger", "contact_confirm"))
-		var inside := _zone_rect(zone).has_point(player.position)
-		var entered: bool = inside and not prior_zones.get(id, false)
-		if not confirm:
-			prior_zones[id] = inside
-		if inside and _zone_ok(zone) and ((confirm and trigger in ["contact_confirm", "confirm"]) or (not confirm and entered and trigger in ["contact_player", "contact", "auto"])):
-			if vm.start(id):
-				return true
+func _zone_contains(rect: Rect2, at: Vector2) -> bool:
+	return rect.has_area() and at.x >= rect.position.x and at.x <= rect.end.x and at.y >= rect.position.y and at.y <= rect.end.y
+
+func _valid_event(id: String) -> bool:
+	return not id.is_empty() and not data.event(id).is_empty()
+
+func _start_field_interaction(id: String) -> bool:
+	if vm.start(id):
+		_clear_walk_route()
+		ui.set_field_hints([])
+		return true
 	return false
 
-func _interact_actor() -> bool:
-	var choices: Array[Dictionary] = []
-	for actor: Actor in actor_nodes:
-		if actor == player or not actor.visible:
+func _trigger_in_range(confirm: bool, pointer: Variant = null) -> bool:
+	var zones: Array = world_map.get("event_zones", [])
+	var now_inside: Dictionary = {}
+	for i in zones.size():
+		if zones[i] is Dictionary and _zone_contains(_zone_rect(zones[i]), player.position):
+			now_inside[i] = true
+	if not confirm:
+		var previous := prior_zones
+		prior_zones = now_inside
+		for i in now_inside:
+			var zone: Dictionary = zones[i]
+			var trigger := str(zone.get("trigger", "contact")).strip_edges()
+			if not previous.has(i) and trigger in ["contact_player", "contact", "auto"] and _zone_ok(zone):
+				if _start_field_interaction(str(zone.get("event_id", ""))):
+					return true
+		return false
+	for i in now_inside:
+		var zone: Dictionary = zones[i]
+		var trigger := str(zone.get("trigger", "contact")).strip_edges()
+		if trigger not in ["contact_confirm", "confirm", "press_z"] or not _zone_ok(zone):
 			continue
-		var interact: Dictionary = actor.authored.get("interact", {}) if actor.authored.get("interact", {}) is Dictionary else {}
-		if not interact.get("enabled", false):
+		if pointer is Vector2 and not _zone_contains(_zone_rect(zone), pointer):
 			continue
-		var distance := player.position.distance_to(actor.position + Legacy.vec(interact.get("offset")))
-		if distance > float(interact.get("range", 16 if actor.is_prop else 48)):
-			continue
-		for binding: Dictionary in interact.get("bindings", []):
-			if vm.test_condition(binding.get("condition", "")):
-				choices.append({"event": str(binding.get("event_id", "")), "score": float(binding.get("priority", 0)) * 1000.0 - distance})
-	choices.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["score"] > b["score"])
-	for option: Dictionary in choices:
-		if vm.start(option["event"]):
+		if _start_field_interaction(str(zone.get("event_id", ""))):
 			return true
 	return false
+
+func _actor_interactions(icon_only := false) -> Array[Dictionary]:
+	var choices: Array[Dictionary] = []
+	for actor: Actor in actor_nodes:
+		if actor == player or actor == carried or not actor.visible:
+			continue
+		var interact: Variant = actor.authored.get("interact", {})
+		if not interact is Dictionary or not on(interact.get("enabled", false)) or (icon_only and not on(interact.get("prompt_enabled", true))):
+			continue
+		var offset := Legacy.vec(interact.get("offset"), Vector2(float(interact.get("offset_x", 0.0)), float(interact.get("offset_y", 0.0))))
+		var distance := player.position.distance_to(actor.position + offset)
+		if distance > float(interact.get("range", 16 if actor.is_prop else 48)):
+			continue
+		for binding in interact.get("bindings", []):
+			if not binding is Dictionary:
+				continue
+			var id := str(binding.get("event_id", "")).strip_edges()
+			if _valid_event(id) and vm.test_condition(binding.get("condition", "")):
+				var anchor := actor.position + Vector2(float(interact.get("prompt_offset_x", 0.0)), float(interact.get("prompt_offset_y", -28.0)))
+				choices.append({"event": id, "score": float(binding.get("priority", 0)) * 1000.0 - distance,
+					"actor": actor, "anchor": anchor, "set": str(interact.get("prompt_set", "pushbutton01"))})
+	choices.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["score"] > b["score"])
+	return choices
+
+func _interact_actor(pointer: Variant = null) -> bool:
+	for option in _actor_interactions():
+		var actor: Actor = option["actor"]
+		if pointer is Vector2:
+			var tex := actor.visual.texture
+			var dim := (tex.get_size() if tex != null else Vector2(20, 24)) * actor.base_zoom
+			var foot := actor.position - Vector2(0.0, actor.height_offset)
+			if not Rect2(foot - Vector2(dim.x * 0.5, dim.y), dim).grow(4.0).has_point(pointer):
+				continue
+		if _start_field_interaction(option["event"]):
+			return true
+	return false
+
+func _world_to_hud(at: Vector2) -> Vector2:
+	return (world.transform * at) * Vector2(HUD_SIZE) / Vector2(view.size)
+
+func _sync_field_hints() -> void:
+	var hints: Array[Dictionary] = []
+	if startup_phase == 2 and not paused and not vm.active() and not field_activity_active() and player.visible:
+		for zone: Dictionary in world_map.get("event_zones", []):
+			if hints.size() == 6:
+				break
+			if str(zone.get("trigger", "")) not in ["contact_confirm", "confirm"]:
+				continue
+			var rect := _zone_rect(zone)
+			var id := str(zone.get("event_id", "")).strip_edges()
+			if _zone_contains(rect, player.position) and _zone_ok(zone) and _valid_event(id):
+				hints.append({"event": id, "at": _world_to_hud(rect.get_center() + Vector2(0, -6)), "set": "pushbutton01"})
+		if hints.size() < 6:
+			var shown: Dictionary = {}
+			for choice in _actor_interactions(true):
+				if hints.size() == 6:
+					break
+				if shown.has(choice["actor"]):
+					continue
+				shown[choice["actor"]] = true
+				hints.append({"event": choice["event"], "at": _world_to_hud(choice["anchor"]), "set": choice["set"]})
+	ui.set_field_hints(hints)
+
+func tap_field(at: Vector2) -> void:
+	if paused or vm.active() or startup_phase != 2 or field_activity_active():
+		return
+	var point := screen_to_world(at)
+	if _trigger_in_range(true, point):
+		return
+	# The icon extends beyond its anchor, but never bypasses live conditions.
+	for hint in ui.field_hints:
+		if Rect2(hint["at"] - Vector2(13, 13), Vector2(26, 26)).has_point(at):
+			_sync_field_hints()
+			for candidate in ui.field_hints:
+				if candidate["event"] == hint["event"] and Rect2(candidate["at"] - Vector2(13, 13), Vector2(26, 26)).has_point(at):
+					if _start_field_interaction(candidate["event"]):
+						return
+			break
+	if not _interact_actor(point):
+		_set_walk_target(point)
 
 func _auto_event() -> void:
 	if startup_phase != 2 or preview_mode:
@@ -803,8 +942,7 @@ func field_activity_active() -> bool:
 
 func _suspend_activity_field() -> void:
 	options_button.hide()
-	walk_target = null
-	jump_clock = -1.0
+	_clear_walk_route()
 	player.ground_jump = 0.0
 	player.clear_motion()
 	hidden_party.clear()
@@ -1275,15 +1413,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("confirm", false):
 		action()
-	elif event.is_action_pressed("jump", false) and not vm.active() and startup_phase == 2 and not paused:
-		_try_jump()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if vm.active():
-			vm.confirm()
-		elif startup_phase == 2 and not paused:
-			var pos := screen_to_world(event.position)
-			if _walkable(pos):
-				walk_target = pos
+			if vm.prompt != "choice":
+				vm.confirm()
+		else:
+			tap_field(event.position)
 
 func _physics_process(dt: float) -> void:
 	var t0 := Time.get_ticks_usec() if perf.active else 0
@@ -1339,6 +1474,7 @@ func _physics_process(dt: float) -> void:
 				save_timer = 0.0
 				write_save()
 		_update_camera(dt)
+	_sync_field_hints()
 	ui.render_state()
 	if t0 > 0 and not paused:
 		perf.add_physics(float(Time.get_ticks_usec() - t0) / 1000.0)
@@ -1434,11 +1570,14 @@ func _update_camera(dt: float) -> void:
 			zoom_seconds = 0.0
 	shear = shear_goal if effect_seconds <= 0.0 else move_toward(shear, shear_goal, 32.0 * dt / effect_seconds)
 	tilt = tilt_goal if effect_seconds <= 0.0 else move_toward(tilt, tilt_goal, dt / effect_seconds)
-	if cloud_active:
-		cloud_phase += 12.0 * dt
-		for i in cloud_sprites.size():
-			cloud_sprites[i].position = camera_pos + Vector2(fposmod(cloud_phase + i * 123.0, 390.0) - 195.0, fposmod(cloud_phase * 0.65 + i * 64.0, 290.0) - 145.0)
 	_project_world()
+	if clouds.enabled and is_instance_valid(bg) and bg.texture != null and view.render_target_update_mode != SubViewport.UPDATE_DISABLED:
+		var corners := [screen_to_world(Vector2.ZERO), screen_to_world(Vector2(HUD_SIZE.x, 0)),
+			screen_to_world(Vector2(0, HUD_SIZE.y)), screen_to_world(Vector2(HUD_SIZE))]
+		var visible := Rect2(corners[0], Vector2.ZERO)
+		for point: Vector2 in corners:
+			visible = visible.expand(point)
+		clouds.tick(dt, visible, bg.texture.get_size())
 
 func _project_world() -> void:
 	# At field zoom, 320×240 at render scale 1 matches 640×480 at zoom 2.
@@ -1540,10 +1679,18 @@ func _load_save() -> void:
 		if old is Dictionary:
 			saved_disk = old
 			save_data.merge(old, true)
-	set_display_smooth(bool(save_data.get("smooth", false)))
+	var prefs_file := save_path + ".prefs"
+	if not preview_mode and FileAccess.file_exists(prefs_file):
+		var prefs: Variant = JSON.parse_string(FileAccess.get_file_as_string(prefs_file))
+		if prefs is Dictionary:
+			for key in PREFERENCE_KEYS:
+				if prefs.has(key) and (not save_data.has(key) or key in ["display_present_mode", "music_enabled"]):
+					save_data[key] = prefs[key]
+	_apply_display_present_mode(str(save_data.get("display_present_mode", "smooth" if bool(save_data.get("smooth", false)) else "fit")))
+	music.stream_paused = not bool(save_data.get("music_enabled", true))
 
 func write_save() -> bool:
-	if player == null or startup_phase != 2 or preview_mode or field_activity_active():
+	if restarting_story or player == null or startup_phase != 2 or preview_mode or field_activity_active():
 		return false
 	if map_id == "bg_baseball1":
 		var stadium: Dictionary = world_map.get("baseball", {})
@@ -1615,9 +1762,55 @@ func line_text(text: String) -> String:
 	var display_name := str(character.get("name", "여름이"))
 	return text.replace("\"player\"", display_name).replace("{player_call}", display_name)
 
+const PREFERENCE_KEYS := ["display_present_mode", "music_enabled", "racing_minimap_enabled",
+	"racing_mode7_quality", "baseball_records", "racing_records"]
+
+func _save_preferences() -> bool:
+	if preview_mode:
+		return true
+	var prefs: Dictionary = {}
+	for key in PREFERENCE_KEYS:
+		if save_data.has(key):
+			prefs[key] = save_data[key]
+	var path := save_path + ".prefs"
+	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(JSON.stringify(prefs))
+	file.close()
+	return DirAccess.rename_absolute(ProjectSettings.globalize_path(path + ".tmp"), ProjectSettings.globalize_path(path)) == OK
+
+func _apply_display_present_mode(mode: String) -> void:
+	var current := mode if mode in ["fit", "smooth", "integer"] else "fit"
+	save_data["display_present_mode"] = current
+	save_data["smooth"] = current == "smooth"
+	output.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if current == "smooth" else CanvasItem.TEXTURE_FILTER_NEAREST
+	get_window().content_scale_stretch = Window.CONTENT_SCALE_STRETCH_INTEGER if current == "integer" else Window.CONTENT_SCALE_STRETCH_FRACTIONAL
+
+func set_display_present_mode(mode: String) -> void:
+	_apply_display_present_mode(mode)
+	if not _save_preferences():
+		push_warning("Could not save screen option.")
+
 func set_display_smooth(smooth: bool) -> void:
-	output.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if smooth else CanvasItem.TEXTURE_FILTER_NEAREST
-	save_data["smooth"] = smooth
+	set_display_present_mode("smooth" if smooth else "fit")
+
+func set_music_enabled(enabled: bool) -> void:
+	save_data["music_enabled"] = enabled
+	music.stream_paused = not enabled
+	if not _save_preferences():
+		push_warning("Could not save music option.")
+
+func restart_story() -> bool:
+	# Called only by the application's explicit restart confirmation.
+	if preview_mode or restarting_story or not _save_preferences():
+		return false
+	if FileAccess.file_exists(save_path) and DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path)) != OK:
+		return false
+	restarting_story = true
+	paused = true
+	get_tree().call_deferred("reload_current_scene")
+	return true
 
 func on(value: Variant) -> bool:
 	if value is bool:
@@ -1635,12 +1828,12 @@ func overlay_active(id: String) -> bool: return ui.overlay_active(id)
 func picture(path: String) -> bool: return ui.picture(data.texture("images/screen/" + path))
 
 func screen_fx(step: Dictionary) -> bool:
-	var kind := str(step.get("kind", ""))
-	if kind != "cloud":
-		return false
-	cloud_active = on(step.get("on", true))
-	clouds.visible = cloud_active
-	return true
+	var kind := str(step.get("kind", "cloud")).strip_edges().to_lower()
+	if kind in ["cloud", "cloudshadow", "cloud_shadow", "cloud-shadow"]:
+		clouds.configure(step)
+		return true
+	# The old stadium event explicitly disables a screen-rain effect.
+	return kind == "rain" and not on(step.get("on", true))
 
 func entity_fx(step: Dictionary) -> void:
 	var rgb := str(step.get("color", "255,220,100")).split(",")
@@ -1666,6 +1859,7 @@ func music_play(step: Dictionary) -> void:
 	var fade := maxf(0.0, float(step.get("fade_in", 0.0)))
 	music.volume_db = -50.0 if fade > 0.0 else target_db
 	music.play()
+	music.stream_paused = not bool(save_data.get("music_enabled", true))
 	if fade > 0.0:
 		music_fx = create_tween()
 		music_fx.tween_property(music, "volume_db", target_db, fade)

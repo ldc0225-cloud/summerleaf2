@@ -138,7 +138,7 @@ func run() -> void:
 	await ticks(12)
 	if not key.is_empty(): Input.action_release(key)
 	need(game.player.position.distance_to(start) > 1.0, "input drives field movement")
-	game._try_jump()
+	game.animation_step({"target": "player", "anim": "jump", "height": 32.0, "val": 0.48})
 	await ticks(12)
 	need(game.player.ground_jump > 1.0, "jump animates height while retaining ground depth")
 	await ticks(30)
