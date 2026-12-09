@@ -925,7 +925,7 @@ CONFIG = {
     "progress_fishing_win": 0,
 
     # --- BGM (assets/musics) ---
-    # 곡 목록은 파일 하단 MUSIC_ASSETS. 이벤트 MUSIC_PLAY / SCREEN 의 music 필드 = 그 키.
+    # 곡 목록은 프로젝트의 music_assets.json (MUSIC_ASSETS). 이벤트 MUSIC_PLAY / SCREEN 의 music 필드 = 그 키.
     # 맵 기본 BGM: world_data[맵].field.music (같은 키). 이벤트 음악 persist=false 면 종료 시 이 곡으로 복귀.
     "MUSIC_DIR": "assets/musics",  # BGM 폴더. 값의 file 이 상대경로가 아니면 여기에 붙인다.
     # True면 MUSIC_ASSETS에 없는 파일도 파일명(확장자 제외)으로 재생. 등록 키가 우선.
@@ -2178,23 +2178,8 @@ CHAR_DERIVED_ANIM_SETS = {
 #   또는 {"file": "파일명.mp3", "title": "에디터·로그용 표시명"}
 # file 이 assets/ 로 시작하거나 절대경로면 그대로 쓰고, 아니면 MUSIC_DIR 아래.
 # ---------------------------------------------------------------------------
-MUSIC_ASSETS = {
-    "demo_bgm": {"file": "demo_bgm.mp3", "title": "데모 BGM"},
-    "cheongyo_01": {"file": "김희동 청요 01 내 맘에도 별이 내려.mp3", "title": "내 맘에도 별이 내려"},
-    "cheongyo_01_mr": {"file": "김희동 청요 01 내 맘에도 별이 내려 MR.mp3", "title": "내 맘에도 별이 내려 MR"},
-    "cheongyo_02": {"file": "김희동 청요 02 별빛 아이.mp3", "title": "별빛 아이"},
-    "cheongyo_02_mr": {"file": "김희동 청요 02 별빛 아이 MR.mp3", "title": "별빛 아이 MR"},
-    "cheongyo_03": {"file": "김희동 청요 03 우리들의 날은 아름다워.mp3", "title": "우리들의 날은 아름다워"},
-    "cheongyo_04": {"file": "김희동 청요 04 이 더운 날에.mp3", "title": "이 더운 날에"},
-    "cheongyo_05": {"file": "김희동 청요 05 민들레.mp3", "title": "민들레"},
-    "cheongyo_06": {"file": "김희동 청요 06 나무 곁에 내 마음.mp3", "title": "나무 곁에 내 마음"},
-    "cheongyo_07": {"file": "김희동 청요 07 꽃들.mp3", "title": "꽃들"},
-    "cheongyo_08": {"file": "김희동 청요 08 달님에게.mp3", "title": "달님에게"},
-    "cheongyo_08_mr": {"file": "김희동 청요 08 달님에게 MR.mp3", "title": "달님에게 MR"},
-    "cheongyo_09": {"file": "김희동 청요 09 모든 것은 이어져.mp3", "title": "모든 것은 이어져"},
-    "cheongyo_10": {"file": "김희동 청요 10 지키지 않은 것은 지켜지지 않는다.mp3", "title": "지키지 않은 것은 지켜지지 않는다"},
-    "cheongyo_22": {"file": "김희동 청요 22 축복송.mp3", "title": "축복송"},
-}
+with open(os.path.join(os.path.dirname(__file__), "music_assets.json"), encoding="utf-8-sig") as _music_file:
+    MUSIC_ASSETS = json.load(_music_file)
 
 
 def music_dir():

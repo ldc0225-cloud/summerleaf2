@@ -39,7 +39,7 @@ func boot(use_source := false) -> bool:
 	baseball_defaults = json("baseball_defaults.json")
 	racing_settings = json("racing_defaults.json")
 	manifest = json("asset_manifest.json") if FileAccess.file_exists(root.path_join("asset_manifest.json")) else {}
-	music_alias = json("music_alias.json") if FileAccess.file_exists(root.path_join("music_alias.json")) else {"cheongyo_08_mr": "김희동 청요 08 달님에게 MR.mp3"}
+	music_alias = _read_music_catalog()
 	return not maps.is_empty() and not events.is_empty() and not characters.is_empty()
 
 func racing_config(map_id: String) -> Dictionary:
@@ -232,11 +232,34 @@ func object_frames(spec: Dictionary) -> Array[Texture2D]:
 			result.append(tex)
 	return result
 
+func _read_music_catalog() -> Dictionary:
+	var catalog := json("music_assets.json")
+	if catalog.is_empty():
+		# Previously staged packs contain only ID -> filename pairs.
+		return json("music_alias.json")
+	var aliases := {}
+	for id in catalog:
+		var entry: Variant = catalog[id]
+		var name := ""
+		if entry is String:
+			name = entry.strip_edges()
+		elif entry is Dictionary:
+			for key in ["file", "path", "name"]:
+				if entry.get(key) != null and not str(entry[key]).strip_edges().is_empty():
+					name = str(entry[key]).strip_edges()
+					break
+		if not str(id).strip_edges().is_empty() and not name.is_empty():
+			aliases[str(id).strip_edges()] = name
+	return aliases
+
 func audio(key: String) -> AudioStream:
-	var name := str(music_alias.get(key, key))
+	var name := str(music_alias.get(key, key)).replace("\\", "/")
 	if not name.get_extension().to_lower() in ["mp3", "ogg", "wav"]:
 		name += ".mp3"
-	var path := asset("musics/" + name)
+	# Keep both catalog entries and bare filename cues inside shipped assets.
+	if name.is_absolute_path() or ".." in name.split("/"):
+		return null
+	var path := asset(name.trim_prefix("assets/") if name.begins_with("assets/") else "musics/" + name)
 	if ResourceLoader.exists(path, "AudioStream"):
 		return load(path)
 	if FileAccess.file_exists(path) and name.get_extension().to_lower() == "mp3":

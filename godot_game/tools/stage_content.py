@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import collections
 import json
 from pathlib import Path
@@ -11,16 +10,9 @@ import tempfile
 
 PROJECT = Path(__file__).resolve().parents[1]
 REPO = PROJECT.parent
-DATA_FILES = ("world_data.json", "object_defs.json", "char_defs.json", "events.json", "fishing_ponds.json", "bullfrog_defaults.json", "lotus_cross_defaults.json", "swing_defaults.json", "baseball_defaults.json", "racing_defaults.json")
+DATA_FILES = ("world_data.json", "object_defs.json", "char_defs.json", "events.json", "fishing_ponds.json", "bullfrog_defaults.json", "lotus_cross_defaults.json", "swing_defaults.json", "baseball_defaults.json", "racing_defaults.json", "music_assets.json")
 BASE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".ttf", ".otf", ".wav"}
 STAGE_MARKER = "asset_manifest.json"
-
-
-def music_aliases(repo: Path) -> dict[str, str]:
-    nodes = ast.parse((repo / "data.py").read_text(encoding="utf-8-sig")).body
-    collection = next(n for n in nodes if isinstance(n, ast.Assign) and
-                      any(isinstance(t, ast.Name) and t.id == "MUSIC_ASSETS" for t in n.targets))
-    return {key: entry["file"] for key, entry in ast.literal_eval(collection.value).items() if entry.get("file")}
 
 
 def stage(repo: Path, target: Path, music: bool) -> tuple[int, int]:
@@ -62,7 +54,6 @@ def stage(repo: Path, target: Path, music: bool) -> tuple[int, int]:
             shutil.copy2(source, dest)
             manifest[relative.parent.as_posix()].append(relative.name)
             total += source.stat().st_size
-        (incoming / "music_alias.json").write_text(json.dumps(music_aliases(repo), ensure_ascii=False), encoding="utf-8")
         (incoming / STAGE_MARKER).write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
         if target.exists():
             target.rename(temp_path / "previous")

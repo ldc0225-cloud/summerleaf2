@@ -83,6 +83,7 @@ class Workflow(unittest.TestCase):
             (eid, (room, None, inputs, True), "--probe-box-negative"),
             (eid, (room, (635, 2157), box_choice[2], True), "--probe-box-approach"),
             ("ev_baseball_play", ("bg_baseball1", None, "", True), "--probe-box-auto"),
+            ("ev_flower1_4_1", ("bg_jjangpu", None, "", False), "--probe-story-music"),
         ]
         for event_id, args, probe_case in cases:
             with self.subTest(event=event_id, case=probe_case), TemporaryDirectory() as user_data:

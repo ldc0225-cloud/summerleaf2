@@ -31,7 +31,21 @@ func probe() -> void:
 	game.set_physics_process(false)
 	need(game.preview_mode and game.saved_disk.is_empty() and not game.write_save(), "preview is isolated from the normal save")
 	var args := OS.get_cmdline_user_args()
-	if "--probe-box-positive" in args or "--probe-box-negative" in args:
+	if "--probe-story-music" in args:
+		need(game.vm.top_id == "ev_flower1_4_1" and game.map_id == "bg_jjangpu", "Studio starts the real story event")
+		for _frame in 300:
+			if game.vm.prompt == "talk":
+				game.action()
+			if game.music_pending_key == "cheongyo_05" or game.music_key == "cheongyo_05":
+				break
+			tick(1)
+		if game.music_pending_key == "cheongyo_05":
+			game.music_fx.custom_step(0.36)
+		need(game.music_key == "cheongyo_05" and game.music.stream is AudioStreamMP3, "the story queues and plays the original registered music in source preview")
+		game.music_stop({"fade_out": 0.0})
+		game.music.stream = null
+		await create_timer(0.2).timeout
+	elif "--probe-box-positive" in args or "--probe-box-negative" in args:
 		var unlocked := "--probe-box-positive" in args
 		var original := Rect2(640, 2112, 48, 48)
 		need(game.map_id == "bg_jjangpu" and not game.vm.active(), "the linked scene is not force-started")

@@ -1,0 +1,62 @@
+{
+  "demo_bgm": {
+    "file": "demo_bgm.mp3",
+    "title": "데모 BGM"
+  },
+  "cheongyo_01": {
+    "file": "김희동 청요 01 내 맘에도 별이 내려.mp3",
+    "title": "내 맘에도 별이 내려"
+  },
+  "cheongyo_01_mr": {
+    "file": "김희동 청요 01 내 맘에도 별이 내려 MR.mp3",
+    "title": "내 맘에도 별이 내려 MR"
+  },
+  "cheongyo_02": {
+    "file": "김희동 청요 02 별빛 아이.mp3",
+    "title": "별빛 아이"
+  },
+  "cheongyo_02_mr": {
+    "file": "김희동 청요 02 별빛 아이 MR.mp3",
+    "title": "별빛 아이 MR"
+  },
+  "cheongyo_03": {
+    "file": "김희동 청요 03 우리들의 날은 아름다워.mp3",
+    "title": "우리들의 날은 아름다워"
+  },
+  "cheongyo_04": {
+    "file": "김희동 청요 04 이 더운 날에.mp3",
+    "title": "이 더운 날에"
+  },
+  "cheongyo_05": {
+    "file": "김희동 청요 05 민들레.mp3",
+    "title": "민들레"
+  },
+  "cheongyo_06": {
+    "file": "김희동 청요 06 나무 곁에 내 마음.mp3",
+    "title": "나무 곁에 내 마음"
+  },
+  "cheongyo_07": {
+    "file": "김희동 청요 07 꽃들.mp3",
+    "title": "꽃들"
+  },
+  "cheongyo_08": {
+    "file": "김희동 청요 08 달님에게.mp3",
+    "title": "달님에게"
+  },
+  "cheongyo_08_mr": {
+    "file": "김희동 청요 08 달님에게 MR.mp3",
+    "title": "달님에게 MR"
+  },
+  "cheongyo_09": {
+    "file": "김희동 청요 09 모든 것은 이어져.mp3",
+    "title": "모든 것은 이어져"
+  },
+  "cheongyo_10": {
+    "file": "김희동 청요 10 지키지 않은 것은 지켜지지 않는다.mp3",
+    "title": "지키지 않은 것은 지켜지지 않는다"
+  },
+  "cheongyo_22": {
+    "file": "김희동 청요 22 축복송.mp3",
+    "title": "축복송"
+  }
+}
