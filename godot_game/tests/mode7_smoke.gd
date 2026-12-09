@@ -1,6 +1,8 @@
 extends SceneTree
 const Camera := preload("res://runtime/mode7_camera.gd")
 const Road := preload("res://runtime/race_road.gd")
+const Drive := preload("res://runtime/race_drive.gd")
+const RaceView := preload("res://runtime/race_view.gd")
 const Legacy := preload("res://runtime/legacy_data.gd")
 const PathRules := preload("res://runtime/race_path.gd")
 var checks := 0
@@ -25,8 +27,8 @@ func run() -> void:
 	need(absf(lens.depth_mul - 328.888888888889) < 0.000001, "depth pivot matches Pygame reference")
 	var player := lens.project(Vector2(224, 172))
 	need(Vector2(player.x, player.y).is_equal_approx(lens.player_pixel) and is_equal_approx(player.z, 1.0), "player remains pinned at original feet and unit scale")
-	var rival := lens.project(Vector2(524, 220), 7.0)
-	need(absf(rival.x - 142.06984) < 0.001 and absf(rival.y - 98.4) < 0.001 and absf(rival.z - 0.4) < 0.001, "reference rival transforms correctly with height and scale")
+	var projected_rival := lens.project(Vector2(524, 220), 7.0)
+	need(absf(projected_rival.x - 142.06984) < 0.001 and absf(projected_rival.y - 98.4) < 0.001 and absf(projected_rival.z - 0.4) < 0.001, "reference rival transforms correctly with height and scale")
 	need(lens.project(Vector2(0, 100)).z == 0.0, "rejects points behind camera")
 	for heading in [0.0, -1.1, 2.1]:
 		lens.setup(Vector2i(320, 240), Vector2(876, 411), heading)
@@ -67,9 +69,17 @@ func run() -> void:
 		var row: Dictionary = data.maps["bg_circurt01"]
 		var path := PathRules.new()
 		path.build(row["racing"]["path"])
-		var at := path.sample(path.length * 0.19)
-		lens.setup(Vector2i(320, 240), Vector2(at.x, at.y) - Vector2.from_angle(at.z) * 200.0, at.z)
-		ground.material = lens.material_for(Road.bake(data.texture("images/bg/" + row["bg_img"]), path, row["racing"]))
+		ground.hide()
+		var lead := Drive.new()
+		var rival := Drive.new()
+		lead.setup(path, row["racing"], path.length * 0.19, 0, 1)
+		rival.setup(path, row["racing"], lead.s + 48.0, -1, 1)
+		var riders: Array[Drive] = [lead, rival]
+		var camera_view := RaceView.new()
+		offscreen.add_child(camera_view)
+		need(camera_view.setup(data, row["racing"], path, data.texture("images/bg/" + row["bg_img"]), riders, ["summer_k", "dani_k"]),
+			"racing view binds authored art and actual rider state")
+		need(camera_view.art["front"].size() == 8 and not camera_view.bodies[0]["frames"].is_empty(), "loads original inchworm and rider frames")
 		await process_frame
 		await RenderingServer.frame_post_draw
 		need(offscreen.get_texture().get_image().save_png(OS.get_environment("JJANG_MODE7_SCREENSHOT")) == OK, "renders authored circuit through GPU ground shader")
