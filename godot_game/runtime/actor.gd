@@ -68,6 +68,7 @@ var roam_mode := ""
 var roam_radius := 0.0
 var roam_interval := 3.0
 var roam_running := false
+var ambient_path := false
 
 func set_ambient_behavior(raw: Variant) -> void:
 	var spec: Dictionary = raw if raw is Dictionary else {"mode": str(raw)}
@@ -242,6 +243,7 @@ func draw_frame(index: int) -> void:
 var path_anim := ""
 
 func motion(points: PackedVector2Array, speed: float, loop: bool = false, moving_anim: String = "", grid: int = 0) -> void:
+	ambient_path = false
 	path = points.duplicate()
 	path_anim = moving_anim.strip_edges().to_lower()
 	path_copy = points.duplicate()
@@ -250,6 +252,7 @@ func motion(points: PackedVector2Array, speed: float, loop: bool = false, moving
 	path_loop = loop
 
 func clear_motion() -> void:
+	ambient_path = false
 	path.clear()
 	path_copy.clear()
 	path_loop = false

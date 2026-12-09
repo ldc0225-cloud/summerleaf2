@@ -120,6 +120,7 @@ var last_tilt := INF
 var shear_reverse := false
 var authored_shear: Dictionary = {}
 var authored_tilt: Dictionary = {}
+var field_npcs: Array[Actor] = []
 var walk_target: Variant = null
 var walk_route: FieldRoute
 var walk_points := PackedVector2Array()
@@ -314,6 +315,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		props.remove_child(node)
 		node.queue_free()
 	actor_nodes.clear()
+	field_npcs.clear()
 	appearance_jobs.clear()
 	field_art_watch.clear()
 	zoom_detail_props.clear()
@@ -412,6 +414,8 @@ func _spawn(id: String, key: String, at: Vector2, entry: Dictionary, prop: bool)
 	actor.setup(id, key, at, entry, data, prop, shade)
 	props.add_child(actor)
 	actor_nodes.append(actor)
+	if not prop and key != "player":
+		field_npcs.append(actor)
 	if key != "player":
 		var backdrop := FieldArt.backdrop_zone(at, field_backdrop_zones)
 		if not backdrop.is_empty():
@@ -452,6 +456,7 @@ func _remove_actor(actor: Actor) -> void:
 		return
 	actors_by_key.erase(actor.instance_key)
 	actor_nodes.erase(actor)
+	field_npcs.erase(actor)
 	field_art_watch.erase(actor)
 	zoom_detail_props.erase(actor)
 	blockers.erase(actor)
@@ -784,6 +789,10 @@ func _replace_actor_skin(actor: Actor, id: String) -> bool:
 	if actor.instance_key == actor.actor_id or actor.authored.has("_renamed_key"):
 		definition["_renamed_key"] = actor.instance_key
 	actor.retarget(id, definition, to_prop, shade)
+	if to_prop:
+		field_npcs.erase(actor)
+	elif not field_npcs.has(actor):
+		field_npcs.append(actor)
 	_register_zoom_detail(actor)
 	blockers.erase(actor)
 	if to_prop and on(actor.authored.get("collision", false)):
@@ -915,21 +924,25 @@ func _tick_ambient_npc(actor: Actor, dt: float) -> void:
 			return
 		actor.position = anchor
 		actor.previous = anchor
+	var roam_walk := _field_walkable.bind(actor)
 	for _attempt in 10:
 		var target := actor.origin + Vector2.from_angle(randf() * TAU) * actor.roam_radius * sqrt(randf())
 		if hop:
 			target = actor.position + Vector2.from_angle(randf() * TAU) * randf_range(6.0, 20.0)
 		var length := actor.position.distance_to(target)
-		if length < 5.0 or target.distance_to(actor.origin) > actor.roam_radius or not FieldRoute.is_clear(actor.position, target, _walkable):
+		if length < 5.0 or target.distance_to(actor.origin) > actor.roam_radius or not FieldRoute.is_clear(actor.position, target, roam_walk):
 			continue
 		actor.roam_running = action >= 0.62 and not hop
 		actor.motion(PackedVector2Array([target]), length / duration if hop else (112.0 if actor.roam_running else 56.0))
+		actor.ambient_path = true
 		if hop:
 			actor.event_hop(duration, randf_range(24.0, 42.0), false)
 		return
 
 func _walkable(at: Vector2, cross_actor := true) -> bool:
-	var layer := Legacy.terrain_layer(walk_mask, at)
+	return _walkable_in_layer(at, Legacy.terrain_layer(walk_mask, at), cross_actor)
+
+func _walkable_in_layer(at: Vector2, layer: int, cross_actor: bool) -> bool:
 	if layer < 0:
 		return false
 	if cross_actor:
@@ -948,6 +961,43 @@ func _walkable(at: Vector2, cross_actor := true) -> bool:
 				return false
 	return true
 
+func _npc_blocker(at: Vector2, layer: int, mover: Actor = null) -> Actor:
+	for npc: Actor in field_npcs:
+		if npc == mover or npc.z_index != layer:
+			continue
+		# The legacy walk probe uses the runtime NPC list, not sprite opacity.
+		var delta := at - npc.position
+		if absf(delta.x) < 10.0 and delta.y > -8.0 and delta.y < 1.0:
+			return npc
+	return null
+
+func _field_walkable(at: Vector2, mover: Actor = null) -> bool:
+	var layer := Legacy.terrain_layer(walk_mask, at)
+	return _walkable_in_layer(at, layer, true) and _npc_blocker(at, layer, mover) == null
+
+func _leave_npc_overlap(distance: float) -> bool:
+	# A follower can step into the stationary player. Like Pygame, allow
+	# an outward step while walking, not an idle push or a teleport.
+	var at := player.position
+	var layer := Legacy.terrain_layer(walk_mask, at)
+	if layer < 0:
+		return false
+	var blocker := _npc_blocker(at, layer)
+	if blocker == null:
+		return false
+	var offset := at - blocker.position
+	var direction := offset.normalized() if offset.length_squared() > 0.0001 else Vector2.LEFT
+	for angle: float in [0.0, 0.6, -0.6, 1.2, -1.2, PI]:
+		var step := direction.rotated(angle) * distance
+		var next := at + step
+		var next_layer := Legacy.terrain_layer(walk_mask, next)
+		if not _walkable_in_layer(next, next_layer, true) or _npc_blocker(next, next_layer, blocker) != null:
+			continue
+		last_dir = step.normalized()
+		_ground_player_at(next)
+		return true
+	return false
+
 func _ground_player_at(at: Vector2) -> void:
 	player.position = at
 	var layer := Legacy.terrain_layer(walk_mask, at)
@@ -956,9 +1006,9 @@ func _ground_player_at(at: Vector2) -> void:
 
 func _walk_delta(delta: Vector2) -> void:
 	var x := player.position + Vector2(delta.x, 0)
-	if delta.x != 0.0 and _walkable(x): _ground_player_at(x)
+	if delta.x != 0.0 and _field_walkable(x): _ground_player_at(x)
 	var y := player.position + Vector2(0, delta.y)
-	if delta.y != 0.0 and _walkable(y): _ground_player_at(y)
+	if delta.y != 0.0 and _field_walkable(y): _ground_player_at(y)
 
 func _clear_walk_route(keep_approach := false) -> void:
 	if not keep_approach:
@@ -978,13 +1028,15 @@ func _set_walk_target(at: Vector2, retry := false) -> void:
 		walk_points.clear()
 		walk_index = 0
 	walk_route = FieldRoute.new()
-	walk_route.setup(player.position, at, _walkable)
+	walk_route.setup(player.position, at, _field_walkable)
 	walk_target = walk_route.goal if not walk_route.done or walk_route.found else null
 	if walk_target == null:
 		_clear_walk_route()
 
 func _follow_walk_route(dt: float) -> void:
 	if walk_target == null:
+		return
+	if not field_npcs.is_empty() and _leave_npc_overlap(Pace.DIRECT_SPEED * dt):
 		return
 	if walk_route != null:
 		walk_route.tick()
@@ -1009,7 +1061,7 @@ func _follow_walk_route(dt: float) -> void:
 			continue
 		var pace := Pace.grid_speed(offset, walk_grid)
 		var target := player.position.move_toward(waypoint, pace * remaining_time)
-		if not FieldRoute.is_clear(player.position, target, _walkable):
+		if not FieldRoute.is_clear(player.position, target, _field_walkable):
 			route_wait += dt
 			if route_wait >= 0.35:
 				if replan_count >= 4:
@@ -1033,7 +1085,9 @@ func _field_move(dt: float) -> void:
 	if axis.length_squared() > 0.01:
 		_clear_walk_route()
 		last_dir = axis.normalized()
-		_walk_delta(axis * Pace.grid_speed(axis) * dt)
+		var distance := Pace.grid_speed(axis) * dt
+		if field_npcs.is_empty() or not _leave_npc_overlap(distance):
+			_walk_delta(axis * distance)
 	else:
 		_follow_walk_route(dt)
 
@@ -1196,7 +1250,7 @@ func _plan_actor_approach(actor: Actor, spec: Dictionary, retry := false) -> boo
 		return false
 	# Prefer stopping on the player's side of the target. If that is outside the
 	# mask or blocked, search inside the interaction circle, not the sprite.
-	var valid := func(p: Vector2) -> bool: return p.distance_to(anchor) < radius and _walkable(p)
+	var valid := func(p: Vector2) -> bool: return p.distance_to(anchor) < radius and _field_walkable(p)
 	var near := anchor + (player.position - anchor).normalized() * radius * 0.75
 	var goal: Variant = near if valid.call(near) else FieldRoute.snap(anchor, valid)
 	if not goal is Vector2:
@@ -1898,7 +1952,12 @@ func _physics_process(dt: float) -> void:
 					_tick_ambient_npc(actor, dt)
 				# The original pauses ordinary paths and following during dialogue,
 				# but still advances an airborne actor and non-motion animation.
-				actor.update_actor(dt, not talking or (not actor.is_prop and actor.event_hop_duration > 0.0))
+				var advance := not talking or (not actor.is_prop and actor.event_hop_duration > 0.0)
+				if advance and actor.ambient_path and not actor.path.is_empty() and actor.event_hop_duration <= 0.0:
+					var next := actor.position.move_toward(actor.path[0], dt * actor.path_speed)
+					if not _field_walkable(next, actor):
+						actor.clear_motion()
+				actor.update_actor(dt, advance)
 		if is_instance_valid(racing) and not vm.active():
 			racing.tick(dt)
 		if is_instance_valid(baseball) and not vm.active():
