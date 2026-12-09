@@ -1157,12 +1157,18 @@ func _interact_actor(pointer: Variant = null) -> bool:
 			return true
 	return false
 
-func _plan_npc_approach(actor: Actor, spec: Dictionary, retry := false) -> bool:
-	var anchor := _interaction_anchor(actor, spec)
+func _approach_range(actor: Actor, spec: Dictionary) -> float:
 	var radius := _interaction_range(actor, spec)
+	# Pygame uses the configured range for prompts and a 40 px minimum
+	# for the final touch interaction with a prop (not with an NPC).
+	return maxf(40.0, radius) if actor.is_prop else radius
+
+func _plan_actor_approach(actor: Actor, spec: Dictionary, retry := false) -> bool:
+	var anchor := _interaction_anchor(actor, spec)
+	var radius := _approach_range(actor, spec)
 	if radius <= 0.0:
 		return false
-	# Prefer stopping on the player's side of the NPC. If that is outside the
+	# Prefer stopping on the player's side of the target. If that is outside the
 	# mask or blocked, search inside the interaction circle, not the sprite.
 	var valid := func(p: Vector2) -> bool: return p.distance_to(anchor) < radius and _walkable(p)
 	var near := anchor + (player.position - anchor).normalized() * radius * 0.75
@@ -1176,19 +1182,37 @@ func _plan_npc_approach(actor: Actor, spec: Dictionary, retry := false) -> bool:
 	approach_anchor = anchor
 	return true
 
-func _tap_npc_body(at: Vector2, point: Vector2) -> bool:
-	var selected: Actor
-	var closest := INF
+func _tap_actor_body(at: Vector2, point: Vector2) -> bool:
+	var best_npc: Actor
+	var best_prop: Actor
+	var npc_distance := INF
+	var prop_distance := INF
 	for actor: Actor in actor_nodes:
-		if actor.is_prop or _interaction_spec(actor).is_empty() or not _actor_body_hit(actor, at):
+		var spec := _interaction_spec(actor)
+		if spec.is_empty() or not _actor_body_hit(actor, at):
 			continue
 		var distance := actor.position.distance_squared_to(point)
-		if distance < closest:
-			selected = actor
-			closest = distance
-	return is_instance_valid(selected) and _plan_npc_approach(selected, _interaction_spec(selected))
+		if actor.is_prop:
+			# An explicitly enabled prop with bindings can be approached even
+			# if none are eligible yet. Never pick it up behind a failed binding.
+			if not spec.has("event_id") and (not spec.get("bindings") is Array or spec["bindings"].is_empty()):
+				continue
+			if distance < prop_distance:
+				best_prop = actor
+				prop_distance = distance
+		elif distance < npc_distance:
+			best_npc = actor
+			npc_distance = distance
+	var selected := best_npc if is_instance_valid(best_npc) else best_prop
+	if not is_instance_valid(selected):
+		return false
+	var spec := _interaction_spec(selected)
+	if player.position.distance_to(_interaction_anchor(selected, spec)) <= _approach_range(selected, spec):
+		var id := _interaction_event(spec)
+		return not id.is_empty() and _start_field_interaction(id, selected)
+	return _plan_actor_approach(selected, spec)
 
-func _tick_npc_approach() -> void:
+func _tick_actor_approach() -> void:
 	if not is_instance_valid(approach_actor):
 		return
 	var actor := approach_actor
@@ -1197,16 +1221,16 @@ func _tick_npc_approach() -> void:
 		_clear_walk_route()
 		return
 	var anchor := _interaction_anchor(actor, spec)
-	if player.position.distance_to(anchor) <= _interaction_range(actor, spec):
+	if player.position.distance_to(anchor) <= _approach_range(actor, spec):
 		var id := _interaction_event(spec)
 		if not id.is_empty() and _start_field_interaction(id, actor):
 			return
 		_clear_walk_route()
 	elif walk_target == null:
-		# A moving NPC may have left the range of the original destination.
+		# A moving target may have left the range of the original destination.
 		if approach_refreshes < 2 and anchor.distance_squared_to(approach_anchor) > 9.0:
 			approach_refreshes += 1
-			if _plan_npc_approach(actor, spec, true):
+			if _plan_actor_approach(actor, spec, true):
 				return
 		_clear_walk_route()
 
@@ -1250,10 +1274,10 @@ func tap_field(at: Vector2) -> void:
 				if Rect2(candidate["at"] - Vector2(13, 13), Vector2(26, 26)).has_point(at):
 					if _start_field_interaction(candidate["event"], candidate.get("actor")):
 						return
-			# A stale icon is not a fresh tap on an NPC body.
+			# A stale icon is not a fresh tap on an actor or prop.
 			_set_walk_target(point)
 			return
-	if not _interact_actor(at) and not _tap_npc_body(at, point):
+	if not _interact_actor(at) and not _tap_actor_body(at, point):
 		_set_walk_target(point)
 
 func _auto_event() -> void:
@@ -1881,7 +1905,7 @@ func _physics_process(dt: float) -> void:
 		if not vm.active() and startup_phase == 2 and not field_activity_active():
 			_trigger_in_range(false)
 			if not vm.active():
-				_tick_npc_approach()
+				_tick_actor_approach()
 			auto_timer += dt
 			if auto_timer >= 0.2 and not vm.active():
 				auto_timer = 0.0
