@@ -535,27 +535,6 @@ CONFIG = {
     "SHEAR_PLAYER_CENTER_CAM_ENABLED": True,
 
 
-    # --- 그네(프로토타입) ---   
-    # 앞뒤(깊이) 움직임을 화면(월드 y 이동)으로 투영하는 비율. 시점 때문에 앞이 덜 가는 것처럼 보이면 forward를 올리면 됨.
-    "SWING_DEPTH_TO_Y_FORWARD": 1.0,
-    "SWING_DEPTH_TO_Y_BACK": 1.0,
-    # 감쇠 진자 파라미터
-    "SWING_HZ": 0.75,
-    "SWING_DAMP_TAU_SEC": 10.0,
-    "SWING_THETA0_RAD": 0.85,
-    "SWING_BASE_XY": [810, 1915],
-    "SWING_A_HEIGHT": 65.0,
-    "SWING_B_REST_HEIGHT": 15.0,
-    "SWING_SPRITE_SIZE": [36, 25],
-    "SWING_IMG_IDLE": "assets/images/object/swing1.png",
-    "SWING_IMG_FORWARD": "assets/images/object/swing2.png",
-    "SWING_IMG_BACK": "assets/images/object/swing3.png",
-    # 포즈 전환 임계값(깊이/L). 낮추면 swing2/3가 더 자주 보임.
-    "SWING_POSE_THRESH_FORWARD": 0.45,
-    "SWING_POSE_THRESH_BACK": 0.45,
-    # 그네 그림자(캐릭터 그림자 설정 기반) 추가 스케일/알파
-    "SWING_SHADOW_SIZE_MUL": 1.0,
-    "SWING_SHADOW_ALPHA_MUL": 1.0,
 
 
     # --- 구름 그림자 FX (맵 월드 격자 + 지터) ---
@@ -786,40 +765,8 @@ CONFIG = {
     # RG34XX 등 패드: SDL JOYBUTTON 조합(여러 후보). 레거시 APP_FORCE_QUIT_JOY_BUTTONS 도 폴백.
     "APP_FORCE_QUIT_JOY_COMBOS": [[0, 2], [1, 3], [0, 3], [2, 3], [1, 0]],
     "APP_FORCE_QUIT_JOY_BUTTONS": [0, 2],
-    # 감쇠로 멈춘 뒤 시뮬을 다시 시작하는 키. GLOBAL_EVENT_HOTKEYS와 동일: 한 글자, F9, K_ESCAPE 등 pygame 상수명.
-    "SWING_RESTART_HOTKEY": "b",
 
-    # --- 그네 타기(데모) ---
-    # A(키 a) 연타로 파워(진폭)를 올리고, 멈추면 감쇠로 0까지 떨어지면 자동 하차
-    "SWING_RIDE_INTERACT_DIST": 20.0,     # 그네 클릭 판정 반경(px, 월드)
-    "SWING_RIDE_MOUNT_DIST": 26.0,        # 좌석 근처 도착 판정 반경(px, 월드)
-    "SWING_RIDE_MOUNT_FRAMES": 4,         # 탑승 전 위치→그네 좌석 이동 프레임 수
-    "SWING_RIDE_SEAT_HEIGHT_OFFSET_PX": -5.0,  # 좌석 기준 height 오프셋(px). -값이면 더 낮게(=아래로)
-    "SWING_RIDE_PUMP_WINDOW_SEC": 0.8,    # 연타 속도 측정 창(초)
-    "SWING_RIDE_PUMP_CPS": 4.5,           # 초당 입력수 임계치(이 이상이면 가속)
-    "SWING_RIDE_ACCEL_PER_SEC": 0.55,     # 파워 상승 속도(0~1/sec)
-    "SWING_RIDE_DECAY_PER_SEC": 0.18,     # 파워 감쇠 속도(0~1/sec)
-    "SWING_RIDE_POWER_MAX": 1.0,          # 파워 상한
-    "SWING_RIDE_STOP_POWER_EPS": 0.03,    # 이 값 이하 + 일정 시간 유지면 정지로 간주
-    "SWING_RIDE_STOP_HOLD_SEC": 0.35,     # 정지 임계 유지 시간(초)
-    "SWING_RIDE_MIN_RIDE_SEC": 3.0,       # 탑승 후 최소 유지 시간(자동 하차 방지)
-    # 동행 NPC 숨김/복구 페이드(초). 징검다리 follow_fade_sec 과 같음. 0이면 즉시(뿅).
-    "SWING_FOLLOW_FADE_SEC": 0.5,
-    "SWING_CLICK_TO_RIDE_ENABLED": False, # True면 (구 방식) 그네 근처 클릭/키로 바로 탑승. 이벤트존 방식이면 False.
 
-    # --- 그네 점프(홀드/릴리즈) ---
-    "SWING_JUMP_POWER_THRESH": 0.75,          # 이 이상 파워에서만 점프 구간(화살표) 활성
-    "SWING_JUMP_BACK_PEAK_FRAC": 0.88,        # 뒤 정점 판정: depth_n <= -depth_peak_n * frac
-    "SWING_JUMP_ARROW_FX_DIR": "assets/images/fx/swingjumparrow",  # 화살표 FX 폴더
-    "SWING_JUMP_ARROW_OFFSET_X_PX": 30.0,     # 그네 기준 오른쪽 오프셋(월드 px)
-    "SWING_JUMP_ARROW_HEIGHT_PX": 80.0,       # 화살표 길이(스크린 px, 논리)
-    "SWING_JUMP_ARROW_SHOW_PEAK_FRAC": 0.82,  # |depth_n| >= depth_peak_n*frac 일 때(최대 진폭 근처) 계속 표시
-    "SWING_JUMP_LEVELS": 10,                  # 거리 등급 개수
-    "SWING_JUMP_DIST_MIN_STEP_PX": 12.0,      # 최단 점프(월드 px)
-    "SWING_JUMP_DIST_MAX_STEP_PX": 120.0,     # 최장 점프(월드 px)
-    "SWING_JUMP_PRESS_FRAC": 0.82,            # 누르기 판정: depth_n <= -depth_peak_n*frac
-    "SWING_JUMP_RELEASE_FRAC": 0.82,          # 떼기 판정: depth_n >= +depth_peak_n*frac
-    "SWING_JUMP_MIN_HOLD_MS": 220,            # 너무 짧게 누르면(펌프와 혼동) 점프 대신 펌프로 처리
 
     # cycle_zoom_debug(DEV_CMD) 시 순환할 줌 값
     "DEBUG_ZOOM_STEPS": [1.0, 2.0],
@@ -990,6 +937,10 @@ CONFIG = {
     # 볼륨을 내린 뒤 load/play 하도록 MusicManager 가 사용한다.
     "MUSIC_CROSSFADE_OUT_MS": 350,
 }
+
+# Shared swing settings for the original runtime and Godot.
+with open(os.path.join(os.path.dirname(__file__), "swing_defaults.json"), encoding="utf-8") as _swing_file:
+    CONFIG.update(json.load(_swing_file))
 
 
 # ---------------------------------------------------------------------------

@@ -362,7 +362,12 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 		"DEV_CMD":
 			if not game.development_command(step):
 				unported(kind + ":" + str(step.get("cmd", "")), state, true)
-		"MINIGAME_PLAY", "3D_ROTATE":
+		"MINIGAME_PLAY":
+			# The original game explicitly disables its external seed-catching package.
+			# Only this authored legacy command is a no-op; unknown activities still roll back.
+			if str(step.get("game", "")).strip_edges() != "raindodge":
+				unported(kind, state, true)
+		"3D_ROTATE":
 			unported(kind, state, true)
 		_:
 			unported(kind, state, true)

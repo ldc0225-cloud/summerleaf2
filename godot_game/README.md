@@ -4,7 +4,7 @@
 
 ## 실행 및 편집
 
-- 맵·배치·충돌 구역은 기존 `editor.py`에서, 이벤트는 `studio.py`에서 편집한다. 원본은 저장소 루트의 `world_data.json`, `events.json`, `char_defs.json`, `object_defs.json`, `fishing_ponds.json`, `bullfrog_defaults.json`, `lotus_cross_defaults.json`과 `assets/`이다. `godot_game/content/`는 빌드용 사본이라 직접 편집하지 않는다.
+- 맵·배치·충돌 구역은 기존 `editor.py`에서, 이벤트는 `studio.py`에서 편집한다. 원본은 저장소 루트의 `world_data.json`, `events.json`, `char_defs.json`, `object_defs.json`, `fishing_ponds.json`, `bullfrog_defaults.json`, `lotus_cross_defaults.json`, `swing_defaults.json`과 `assets/`이다. `godot_game/content/`는 빌드용 사본이라 직접 편집하지 않는다.
 - 씬 전체를 그때그때 확인할 때는 원본을 읽는 Godot 실행 또는 Studio 미리보기를 사용한다. 편집한 파일을 기기 설치판에 넣으려면 새 APK가 필요하다. 조작·전투·미니게임 규칙처럼 JSON에 없는 기능은 Godot 런타임 코드가 담당한다.
 - 저장소 루트에서 `godot --path godot_game`을 실행하면 배경/이벤트 파일을 기존 저장소에서 읽는다. 스테이징한 내용이 있다면 그 버전이 기본이다. 항상 최신 편집기 저장 파일을 읽으려면 `godot --path godot_game -- --source-tree`를 사용한다.
 - 이벤트 Studio에서 기존 **F5**는 Pygame 재생, **Shift+F5**는 Godot 미리보기. Godot 경로를 찾지 못하면 `JJANG_GODOT_BIN`에 실행 파일 경로를 지정한다. 선택한 맵, 시작 좌표, 진행도 값이 전달된다. 미리보기는 Godot 본편 세이브를 읽지도 쓰지도 않는다.
@@ -36,6 +36,8 @@ cp "$project/tests/runtime_smoke.gd" "$out/"
 같은 방법으로 `tests/bullfrog_smoke.gd`를 실행하면 연못 입장과 실전 조작, 반격, 원본 승리·패배 분기, 저장 및 중도 복귀를 확인한다. `tests/bullfrog_arena_smoke.gd`는 판정과 병렬 낙하 계획을 확인한다.
 
 `tests/lotus_smoke.gd`는 연꽃잎 징검다리 양방향, 방향패드·클릭, 낙하 판정, 강가 저장 및 동행 복귀를 검증한다.
+
+`tests/swing_smoke.gd`는 그네 탑승, 연타, 정점에서 누르고 떼는 점프, 자동 하차와 동행을 검증한다.
 
 Android용 프리셋은 별도 패키지 이름의 ARM64 미리보기다. SDK 및 내보내기 템플릿 설정, APK 생성, 실기기 설치는 하지 않았다. 이 브랜치는 Pygame APK 워크플로가 자동으로 돌지 않는 작업 브랜치다.
 

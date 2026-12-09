@@ -178,6 +178,17 @@ func run() -> void:
 	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(test_save))
 	need(saved is Dictionary and saved.get("current_map") == "bg_jjangpu", "save round-trip preserves the map")
 	need(game.vm.test_condition('mainprogress == "010200" and progress_flower1_1 in 1009,1010'), "editor condition dialect works")
+	need(game.vm.start("ev_frog_minigame_trial"), "legacy seed-catching dialogue opens")
+	var saw_retry := false
+	for _i in 25:
+		await physics_frame
+		if game.vm.prompt == "talk":
+			saw_retry = saw_retry or game.ui.copy.text.contains("다시 도전")
+			game.vm.confirm()
+		if not game.vm.active():
+			break
+	need(saw_retry and not game.vm.active() and game.save_data.get("progress_frog_minigame_tried") == 1
+		and int(game.lookup("progress_frog_minigame_win", 0)) == 0, "disabled external game skips without awarding a win, matching Pygame")
 	game.data.events["GLOBAL"]["__smoke_unsupported"] = {"steps": [
 		{"type": "RESULT", "mainprogress": "broken"},
 		{"type": "MAP", "target": "bg_pond00", "pos": [41, 63]},

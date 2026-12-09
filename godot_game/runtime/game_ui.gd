@@ -22,6 +22,8 @@ var toast_timer: Timer
 var touch: Node2D
 var touch_enabled := false
 var ready_for_input := false
+var swing_exit: Button
+var swing_caption: Label
 var lotus_exit: Button
 var bullfrog_exit: Button
 var bullfrog_caption: Label
@@ -88,7 +90,31 @@ func setup(target: Node, font: Font) -> void:
 	add_child(lotus_exit)
 	lotus_exit.hide()
 	_setup_bullfrog()
+	_setup_swing()
 	ready_for_input = true
+
+func _setup_swing() -> void:
+	swing_exit = _button("그네 그만두기")
+	swing_exit.position = Vector2(8, 8)
+	swing_exit.z_index = 17
+	swing_exit.pressed.connect(func() -> void: game.cancel_swing())
+	add_child(swing_exit)
+	swing_caption = Label.new()
+	swing_caption.position = Vector2(0, 213)
+	swing_caption.size = Vector2(320, 20)
+	swing_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	swing_caption.add_theme_color_override("font_outline_color", Color("#253148"))
+	swing_caption.add_theme_constant_override("outline_size", 4)
+	swing_caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	swing_caption.z_index = 17
+	add_child(swing_caption)
+	set_swing(false, "")
+
+func set_swing(on_screen: bool, caption: String) -> void:
+	swing_exit.visible = on_screen
+	swing_caption.visible = on_screen
+	if swing_caption.text != caption:
+		swing_caption.text = caption
 
 func _setup_bullfrog() -> void:
 	bullfrog_exit = _button("대결 그만두기")

@@ -9,6 +9,7 @@ const Fishing := preload("res://runtime/fishing.gd")
 const Bullfrog := preload("res://runtime/bullfrog.gd")
 const BullfrogArena := preload("res://runtime/bullfrog_arena.gd")
 const LotusCross := preload("res://runtime/lotus_cross.gd")
+const SwingRide := preload("res://runtime/swing_ride.gd")
 # Authored ZOOM values describe a 640×480 camera; the HUD uses 320×240.
 const HUD_SIZE := Vector2i(320, 240)
 const CAMERA_REFERENCE := Vector2i(640, 480)
@@ -40,6 +41,9 @@ var actor_nodes: Array[Actor] = []
 var actors_by_key: Dictionary = {}
 var player: Actor
 var carried: Actor
+var swing: SwingRide
+var swing_source := ""
+var swing_options_were_visible := false
 var lotus: LotusCross
 var lotus_options_were_visible := false
 var bullfrog: Bullfrog
@@ -243,6 +247,15 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		lotus.hide()
 		lotus.queue_free()
 		lotus = null
+	if is_instance_valid(swing):
+		if swing.active():
+			swing.end()
+			_restore_activity_party()
+			ui.set_swing(false, "")
+		swing.hide()
+		swing.queue_free()
+		swing = null
+		swing_source = ""
 	var player_skin := str(save_data.get("player_char", "summer_k"))
 	if is_instance_valid(player):
 		player_skin = player.actor_id
@@ -284,6 +297,14 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 			lotus = bridge
 		else:
 			bridge.free()
+	if id == "bg_jjangpu":
+		var ride := SwingRide.new()
+		if ride.setup(self):
+			ride.z_index = -1
+			world.add_child(ride)
+			swing = ride
+		else:
+			ride.free()
 	var field: Dictionary = spec.get("field", {})
 	shear_goal = 24.0 if field.get("shear_on", false) else 0.0
 	tilt_goal = 0.76 if field.get("tilt_on", false) else 1.0
@@ -727,6 +748,8 @@ func _auto_event() -> void:
 # ----------------------------------------------------- Authored field activities
 func development_command(step: Dictionary) -> bool:
 	match str(step.get("cmd", "")):
+		"start_swing_ride":
+			return _start_swing()
 		"start_lotus_cross":
 			return _start_lotus(step)
 		"stop_lotus_cross":
@@ -748,7 +771,7 @@ func development_command(step: Dictionary) -> bool:
 	return false
 
 func field_activity_active() -> bool:
-	return is_instance_valid(fishing) or is_instance_valid(bullfrog) or _lotus_active()
+	return is_instance_valid(fishing) or is_instance_valid(bullfrog) or _lotus_active() or _swing_active()
 
 func _suspend_activity_field() -> void:
 	options_button.hide()
@@ -767,6 +790,63 @@ func _restore_activity_party() -> void:
 		if is_instance_valid(actor):
 			actor.visible = hidden_party[actor]
 	hidden_party.clear()
+
+func _swing_active() -> bool:
+	return is_instance_valid(swing) and swing.active()
+
+func _start_swing() -> bool:
+	if not is_instance_valid(swing) or field_activity_active():
+		return false
+	swing_options_were_visible = options_button.visible
+	_suspend_activity_field()
+	swing_source = ""
+	swing.begin()
+	ui.set_swing(true, "")
+	return true
+
+func cancel_swing() -> void:
+	if _swing_active() and not vm.active():
+		swing.cancel()
+		_finish_swing()
+
+func _finish_swing() -> void:
+	swing.end()
+	swing_source = ""
+	player.previous = player.position
+	player.trail.clear()
+	_restore_activity_party()
+	_restore_followers(true)
+	ui.set_swing(false, "")
+	options_button.visible = swing_options_were_visible
+	if not smoke_mode and not preview_mode:
+		write_save()
+
+func _swing_event_source(event: InputEvent) -> String:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		return "pointer"
+	if event is InputEventKey and event.physical_keycode == KEY_A:
+		return "a"
+	if event.is_action("confirm"):
+		return "confirm"
+	if event.is_action("jump"):
+		return "jump"
+	return ""
+
+func _swing_input(event: InputEvent) -> void:
+	if vm.active():
+		return
+	if event.is_action_pressed("menu", false):
+		cancel_swing()
+		return
+	var source := _swing_event_source(event)
+	if source.is_empty() or event.is_echo():
+		return
+	if event.is_pressed() and swing_source.is_empty() and swing.state == SwingRide.State.RIDE:
+		swing_source = source
+		swing.input_down()
+	elif not event.is_pressed() and source == swing_source:
+		swing_source = ""
+		swing.input_up()
 
 func _lotus_active() -> bool:
 	return is_instance_valid(lotus) and lotus.active()
@@ -975,6 +1055,10 @@ func action() -> void:
 			_interact_actor()
 
 func _input(event: InputEvent) -> void:
+	if _swing_active() and not swing_source.is_empty() and not event.is_pressed() and _swing_event_source(event) == swing_source:
+		_swing_input(event)
+		get_viewport().set_input_as_handled()
+		return
 	# Once a cast press is captured, release even if the pointer ends over a HUD control.
 	if not is_instance_valid(fishing) or fishing_source.is_empty() or event.is_pressed():
 		return
@@ -983,6 +1067,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _swing_active():
+		_swing_input(event)
+		get_viewport().set_input_as_handled()
+		return
 	if _lotus_active():
 		_lotus_input(event)
 		get_viewport().set_input_as_handled()
@@ -1022,8 +1110,14 @@ func _physics_process(dt: float) -> void:
 			_field_move(dt)
 		vm.update(dt)
 		for actor: Actor in actor_nodes:
-			if not hidden_party.has(actor) and (actor != player or (not is_instance_valid(bullfrog) and not _lotus_active())):
+			if not hidden_party.has(actor) and (actor != player or (not is_instance_valid(bullfrog) and not _lotus_active() and not _swing_active())):
 				actor.update_actor(dt)
+		if is_instance_valid(swing) and (swing.active() or camera_pos.distance_squared_to(swing.anchor) < 520.0 * 520.0):
+			swing.tick(dt)
+			if swing.active() and not vm.active():
+				ui.set_swing(true, swing.caption())
+				if swing.state == SwingRide.State.DONE:
+					_finish_swing()
 		if is_instance_valid(lotus):
 			lotus.tick(dt)
 			if lotus.state == LotusCross.State.FINISHED and not vm.active():
