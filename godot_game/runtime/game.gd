@@ -927,25 +927,45 @@ func animation_step(step: Dictionary) -> float:
 			effect.set_projection(last_skew, last_tilt)
 			create_tween().bind_node(effect).tween_callback(_remove_actor.bind(effect)).set_delay(lifetime)
 		return lifetime if on(step.get("wait", true)) else 0.0
-	var hold := str(step.get("mode", "once")) == "hold"
-	var duration := maxf(0.05, float(step.get("val", step.get("duration", 1.0))))
-	var loop := on(step.get("loop", hold))
+	var name := str(step.get("name", step.get("anim", step.get("state", step.get("action", ""))))).strip_edges().to_lower()
+	if name.is_empty():
+		return 0.0
+	var hold := str(step.get("mode", "once")).strip_edges().to_lower() == "hold"
+	var spans := _action_frame_seconds(step.get("frame_sec", data.bullfrog_defaults.get("falldown_frame_sec") if name == "falldown" else null))
+	var total := 0.0
+	for span: float in spans:
+		total += span
+	var duration := maxf(0.05, FieldArt.number(step.get("val", step.get("duration")), total if total > 0.0 else 1.0))
+	var ends := PackedFloat64Array()
+	var end := 0.0
+	for span: float in spans:
+		end += span * (duration / total if not hold else 1.0)
+		ends.append(end)
+	var loop := on(step.get("loop", hold and name != "falldown"))
+	var release_stop := str(step.get("release", "stop" if name == "falldown" else "idle")).strip_edges().to_lower() == "stop"
+	var dir := str(step.get("dir", step.get("face", ""))).strip_edges().to_lower()
 	var applied := false
 	for actor: Actor in actor_list(str(step.get("target", "player"))):
-		var name := str(step.get("name", step.get("anim", step.get("action", "idle"))))
 		actor.clear_motion()
 		actor.cancel_event_hop()
-		actor.forced_anim = name
-		actor.forced_time = duration
-		actor.forced_hold = hold
-		actor.forced_loop = loop and name != "falldown"
-		actor.set_dir(str(step.get("dir", "")))
-		actor.select_animation(name)
-		actor.anim_elapsed = 0.0
+		actor.start_forced_animation(name, duration, hold, loop, release_stop, ends, dir)
 		if name in ["jump", "hop"]:
 			actor.event_hop(duration, float(step.get("height", 50.0)), hold and loop)
 		applied = true
 	return duration if applied and not hold and on(step.get("wait", true)) else 0.0
+
+func _action_frame_seconds(raw: Variant) -> PackedFloat64Array:
+	var result := PackedFloat64Array()
+	if raw is String:
+		raw = str(raw).split(",", false)
+	if not raw is Array and not raw is PackedStringArray:
+		return result
+	for item: Variant in raw:
+		var seconds := FieldArt.number(item, -INF)
+		if not is_finite(seconds):
+			return PackedFloat64Array()
+		result.append(maxf(0.01, seconds))
+	return result
 
 func _tick_ambient_npc(actor: Actor, dt: float) -> void:
 	if actor.roam_mode not in ["wander", "randomplay"] or actor == player or actor.is_prop or not actor.visible or is_instance_valid(actor.following):
@@ -2266,8 +2286,7 @@ func _event_ended(id: String, ok: bool) -> void:
 	interaction_speaker = null
 	for actor: Actor in actor_nodes:
 		actor.end_event_zoom(ok)
-		actor.forced_hold = false
-		actor.forced_time = 0.0
+		actor.clear_forced_animation()
 		actor.cancel_event_hop()
 		actor.restore_entity_tint()
 	ui.hide_picture()

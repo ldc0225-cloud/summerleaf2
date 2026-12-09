@@ -16,6 +16,7 @@ var manifest: Dictionary
 var music_alias: Dictionary
 var images: Dictionary
 var textures: Dictionary
+var derived_poses: Dictionary
 var missing: Dictionary
 var mask_order: Array[String] = []
 var background_order: Array[String] = []
@@ -148,24 +149,67 @@ func frames_in(folder_name: String, prefix: String = "") -> Array[Texture2D]:
 			frames.append(tex)
 	return frames
 
+func _pose_frames(base: String, set_name: String) -> Array[Texture2D]:
+	var frames := frames_in(base.path_join(set_name))
+	return frames_in(base, set_name + "_") if frames.is_empty() else frames
+
 func actor_frames(actor_id: String, anim: String, right: bool) -> Dictionary:
 	var base := "images/character".path_join(actor_id)
-	var side := "right" if right else "left"
-	var exact := anim + "_" + side
-	var frames := frames_in(base.path_join(exact))
-	if frames.is_empty():
-		frames = frames_in(base, exact + "_")
+	var frames := _pose_frames(base, anim + ("_right" if right else "_left"))
 	var flip := false
 	if frames.is_empty() and right:
-		frames = frames_in(base.path_join(anim + "_left"))
-		if frames.is_empty():
-			frames = frames_in(base, anim + "_left_")
+		frames = _pose_frames(base, anim + "_left")
 		flip = not frames.is_empty()
 	if frames.is_empty():
 		frames = frames_in(base.path_join(anim))
+	if frames.is_empty() and anim in ["falldown", "tickle"]:
+		frames = _derived_pose_frames(base, anim)
+		if not frames.is_empty():
+			return {"frames": frames, "flip": right, "offset_y": 20.0 if anim == "falldown" else 0.0}
 	if frames.is_empty() and anim != "idle":
 		return actor_frames(actor_id, "idle", right)
 	return {"frames": frames, "flip": flip}
+
+func _derived_pose_frames(base: String, anim: String) -> Array[Texture2D]:
+	var key := base + ":" + anim
+	if derived_poses.has(key):
+		return derived_poses[key]
+	# The Pygame recipes derive these poses from the artist's existing art.
+	# Build them on demand once per character, never on the draw path.
+	var source: Array[Texture2D] = []
+	if anim == "falldown":
+		var idle := _pose_frames(base, "idle_left")
+		var seat := _pose_frames(base, "seat_idle_left")
+		if seat.is_empty():
+			seat = idle
+		for group: Array[Texture2D] in [seat, idle]:
+			if not group.is_empty():
+				source.append(group[mini(group.size() - 1, 4)])
+	else:
+		source = _pose_frames(base, "run_left")
+		if source.is_empty():
+			source = _pose_frames(base, "walk_left")
+	var frames: Array[Texture2D] = []
+	for texture: Texture2D in source:
+		var source_image := texture.get_image()
+		if source_image == null or source_image.is_empty():
+			continue
+		# The headless rendering backend can share the cached Image.
+		var original := source_image.duplicate() as Image
+		if original.is_compressed() and original.decompress() != OK:
+			continue
+		original.convert(Image.FORMAT_RGBA8)
+		var before := original.get_size()
+		original.rotate_90(CLOCKWISE)
+		var after := original.get_size()
+		var offset := Vector2i(before.x >> 1, before.y - 1) - Vector2i(after.x >> 1, after.y - 1)
+		var min_corner := offset.min(Vector2i.ZERO)
+		var size := before.max(offset + after) - min_corner
+		var canvas := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+		canvas.blit_rect(original, Rect2i(Vector2i.ZERO, after), offset - min_corner)
+		frames.append(ImageTexture.create_from_image(canvas))
+	derived_poses[key] = frames
+	return frames
 
 func object_frames(spec: Dictionary) -> Array[Texture2D]:
 	var path := str(spec.get("path", ""))

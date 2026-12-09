@@ -22,12 +22,16 @@ var anim_data: Dictionary = {}
 var frames: Array[Texture2D] = []
 var anim_elapsed := 0.0
 var anim_interval := Pace.ANIM_MS / 1000.0
+var pose_offset_y := 0.0
 var animation_state := ""
 var cached_frames: Dictionary = {}
 var forced_anim := ""
 var forced_hold := false
 var forced_loop := true
 var forced_time := 0.0
+var forced_clock := 0.0
+var forced_frame_ends := PackedFloat64Array()
+var forced_release_stop := false
 var path := PackedVector2Array()
 var path_copy := PackedVector2Array()
 var path_speed := Pace.DIRECT_SPEED
@@ -129,6 +133,7 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 		select_animation("idle")
 
 func change_skin(id: String) -> void:
+	clear_forced_animation()
 	actor_id = id
 	cached_frames.clear()
 	animation_state = ""
@@ -241,6 +246,8 @@ func retarget(id: String, definition: Dictionary, prop: bool, shade: Texture2D) 
 		anim_interval = Pace.object_anim_seconds(definition)
 		anim_elapsed = 0.0
 		visual.flip_h = false
+		if visual.texture != null:
+			visual.offset.y = -visual.texture.get_height() * 0.5
 		draw_frame(0)
 	else:
 		if not is_instance_valid(shadow):
@@ -262,11 +269,34 @@ func set_dir(direction: String) -> void:
 func stop_for_facing() -> void:
 	clear_motion()
 	cancel_event_hop()
-	forced_hold = false
-	forced_time = 0.0
-	forced_anim = ""
+	clear_forced_animation()
 	previous = position
 	select_animation("idle")
+
+func start_forced_animation(name: String, duration: float, hold: bool, loop: bool,
+		release_stop: bool, frame_ends: PackedFloat64Array, direction: String) -> void:
+	clear_forced_animation()
+	forced_anim = name
+	forced_time = 0.0 if hold else duration
+	forced_hold = hold
+	forced_loop = loop
+	forced_release_stop = release_stop
+	forced_frame_ends = frame_ends
+	set_dir("left" if direction == "l" else "right" if direction == "r" else direction)
+	select_animation(name)
+	anim_elapsed = 0.0
+	draw_frame(0)
+
+func clear_forced_animation() -> void:
+	if forced_release_stop:
+		clear_motion()
+		cancel_event_hop()
+	forced_hold = false
+	forced_time = 0.0
+	forced_clock = 0.0
+	forced_anim = ""
+	forced_frame_ends = PackedFloat64Array()
+	forced_release_stop = false
 
 func select_animation(next: String) -> void:
 	if is_prop:
@@ -280,6 +310,9 @@ func select_animation(next: String) -> void:
 			cached_frames[state] = data.actor_frames(actor_id, next, right)
 		anim_data = cached_frames[state]
 		frames = anim_data["frames"]
+		pose_offset_y = float(anim_data.get("offset_y", 0.0))
+		if visual.texture != null:
+			visual.offset.y = -visual.texture.get_height() * 0.5 + pose_offset_y
 		visual.flip_h = bool(anim_data["flip"])
 		anim_elapsed = 0.0
 		draw_frame(0)
@@ -291,7 +324,7 @@ func draw_frame(index: int) -> void:
 	var tex := frames[index % frames.size()]
 	if visual.texture != tex:
 		visual.texture = tex
-		visual.offset.y = -tex.get_height() * 0.5
+		visual.offset.y = -tex.get_height() * 0.5 + (0.0 if is_prop else pose_offset_y)
 		if sprite_wall:
 			_update_sprite_basis()
 
@@ -565,7 +598,10 @@ func update_actor(dt: float, advance_motion := true) -> void:
 		right = moved.x > 0
 	previous = position
 	if not is_prop:
-		forced_time = maxf(0, forced_time - dt)
+		if forced_time > 0.0:
+			forced_time -= dt
+			if forced_time <= 0.000001:
+				clear_forced_animation()
 		var next := ("run" if roam_running else "walk") if moved.length_squared() > 0.004 else "idle"
 		if not moving_anim.is_empty():
 			next = moving_anim
@@ -578,9 +614,19 @@ func update_actor(dt: float, advance_motion := true) -> void:
 	if detail_alpha <= 0.0:
 		return
 	anim_elapsed += dt
+	if not forced_anim.is_empty():
+		forced_clock += dt
 	if frames.size() > 1:
 		var frame := int(anim_elapsed / anim_interval)
-		if (forced_hold or forced_time > 0.0) and not forced_loop:
+		if not forced_anim.is_empty() and not forced_frame_ends.is_empty():
+			# Pygame's explicit schedule advances once and holds its last pose
+			# even when the ordinary uniform-frame loop flag is enabled.
+			frame = frames.size() - 1
+			for i in forced_frame_ends.size():
+				if forced_clock + 0.000001 < forced_frame_ends[i]:
+					frame = mini(i, frame)
+					break
+		elif not forced_anim.is_empty() and not forced_loop:
 			frame = mini(frame, frames.size() - 1)
 		draw_frame(frame)
 
