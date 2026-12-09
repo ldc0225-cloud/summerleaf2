@@ -368,6 +368,9 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 			if str(step.get("game", "")).strip_edges() != "raindodge":
 				unported(kind, state, true)
 		"3D_ROTATE":
-			unported(kind, state, true)
+			# The field stays orthographic; the race view owns its independent projection.
+			# Only the authored race exit's reset is fulfilled here.
+			if state["id"] != "ev_racing_exit" or game.on(step.get("on", true)):
+				unported(kind, state, true)
 		_:
 			unported(kind, state, true)

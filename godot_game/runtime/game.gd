@@ -5,6 +5,7 @@ const Actor := preload("res://runtime/actor.gd")
 const Events := preload("res://runtime/events.gd")
 const Ui := preload("res://runtime/game_ui.gd")
 const Perf := preload("res://runtime/perf_log.gd")
+const Racing := preload("res://runtime/racing.gd")
 const Baseball := preload("res://runtime/baseball.gd")
 const BaseballRules := preload("res://runtime/baseball_rules.gd")
 const Fishing := preload("res://runtime/fishing.gd")
@@ -43,6 +44,8 @@ var actor_nodes: Array[Actor] = []
 var actors_by_key: Dictionary = {}
 var player: Actor
 var carried: Actor
+var racing: Racing
+var racing_options_were_visible := false
 var baseball: Baseball
 var baseball_options_were_visible := false
 var swing: SwingRide
@@ -253,6 +256,8 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		lotus = null
 	if is_instance_valid(baseball):
 		_close_baseball()
+	if is_instance_valid(racing):
+		_close_racing()
 	if is_instance_valid(swing):
 		if swing.active():
 			swing.end()
@@ -754,6 +759,17 @@ func _auto_event() -> void:
 # ----------------------------------------------------- Authored field activities
 func development_command(step: Dictionary) -> bool:
 	match str(step.get("cmd", "")):
+		"start_racing":
+			return _start_racing(step)
+		"stop_racing":
+			if is_instance_valid(racing) and not vm.active():
+				finish_racing()
+			return true
+		"return_from_racing":
+			camera_target = "player"
+			set_field_rendering(true)
+			options_button.show()
+			return true
 		"start_baseball":
 			return _start_baseball(step)
 		"return_from_baseball":
@@ -783,7 +799,7 @@ func development_command(step: Dictionary) -> bool:
 	return false
 
 func field_activity_active() -> bool:
-	return is_instance_valid(baseball) or is_instance_valid(fishing) or is_instance_valid(bullfrog) or _lotus_active() or _swing_active()
+	return is_instance_valid(racing) or is_instance_valid(baseball) or is_instance_valid(fishing) or is_instance_valid(bullfrog) or _lotus_active() or _swing_active()
 
 func _suspend_activity_field() -> void:
 	options_button.hide()
@@ -802,6 +818,69 @@ func _restore_activity_party() -> void:
 		if is_instance_valid(actor):
 			actor.visible = hidden_party[actor]
 	hidden_party.clear()
+
+func set_field_rendering(enabled: bool) -> void:
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
+	output.visible = enabled
+
+func _start_racing(step: Dictionary) -> bool:
+	if field_activity_active():
+		return false
+	var target := str(step.get("map", "bg_circurt01"))
+	if data.racing_config(target).is_empty():
+		return false
+	if target != map_id and not load_map(target):
+		return false
+	racing_options_were_visible = options_button.visible
+	_suspend_activity_field()
+	var activity := Racing.new()
+	activity.z_index = 8
+	add_child(activity)
+	if not activity.setup(self, target, step):
+		activity.queue_free()
+		_restore_activity_party()
+		options_button.visible = racing_options_were_visible
+		return false
+	racing = activity
+	return true
+
+func _close_racing() -> void:
+	racing.restore_field()
+	racing.queue_free()
+	racing = null
+	_restore_activity_party()
+	options_button.visible = racing_options_were_visible
+
+func finish_racing() -> void:
+	if not is_instance_valid(racing) or vm.active() or racing.closing:
+		return
+	var next := racing.return_map
+	var at := racing.return_at
+	racing.prepare_exit()
+	if racing.exit_event and vm.start("ev_racing_exit"):
+		if not vm.checkpoint.is_empty():
+			vm.checkpoint["map"] = next
+			vm.checkpoint["position"] = at
+	else:
+		load_map(next, at, "left")
+		player.show()
+
+func store_race_record(record: Dictionary) -> bool:
+	if record.is_empty() or not is_instance_valid(racing):
+		return false
+	var table: Dictionary = save_data.get("racing_records", {})
+	var key := "%s:%d" % [str(record["map_id"]), int(record["laps"])]
+	var previous: Dictionary = table.get(key, {})
+	if not previous.is_empty() and float(previous.get("time_sec", INF)) <= float(record["time_sec"]):
+		return false
+	table[key] = record.duplicate()
+	save_data["racing_records"] = table
+	if not preview_mode:
+		save_data["current_map"] = racing.return_map
+		save_data["player_pos"] = [roundi(racing.return_at.x), roundi(racing.return_at.y)]
+		if not _write_save_data(save_data):
+			push_warning("Could not immediately save racing record.")
+	return true
 
 func _start_baseball(step: Dictionary) -> bool:
 	if field_activity_active():
@@ -1160,6 +1239,11 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(racing):
+		if not vm.active():
+			racing.input_event(event)
+		get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(baseball):
 		_baseball_input(event)
 		get_viewport().set_input_as_handled()
@@ -1209,6 +1293,8 @@ func _physics_process(dt: float) -> void:
 		for actor: Actor in actor_nodes:
 			if not hidden_party.has(actor) and (actor != player or (not is_instance_valid(bullfrog) and not _lotus_active() and not _swing_active() and not is_instance_valid(baseball))):
 				actor.update_actor(dt)
+		if is_instance_valid(racing) and not vm.active():
+			racing.tick(dt)
 		if is_instance_valid(baseball) and not vm.active():
 			baseball.tick(dt)
 			var b := baseball
