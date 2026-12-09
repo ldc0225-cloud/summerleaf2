@@ -43,7 +43,7 @@ cp "$project/tests/runtime_smoke.gd" "$out/"
 
 `tests/race_path_smoke.gd`는 에디터의 기존 세 레이싱 경로에서 곡선의 위치와 방향, 코너 예측을 Pygame과 비교한다. `tests/mode7_smoke.gd`는 Mode 7 지면과 스프라이트의 좌표를 비교한다. 디스플레이 환경에서 `JJANG_MODE7_SCREENSHOT`을 지정하면 원본 서킷과 차선을 렌더링한다. `tests/race_drive_smoke.gd`는 자벌레 가속, 차선 이동·점유, 완주 시각을 검증한다. `tests/racing_smoke.gd`는 원본 입장 이벤트, 기록·경쟁 선택, 완주·기록 저장, 중도 취소와 원래 맵 복귀를 확인한다. `tests/race_extras_smoke.gd`는 원본 포인트와 난이도를 대상으로 아이템·날씨·청정 구간·슬립스트림·추돌을 검증한다.
 
-`tests/one_tap_smoke.gd`는 원본 이벤트 박스와 오브젝트에 한 번 탭해 들어가는 흐름을, `tests/field_route_smoke.gd`는 터치 이동 경로를, `tests/restart_story_smoke.gd`는 격리 저장 파일의 재시작을 검증한다. `tests/cloud_shadows_smoke.gd`는 원본 구름 PNG가 밝은 구름이 아니라 어두운 그림자로 그려지는지 확인한다.
+`tests/one_tap_smoke.gd`는 원본 이벤트 박스와 오브젝트에 한 번 탭해 들어가는 흐름을, `tests/field_route_smoke.gd`는 터치 이동 경로를, `tests/restart_story_smoke.gd`는 격리 저장 파일의 재시작을 검증한다. `tests/cloud_shadows_smoke.gd`는 원본 구름 PNG가 밝은 구름이 아니라 어두운 그림자로 그려지는지, `tests/field_screen_fx_smoke.gd`는 실내 비네팅과 연못의 비가 맵 설정을 따르는지 확인한다.
 
 Android용 프리셋은 별도 패키지 이름의 ARM64 미리보기다. 라이트 APK를 만들 때는 Android SDK·Godot 내보내기 템플릿과 같은 테스트용 서명 키를 사용한다. 이 브랜치는 Pygame APK 워크플로가 자동으로 돌지 않는 작업 브랜치다.
 

@@ -5,6 +5,7 @@ const Actor := preload("res://runtime/actor.gd")
 const Events := preload("res://runtime/events.gd")
 const Ui := preload("res://runtime/game_ui.gd")
 const Perf := preload("res://runtime/perf_log.gd")
+const FieldScreenFx := preload("res://runtime/field_screen_fx.gd")
 const CloudShadows := preload("res://runtime/cloud_shadows.gd")
 const FieldRoute := preload("res://runtime/field_route.gd")
 const Racing := preload("res://runtime/racing.gd")
@@ -34,6 +35,7 @@ var world := Node2D.new()
 var props := Node2D.new()
 var bg := Sprite2D.new()
 var clouds := CloudShadows.new()
+var ambient := FieldScreenFx.new()
 var music := AudioStreamPlayer.new()
 var music_key := ""
 var music_loop := false
@@ -197,6 +199,8 @@ func _make_graphics() -> void:
 	output.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	output.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(output)
+	add_child(ambient)
+	ambient.setup()
 	var ellipse := Image.create(24, 8, false, Image.FORMAT_RGBA8)
 	for y in ellipse.get_height():
 		for x in ellipse.get_width():
@@ -318,9 +322,14 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	shear = shear_goal
 	tilt = tilt_goal
 	clouds.clear()
+	ambient.clear()
 	var effects: Variant = field.get("screen_fx", {})
-	if effects is Dictionary and effects.get("cloud") is Dictionary:
-		clouds.configure(effects["cloud"])
+	if effects is Dictionary:
+		for kind: String in effects:
+			if effects[kind] is Dictionary:
+				var config: Dictionary = effects[kind].duplicate()
+				config["kind"] = kind
+				screen_fx(config)
 	var track := str(field.get("music", ""))
 	if startup_phase == 2 and not track.is_empty():
 		music_play({"music": track, "loop": field.get("music_loop", true), "volume": field.get("music_volume", 0.8)})
@@ -960,6 +969,7 @@ func _restore_activity_party() -> void:
 func set_field_rendering(enabled: bool) -> void:
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
 	output.visible = enabled
+	ambient.visible = enabled
 
 func _start_racing(step: Dictionary) -> bool:
 	if field_activity_active():
@@ -1570,6 +1580,8 @@ func _update_camera(dt: float) -> void:
 			zoom_seconds = 0.0
 	shear = shear_goal if effect_seconds <= 0.0 else move_toward(shear, shear_goal, 32.0 * dt / effect_seconds)
 	tilt = tilt_goal if effect_seconds <= 0.0 else move_toward(tilt, tilt_goal, dt / effect_seconds)
+	if output.visible:
+		ambient.tick(dt)
 	_project_world()
 	if clouds.enabled and is_instance_valid(bg) and bg.texture != null and view.render_target_update_mode != SubViewport.UPDATE_DISABLED:
 		var corners := [screen_to_world(Vector2.ZERO), screen_to_world(Vector2(HUD_SIZE.x, 0)),
@@ -1596,7 +1608,7 @@ func _project_world() -> void:
 		for i in 2:
 			camera_pos[i] = clampf(camera_pos[i], half[i], limits[i] - half[i]) if limits[i] >= half[i] * 2.0 else limits[i] * 0.5
 	var pivot := x_basis * camera_pos.x + y_basis * camera_pos.y
-	world.transform = Transform2D(x_basis, y_basis, Vector2(raster) * 0.5 - pivot)
+	world.transform = Transform2D(x_basis, y_basis, Vector2(raster) * 0.5 - pivot + ambient.shake * raster_scale)
 	if not is_equal_approx(last_skew, skew / render_zoom) or not is_equal_approx(last_tilt, tilt):
 		last_skew = skew / render_zoom
 		last_tilt = tilt
@@ -1832,8 +1844,15 @@ func screen_fx(step: Dictionary) -> bool:
 	if kind in ["cloud", "cloudshadow", "cloud_shadow", "cloud-shadow"]:
 		clouds.configure(step)
 		return true
-	# The old stadium event explicitly disables a screen-rain effect.
-	return kind == "rain" and not on(step.get("on", true))
+	match kind:
+		"screen_shake", "screen_quake", "quake": kind = "shake"
+		"screen_rain", "비": kind = "rain"
+		"screen_flash", "fullscreen_flash", "screen_glow": kind = "flash"
+		"screen_vignette", "비네팅": kind = "vignette"
+		"screen_tone", "white_balance", "whitebalance", "wb", "색온도", "톤": kind = "tone"
+	if kind in ["all", "clear", "none", "reset", "off"]:
+		clouds.clear()
+	return ambient.configure(kind, step, on(step.get("on", true)))
 
 func entity_fx(step: Dictionary) -> void:
 	var rgb := str(step.get("color", "255,220,100")).split(",")
