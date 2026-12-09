@@ -50,6 +50,8 @@ var sprite_wall := false
 var sprite_wall_angle := 0.0
 var sprite_hide_player := false
 var sprite_alpha := 1.0
+var art_alpha := 1.0
+var detail_alpha := 1.0
 var backdrop_art := false
 var backdrop_tilt_only := false
 var ground_jump := 0.0
@@ -287,10 +289,29 @@ func update_art_visibility(focus: Node2D, tilted: bool) -> void:
 		var bitmap := visual.texture.get_size() * (base_zoom * event_zoom)
 		if FieldArt.occludes(position, z_index, height_offset, bitmap, focus.position, focus.z_index):
 			alpha = minf(alpha, FieldArt.HIDE_ALPHA)
-	if not is_equal_approx(visual.self_modulate.a, alpha):
-		visual.self_modulate.a = alpha
+	art_alpha = alpha
+	_update_art_opacity()
 	if is_instance_valid(shadow) and backdrop_tilt_only:
 		shadow.self_modulate.a = 1.0 if tilted else 0.0
+
+func accepts_zoom_detail() -> bool:
+	if not is_prop or not FieldArt.on(authored.get("hide_when_zoomed_out", false)):
+		return false
+	if backdrop_art or sprite_wall or FieldArt.on(authored.get("collision", false)) or FieldArt.on(authored.get("is_holdable", false)):
+		return false
+	var interact: Variant = authored.get("interact", {})
+	return str(authored.get("type", "")) != "slot" and not (interact is Dictionary and FieldArt.on(interact.get("enabled", false)))
+
+func set_detail_alpha(alpha: float) -> void:
+	detail_alpha = alpha
+	# Do not change the entity's own visible flag (used by events and saving).
+	visual.visible = alpha > 0.0
+	_update_art_opacity()
+
+func _update_art_opacity() -> void:
+	var alpha := art_alpha * detail_alpha
+	if not is_equal_approx(visual.self_modulate.a, alpha):
+		visual.self_modulate.a = alpha
 
 func resize_for_event(amount: float, duration: float, persist: bool) -> void:
 	event_zoom_origin = event_zoom
@@ -323,6 +344,10 @@ func cancel_event_hop() -> void:
 	event_hop_duration = 0.0
 
 func update_actor(dt: float, advance_motion := true) -> void:
+	# Static hidden decor does no per-frame work. Keep authored motion, lift
+	# and FX running even if an event uses a prop normally reserved for decor.
+	if detail_alpha <= 0.0 and path.is_empty() and not is_instance_valid(following) and zoom_duration <= 0.0 and event_hop_duration <= 0.0 and tint_material == null:
+		return
 	if tint_material != null and fx_pulse:
 		_tick_entity_tint(dt)
 	if event_hop_duration > 0.0:
@@ -370,6 +395,8 @@ func update_actor(dt: float, advance_motion := true) -> void:
 			next = forced_anim
 		select_animation(next)
 	refresh_height()
+	if detail_alpha <= 0.0:
+		return
 	anim_elapsed += dt
 	if frames.size() > 1:
 		var frame := int(anim_elapsed / anim_interval)

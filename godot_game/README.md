@@ -47,6 +47,8 @@ cp "$project/tests/runtime_smoke.gd" "$out/"
 
 `tests/npc_talk_smoke.gd`는 실제 짱푸·연못에서 NPC를 한 번 탭했을 때의 대화와 방향 전환, 대화 중 이동 일시정지, 연못의 결과별 대사를 확인한다.
 
+`tests/zoom_detail_smoke.gd`는 실제 맵에서 타입별 축소 숨김, 줌 전환, 장식 애니메이션 중단·복구와 조작 대상 보호를 확인한다. 사용법은 [맵 에디터 안내](../EDITOR_MANUAL.md#46-npc오브젝트-설정-모달-초보자용-요약)의 **줌아웃할 때 작은 장식만 숨기기**를 참고한다.
+
 Android용 프리셋은 별도 패키지 이름의 ARM64 미리보기다. 라이트 APK를 만들 때는 Android SDK·Godot 내보내기 템플릿과 같은 테스트용 서명 키를 사용한다. 이 브랜치는 Pygame APK 워크플로가 자동으로 돌지 않는 작업 브랜치다.
 
 [현재 옮긴 범위와 남은 작업](../docs/godot-migration-status.md)

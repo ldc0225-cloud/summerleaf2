@@ -53,6 +53,10 @@ var music_level := 0.8
 var options_button: Button
 var actor_nodes: Array[Actor] = []
 var field_art_watch: Array[Actor] = []
+var zoom_detail_props: Dictionary = {}
+var zoom_detail_alpha := 1.0
+const DETAIL_FADE_START := 1.9
+const DETAIL_FADE_END := 1.5
 var field_backdrop_zones: Array = []
 var actors_by_key: Dictionary = {}
 var player: Actor
@@ -305,6 +309,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	actor_nodes.clear()
 	appearance_jobs.clear()
 	field_art_watch.clear()
+	zoom_detail_props.clear()
 	actors_by_key.clear()
 	blockers.clear()
 	blocked_zones.clear()
@@ -408,7 +413,24 @@ func _spawn(id: String, key: String, at: Vector2, entry: Dictionary, prop: bool)
 	if is_finite(last_skew) and is_finite(last_tilt):
 		actor.set_projection(last_skew, last_tilt)
 	actors_by_key[key] = actor
+	_register_zoom_detail(actor)
 	return actor
+
+func _register_zoom_detail(actor: Actor) -> void:
+	if actor.accepts_zoom_detail():
+		zoom_detail_props[actor] = true
+		actor.set_detail_alpha(1.0 if actor == carried else zoom_detail_alpha)
+	elif zoom_detail_props.erase(actor):
+		actor.set_detail_alpha(1.0)
+
+func _update_zoom_detail() -> void:
+	var opacity := smoothstep(DETAIL_FADE_END, DETAIL_FADE_START, zoom)
+	if opacity == zoom_detail_alpha:
+		return
+	zoom_detail_alpha = opacity
+	for actor: Actor in zoom_detail_props:
+		if actor != carried:
+			actor.set_detail_alpha(opacity)
 
 func _remove_actor(actor: Actor) -> void:
 	if interaction_speaker == actor:
@@ -421,6 +443,7 @@ func _remove_actor(actor: Actor) -> void:
 	actors_by_key.erase(actor.instance_key)
 	actor_nodes.erase(actor)
 	field_art_watch.erase(actor)
+	zoom_detail_props.erase(actor)
 	blockers.erase(actor)
 	actor.queue_free()
 
@@ -733,6 +756,7 @@ func _replace_actor_skin(actor: Actor, id: String) -> bool:
 	if actor.instance_key == actor.actor_id or actor.authored.has("_renamed_key"):
 		definition["_renamed_key"] = actor.instance_key
 	actor.retarget(id, definition, to_prop, shade)
+	_register_zoom_detail(actor)
 	blockers.erase(actor)
 	if to_prop and on(actor.authored.get("collision", false)):
 		blockers.append(actor)
@@ -769,6 +793,7 @@ func change_event_actor(step: Dictionary) -> float:
 	return seconds if changed else 0.0
 
 func carry(step: Dictionary) -> void:
+	var previous_carried := carried
 	var targets := actor_list(str(step.get("target", "")))
 	if str(step.get("action", "")) == "pick" and not targets.is_empty() and targets[0].is_prop:
 		carried = targets[0]
@@ -777,6 +802,11 @@ func carry(step: Dictionary) -> void:
 		carried.position = Legacy.vec(step.get("pos"), player.position + last_dir * 15.0)
 		carried.height_offset = 0.0
 		carried = null
+	if previous_carried != carried:
+		if is_instance_valid(previous_carried) and zoom_detail_props.has(previous_carried):
+			previous_carried.set_detail_alpha(zoom_detail_alpha)
+		if is_instance_valid(carried) and zoom_detail_props.has(carried):
+			carried.set_detail_alpha(1.0)
 
 func animation_step(step: Dictionary) -> float:
 	var id := str(step.get("name", ""))
@@ -1934,6 +1964,7 @@ func _project_world() -> void:
 	for actor in field_art_watch:
 		if is_instance_valid(actor):
 			actor.update_art_visibility(player, tilted)
+	_update_zoom_detail()
 
 func checkpoint_event() -> Dictionary:
 	if startup_phase != 2 or player == null:

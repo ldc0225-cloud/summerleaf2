@@ -1551,6 +1551,10 @@ def obj_def_modal_section_rows(
     prog_count: int = DEFAULT_PROGRESS_RULES,
 ) -> dict:
     basic_setup = [
+        ("축소 시 장식 숨기기 (Godot)", "hide_when_zoomed_out", "dropdown",
+         [("항상 표시 (기본)", "false"), ("축소 시 숨기기", "true")]),
+        ("잡초·작은 꽃처럼 밟거나 누르는 데 영향 없는 장식에만 사용하세요.", "_hint_zoom_detail", "hint"),
+        ("1.9배부터 흐려지고 1.5배 이하에서 숨습니다. 모든 맵의 같은 종류에 적용됩니다.", "_hint_zoom_detail_scale", "hint"),
         ("── 시각 효과 (반짝임·틴트·zoom) — 맵 로드·progress 자동 적용 ──", "_hint_entity_fx_def", "hint"),
     ]
     basic_setup.extend(_entity_fx_editor_rows(prefix="", label="기본 FX"))
@@ -2454,6 +2458,8 @@ def obj_interact_modal_rows() -> list:
 
 def _obj_def_to_fields(odef: dict) -> dict:
     fields = _fields_from_interact_dict((odef or {}).get("interact"))
+    hide_detail = str((odef or {}).get("hide_when_zoomed_out", False)).strip().lower()
+    fields["hide_when_zoomed_out"] = "true" if hide_detail in ("true", "1", "yes", "on", "t", "y") else "false"
     _state_patch_to_fields((odef or {}).get("spawn_state") or {}, fields, "spawn_")
     _progress_apply_to_fields((odef or {}).get("progress_apply"), fields, slot_prefix="prog")
     _entity_fx_to_fields((odef or {}).get("entity_fx"), fields, prefix="")
@@ -2467,6 +2473,10 @@ def _obj_def_from_fields(fields: dict, base: dict) -> dict:
 
     row = _deep_merge(dict(base or {}), {})
     row["interact"] = _interact_dict_from_fields(fields)
+    if fields.get("hide_when_zoomed_out") == "true":
+        row["hide_when_zoomed_out"] = True
+    else:
+        row.pop("hide_when_zoomed_out", None)
     ss = _state_patch_from_fields(fields, "spawn_")
     if ss:
         row["spawn_state"] = ss
