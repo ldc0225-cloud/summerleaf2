@@ -62,11 +62,13 @@ try:
         QPushButton,
         QComboBox,
         QListWidget,
+        QListWidgetItem,
         QMessageBox,
         QToolBar,
         QAbstractItemView,
         QScrollArea,
         QDialog,
+        QDialogButtonBox,
         QGraphicsView,
         QGraphicsScene,
         QGraphicsRectItem,
@@ -79,6 +81,9 @@ import pygame
 
 from data import CHAR_ASSETS, OBJ_ASSETS, UI_FONT_FILES, music_track_ids
 from story import consume_argv_option, launch_pc_tool
+from tools.editor_guard import changed_files, take_revisions
+
+SHARED_FILES = ("events.json", "studio_config.json", "world_data.json", "object_defs.json", "char_defs.json")
 
 R_KIND = Qt.ItemDataRole.UserRole
 R_OBJ = Qt.ItemDataRole.UserRole + 1
@@ -2707,10 +2712,12 @@ class StudioWindow(QMainWindow):
         act_reload.triggered.connect(self.reload)
         act_val = QAction("검증", self)
         act_val.triggered.connect(self.run_validate)
-        act_jump = QAction("게임에서 재생", self)
+        act_jump = QAction("Pygame 재생 · F5", self)
+        act_jump.setToolTip("원본 Pygame에서 선택한 이벤트를 재생합니다. 본편 세이브는 유지됩니다.")
         act_jump.setShortcut(QKeySequence("F5"))
         act_jump.triggered.connect(self.jump_to_game)
-        act_godot = QAction("Godot에서 재생", self)
+        act_godot = QAction("Godot 장면 검수 · ⇧F5", self)
+        act_godot.setToolTip("선택한 장면만 재생합니다. 맵·시작 위치·테스트 진행 조건을 바꿔 볼 수 있습니다.")
         act_godot.setShortcut(QKeySequence("Shift+F5"))
         act_godot.triggered.connect(self.jump_to_godot)
         act_ed = QAction("맵 에디터", self)
@@ -2727,6 +2734,10 @@ class StudioWindow(QMainWindow):
         tb.addAction(act_godot)
         tb.addAction(act_ed)
         tb.addAction(act_flow)
+        act_help = QAction("사용 도움말 · F1", self)
+        act_help.setShortcut(QKeySequence("F1"))
+        act_help.triggered.connect(self.show_workflow_help)
+        tb.addAction(act_help)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         self.setCentralWidget(split)
@@ -2741,8 +2752,9 @@ class StudioWindow(QMainWindow):
         self.view_combo.currentIndexChanged.connect(self._on_view_changed)
         ll.addWidget(self.view_combo)
         legend = QLabel(
-            "이벤트 본문은 events.json. 단계 이름·챕터 묶음은 studio_config.json. "
-            "맵 박스 클릭으로 이벤트를 엽니다."
+            "① 왼쪽 목록이나 지도에서 이벤트를 고르세요. "
+            "② 오른쪽에서 대사·동작을 편집하세요. "
+            "③ ‘Godot 장면 검수’로 해당 장면만 확인하세요."
         )
         legend.setWordWrap(True)
         legend.setStyleSheet("color:#c8c4b8; font-size:11px;")
@@ -2811,6 +2823,8 @@ class StudioWindow(QMainWindow):
         self._f_trigger.setEditable(True)
         self._f_trigger.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self._f_trigger.addItems(["", "manual", "auto", "hotkey"])
+        self._f_trigger.setToolTip("auto: 조건이 맞으면 자동 시작. 이벤트 박스·NPC에서 호출할 장면은 manual 또는 비워 둡니다.")
+        self._f_map.setToolTip("이 이벤트가 속한 기본 맵입니다. 장면 검수에서만 다른 맵을 지정할 수도 있습니다.")
         self._f_result = QPlainTextEdit()
         self._f_result.setMaximumHeight(90)
         self._f_result.setFont(self._mono())
@@ -2861,6 +2875,7 @@ class StudioWindow(QMainWindow):
         rl.addWidget(self._node_scroll, 1)
 
         self._apply_json_btn = QPushButton("JSON 적용")
+        self._apply_json_btn.setToolTip("JSON을 직접 고쳤다면 이 버튼을 먼저 눌러야 수정이 반영됩니다. 평소에는 위 입력칸을 사용하세요.")
         self._apply_json_btn.clicked.connect(self._apply_json)
         rl.addWidget(self._apply_json_btn)
         srow = QHBoxLayout()
@@ -2904,13 +2919,15 @@ class StudioWindow(QMainWindow):
         rl.addWidget(QLabel("검증"))
         self.issues = QListWidget()
         self.issues.setMaximumHeight(140)
+        self.issues.setToolTip("문제를 두 번 클릭하면 관련 이벤트로 이동합니다.")
+        self.issues.itemDoubleClicked.connect(self._focus_validation_issue)
         rl.addWidget(self.issues)
         split.addWidget(right)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 4)
         split.setStretchFactor(2, 3)
         self.statusBar().showMessage(
-            "events.json + studio_config.json. F5 로 그 이벤트를 게임에서 재생 (세이브 파일은 덮지 않음)."
+            "선택한 장면만 검수: Shift+F5 (Godot) · F5 (원본 Pygame) · F1 (사용 도움말)"
         )
 
     def _mono(self):
@@ -2954,7 +2971,7 @@ class StudioWindow(QMainWindow):
 
     def reload(self):
         if (self.dirty_events or self.dirty_meta or self.dirty_world or self.dirty_defs) and self._confirm(
-            "저장하지 않은 내용이 있습니다. 다시 읽을까요?"
+            "다시 읽으면 이 창에서 저장하지 않은 수정이 사라집니다. 그래도 다시 읽을까요?"
         ) is False:
             return
         try:
@@ -2967,6 +2984,7 @@ class StudioWindow(QMainWindow):
         self.map_view.set_world(self.world_data)
         self.events = _load_events()
         self.meta = _merge_discovered_progress(_load_studio_config(), self.events)
+        self._file_revisions = take_revisions(ROOT, SHARED_FILES)
         self._clear_dirty()
         self._filling = True
         self.map_filter.blockSignals(True)
@@ -4707,10 +4725,27 @@ class StudioWindow(QMainWindow):
             )
 
     def save_all(self):
+        targets = []
+        if self.dirty_events:
+            targets.append("events.json")
+        if self.dirty_meta or self.dirty_events:
+            targets.append("studio_config.json")
+        if self.dirty_world:
+            targets.append("world_data.json")
+        if self.dirty_defs:
+            targets.extend(("object_defs.json", "char_defs.json"))
+        conflict = changed_files(ROOT, self._file_revisions, targets)
+        if conflict:
+            QMessageBox.warning(self, "다른 곳에서 먼저 저장했어요",
+                "이 창을 연 뒤 다음 파일이 바뀌어 덮어쓰지 않았습니다.\n"
+                + ", ".join(conflict) +
+                "\n\n이 창의 수정은 그대로 남아 있어요. 필요한 대사·스텝을 복사해 둔 뒤 ‘다시 읽기’로 최신 파일을 열어 주세요.")
+            return
         msgs = []
         if self.dirty_events:
             try:
                 _save_events(self.events)
+                self._file_revisions.update(take_revisions(ROOT, ("events.json",)))
                 msgs.append("events.json")
             except Exception as e:
                 QMessageBox.warning(self, "저장", f"events.json: {e}")
@@ -4719,6 +4754,7 @@ class StudioWindow(QMainWindow):
             try:
                 self.meta = _merge_discovered_progress(self.meta, self.events)
                 _save_studio_config(self.meta)
+                self._file_revisions.update(take_revisions(ROOT, ("studio_config.json",)))
                 msgs.append("studio_config.json")
             except Exception as e:
                 QMessageBox.warning(self, "저장", f"studio_config.json: {e}")
@@ -4726,6 +4762,7 @@ class StudioWindow(QMainWindow):
         if self.dirty_world:
             try:
                 _save_world_data(self.world_data)
+                self._file_revisions.update(take_revisions(ROOT, ("world_data.json",)))
                 msgs.append("world_data.json")
             except Exception as e:
                 QMessageBox.warning(self, "저장", f"world_data.json: {e}")
@@ -4736,6 +4773,7 @@ class StudioWindow(QMainWindow):
 
                 save_object_defs(OBJ_ASSETS)
                 save_char_defs(CHAR_ASSETS)
+                self._file_revisions.update(take_revisions(ROOT, ("object_defs.json", "char_defs.json")))
                 msgs.append("object_defs / char_defs")
             except Exception as e:
                 QMessageBox.warning(self, "저장", f"defs: {e}")
@@ -4752,6 +4790,7 @@ class StudioWindow(QMainWindow):
         self.issues.clear()
         issues = []
         ids = []
+        known = {str(eid) for sec in EVENT_SECTIONS for eid in (self.events.get(sec) or {})}
         for sec in EVENT_SECTIONS:
             for eid, ev in (self.events.get(sec) or {}).items():
                 if not isinstance(ev, dict):
@@ -4768,8 +4807,18 @@ class StudioWindow(QMainWindow):
                         if not isinstance(st, dict):
                             issues.append(f"{eid}[{i}]: 스텝이 객체가 아님")
                             continue
-                        if not st.get("type"):
-                            issues.append(f"{eid}[{i}]: type 없음")
+                        kind = str(st.get("type") or "").upper()
+                        where = f"{eid}[{i + 1}번째 스텝]"
+                        if not kind:
+                            issues.append(f"{where}: 동작 종류(type)가 비어 있습니다.")
+                        if kind == "CALL_EVENT":
+                            to = str(st.get("target") or st.get("event_id") or "")
+                            if to not in known:
+                                issues.append(f"{where}: 호출할 이벤트가 없습니다 ({to or '미지정'}).")
+                        if kind == "MAP":
+                            to = str(st.get("target") or "")
+                            if to not in self.world_data:
+                                issues.append(f"{where}: 이동할 맵이 없습니다 ({to or '미지정'}).")
                 mid = str(ev.get("map_id") or "")
                 if mid and mid not in ("ALL", "__GLOBAL__", "") and mid not in (self.world_data or {}):
                     issues.append(f"{eid}: 없는 맵 {mid}")
@@ -4784,10 +4833,33 @@ class StudioWindow(QMainWindow):
             if not silent:
                 self.statusBar().showMessage("검증 통과")
             return
-        for it in issues:
-            self.issues.addItem(it)
+        for issue in issues:
+            item = QListWidgetItem(issue)
+            match = re.match(r"^([^:\[]+)(?:\[|:)", issue)
+            if match and match[1] in known:
+                item.setData(R_INDEX, match[1])
+            self.issues.addItem(item)
         if not silent:
             self.statusBar().showMessage(f"이슈 {len(issues)}건")
+
+    def _focus_validation_issue(self, item):
+        eid = item.data(R_INDEX)
+        if eid and not self._select_by_event_id(eid):
+            self.search.clear()
+            self.map_filter.setCurrentIndex(0)
+            self.view_combo.setCurrentIndex(2)
+            self._select_by_event_id(eid)
+
+    def show_workflow_help(self):
+        QMessageBox.information(self, "스튜디오 사용 도움말",
+            "장면 만들기: 지도나 목록에서 이벤트 선택 → 오른쪽 입력칸에서 대사·동작 수정 → 저장. "
+            "이벤트 박스의 위치와 실행 방식은 맵 에디터(F6)에서 바꿉니다.\n\n"
+            "장면 검수: Shift+F5는 Godot, F5는 원본 Pygame. 선택한 이벤트가 바로 시작되므로 "
+            "이벤트 박스나 접근 조건까지 확인하려면 실제 게임에서 해당 장소를 방문하세요. "
+            "검수는 본편 저장과 기록을 바꾸지 않지만, ‘저장 후 재생’을 선택하면 편집한 원본 데이터는 저장됩니다.\n\n"
+            "원본 JSON은 고급 편집칸입니다. 직접 입력했다면 다른 장면으로 이동하기 전에 ‘JSON 적용’을 누르세요.\n\n"
+            "문제 찾기: ‘검증’을 누르고 항목을 두 번 클릭하면 해당 이벤트로 이동합니다. "
+            "다른 창이나 GitHub 동기화로 파일이 바뀌었다면 ‘다시 읽기’로 최신판을 불러오세요.")
 
     def _selected_playable(self):
         sec, eid, ev = self._current_event()
@@ -4806,16 +4878,19 @@ class StudioWindow(QMainWindow):
                 break
             walk = walk.parent()
         if isinstance(ev, dict):
-            mid = str(ev.get("map_id") or "")
-            if mid in ("ALL", "__GLOBAL__"):
+            mid = str(ev.get("work_map") or ev.get("map_id") or "")
+            if mid not in self.world_data:
                 mid = ""
+        shown_map = str(self.map_filter.currentData() or "")
         boxes = self._world_boxes_for(eid)
         if boxes:
             pick = boxes[0]
             for b in boxes:
-                if mid and b.get("map") == mid:
+                if shown_map and b.get("map") == shown_map:
                     pick = b
                     break
+                if mid and b.get("map") == mid:
+                    pick = b
             mid = str(pick.get("map") or mid)
             if pick.get("pos"):
                 pos = pick.get("pos")
@@ -4852,24 +4927,82 @@ class StudioWindow(QMainWindow):
         except Exception as e:
             QMessageBox.warning(self, "재생", str(e))
 
+    def _godot_preview_dialog(self, eid, mid, pos, stage):
+        from tools.godot_preview import stage_assignments
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Godot 장면 검수")
+        dialog.setMinimumWidth(480)
+        layout = QVBoxLayout(dialog)
+        _sec, _id, event = self._find_event(eid)
+        caption = QLabel(f"{(event or {}).get('title') or eid}  ({eid})")
+        caption.setWordWrap(True)
+        layout.addWidget(caption)
+        explanation = QLabel("선택한 이벤트만 바로 시작합니다. 본편 저장과 미니게임 기록에는 영향이 없습니다. "
+                             "이벤트 박스에 접근하는 과정까지 확인하려면 실제 게임에서 방문하세요.")
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+        form = QFormLayout()
+        rooms = QComboBox()
+        rooms.addItem("이벤트 기본 맵", "")
+        for key in sorted(self.world_data):
+            rooms.addItem(key, key)
+        rooms.setCurrentIndex(max(0, rooms.findData(mid)))
+        xy = QLineEdit(f"{round(pos[0])}, {round(pos[1])}" if pos else "")
+        xy.setPlaceholderText("비워 두면 해당 맵의 기본 위치")
+        rooms.currentIndexChanged.connect(lambda _i: xy.clear())
+        flags = QPlainTextEdit(stage)
+        flags.setMaximumHeight(72)
+        flags.setPlaceholderText("선택 사항: 한 줄에 변수=값 (예: progress_bullfrog_win=2)")
+        form.addRow("시작 맵", rooms)
+        form.addRow("시작 좌표 X, Y", xy)
+        form.addRow("테스트 진행 조건", flags)
+        layout.addLayout(form)
+        note = QLabel("조건은 이 미리보기 한 번에만 적용됩니다. 같은 장면의 다른 대사·선택지를 확인할 때 쓰세요.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("저장 후 재생" if self.dirty else "Godot에서 재생")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
+        result = []
+
+        def accept():
+            try:
+                raw_xy = xy.text().strip()
+                point = None
+                if raw_xy:
+                    if not re.fullmatch(r"[+-]?\d+\s*,\s*[+-]?\d+", raw_xy):
+                        raise ValueError("좌표는 X, Y 형식으로 쓰거나 비워 두세요. 예: 640, 2112")
+                    point = tuple(int(n) for n in raw_xy.split(","))
+                stage_assignments(flags.toPlainText())
+            except ValueError as e:
+                QMessageBox.warning(dialog, "검수 입력 확인", str(e))
+                return
+            result.append((str(rooms.currentData() or ""), point, flags.toPlainText()))
+            dialog.accept()
+
+        buttons.accepted.connect(accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        return result[0] if dialog.exec() == QDialog.DialogCode.Accepted and result else None
+
     def jump_to_godot(self):
         eid, mid, pos, stage = self._selected_playable()
         if not eid:
-            QMessageBox.information(self, "Godot 재생", "이벤트를 선택하세요.")
+            QMessageBox.information(self, "Godot 장면 검수", "왼쪽 목록이나 지도에서 검수할 이벤트를 먼저 고르세요.")
+            return
+        choice = self._godot_preview_dialog(eid, mid, pos, stage)
+        if choice is None:
             return
         if self.dirty:
-            answer = QMessageBox.question(self, "Godot 재생", "저장하지 않은 내용이 있습니다. 저장하고 재생할까요?")
-            if answer != QMessageBox.StandardButton.Yes:
-                return
             self.save_all()
             if self.dirty:
                 return
         try:
             from tools.godot_preview import launch_preview
-            launch_preview(eid, mid, pos, stage)
-            self.statusBar().showMessage(f"Godot 미리보기: {eid}  (게임 저장은 변경하지 않음)")
+            launch_preview(eid, *choice)
+            self.statusBar().showMessage(f"Godot 검수 중: {eid}  (본편 저장·기록은 변경하지 않음)")
         except Exception as e:
-            QMessageBox.warning(self, "Godot 재생", str(e))
+            QMessageBox.warning(self, "Godot 장면 검수", str(e))
 
     def open_map_editor(self):
         eid, mid, pos, _stage = self._selected_playable()

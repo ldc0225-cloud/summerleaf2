@@ -70,6 +70,8 @@ import editor_font as font_ed
 import editor_dialog as dlg_ed
 import editor_text as ed_txt
 from entity_defs import reload_entity_defs
+from tools.editor_guard import changed_files, take_revisions
+from tools.editor_help import draw_map_help
 
 # events.json 섹션 (에디터 목록·저장 공통)
 EDITOR_EVENT_SECTIONS = ("LOCAL", "GLOBAL", "SYNC", "FRAGMENTS")
@@ -6100,8 +6102,14 @@ def editor_main():
     # 에디터 전체 창 크기
     SCREEN_W, SCREEN_H = 1500, 900
     screen = pygame.display.set_mode((SCREEN_W, SCREEN_H), pygame.RESIZABLE)
-    pygame.display.set_caption("여름이 엔진 에디터 - 이벤트 기능 확장 버전")
+    pygame.display.set_caption("여름이 맵 에디터")
     _editor_sync_text_input(False)
+    show_workflow_help = False
+    save_feedback = ""
+    save_feedback_t = 0
+    save_conflicts = ""
+    help_font = pygame.font.Font("assets/fonts/NanumGothic.ttf", 15) if os.path.isfile("assets/fonts/NanumGothic.ttf") else pygame.font.Font(None, 20)
+    help_title = pygame.font.Font("assets/fonts/NanumGothic.ttf", 21) if os.path.isfile("assets/fonts/NanumGothic.ttf") else pygame.font.Font(None, 25)
 
     scaled_cache = {}
     preview_sprite_cache = {}
@@ -6658,15 +6666,41 @@ def editor_main():
         "GLOBAL": ["prologue", "dream_scene_1"]
     }
     
-    try:
-        font = pygame.font.SysFont("malgungothic", 14)
-        title_font = pygame.font.SysFont("malgungothic", 16, bold=True)
-    except:
-        font = pygame.font.SysFont("arial", 14)
-        title_font = pygame.font.SysFont("arial", 16, bold=True)
+    editor_font_path = "assets/fonts/NanumGothic.ttf"
+    if os.path.isfile(editor_font_path):
+        font = pygame.font.Font(editor_font_path, 14)
+        title_font = pygame.font.Font(editor_font_path, 16)
+        title_font.set_bold(True)
+    else:
+        font = pygame.font.SysFont("malgungothic,arial", 14)
+        title_font = pygame.font.SysFont("malgungothic,arial", 16, bold=True)
 
     flow = GameFlow()
     all_events = flow.load_events()
+    shared_root = os.getcwd()
+    guarded_names = ("world_data.json", "events.json")
+    file_revisions = take_revisions(shared_root, guarded_names)
+
+    def allow_shared_save(names):
+        nonlocal save_conflicts
+        conflict = changed_files(shared_root, file_revisions, names)
+        if conflict:
+            save_conflicts = ", ".join(conflict)
+            return False
+        save_conflicts = ""
+        return True
+
+    def guard_writer(fn, name):
+        def write(*args, **kwargs):
+            if not allow_shared_save((name,)):
+                return False
+            result = fn(*args, **kwargs)
+            file_revisions.update(take_revisions(shared_root, (name,)))
+            return result
+        return write
+
+    flow.save_editor_data = guard_writer(flow.save_editor_data, "world_data.json")
+    flow.save_events = guard_writer(flow.save_events, "events.json")
     events_catalog = merge_event_catalog(all_events)
 
     def _flow_rebuild_graph():
@@ -7214,6 +7248,18 @@ def editor_main():
                 editor_ui_state[EDITOR_UI_COLLAPSE_MAP_RIGHT] = sorted(right_asset_collapsed)
                 _save_editor_ui_state(editor_ui_state)
                 running = False
+
+            help_rect = pygame.Rect(10, SCREEN_H - EDITOR_STATUS_BAR_H + 4, 116, 26)
+            is_help_click = (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                             and help_rect.collidepoint(event.pos))
+            is_help_key = (event.type == pygame.KEYDOWN and event.key == pygame.K_F1)
+            if is_help_click or is_help_key:
+                show_workflow_help = not show_workflow_help
+                continue
+            if show_workflow_help and event.type in (pygame.KEYDOWN, pygame.KEYUP, pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEWHEEL, pygame.TEXTINPUT):
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    show_workflow_help = False
+                continue
 
             # [F7] 맵 PNG 내보내기: KEYDOWN 경로(폴링이 안 되는 환경 대비)
             if _editor_event_triggers_map_export(event):
@@ -11986,6 +12032,8 @@ def editor_main():
 
                 # [S] 키로 통합 저장
                 if event.key == pygame.K_s:
+                    if not allow_shared_save(guarded_names):
+                        continue
                     # 1. 맵 데이터 저장 (world_data.json)
                     if edit_mode == "BASEBALL" and baseball_ed.get("settings_fields"):
                         bb_ed.apply_settings_fields(
@@ -11999,6 +12047,9 @@ def editor_main():
                     # 현재 에디터 메모리에 로드된 all_events 객체를 그대로 저장합니다.
                     try:
                         flow.save_events(all_events)
+                        if not save_conflicts:
+                            save_feedback = "저장 요청 완료 · F6: 스튜디오에서 이벤트 열기"
+                            save_feedback_t = pygame.time.get_ticks()
                         print(">>> [SUCCESS] 모든 데이터(맵+이벤트) 저장 완료!")
                     except Exception as e:
                         print(f">>> [ERROR] 이벤트 저장 중 오류 발생: {e}")
@@ -12999,7 +13050,7 @@ def editor_main():
         merge_fg = (255, 240, 170) if merge_enabled else (145, 145, 145)
         pygame.draw.rect(screen, (55, 50, 70), studio_btn, border_radius=5)
         pygame.draw.rect(screen, (190, 170, 230), studio_btn, 2, border_radius=5)
-        screen.blit(font.render("STUDIO", True, (245, 235, 255)), (studio_btn.x + 6, studio_btn.y + 10))
+        screen.blit(font.render("스튜디오", True, (245, 235, 255)), (studio_btn.x + 9, studio_btn.y + 10))
         pygame.draw.rect(screen, merge_bg, merge_obj_btn, border_radius=5)
         pygame.draw.rect(screen, merge_bd, merge_obj_btn, 2, border_radius=5)
         screen.blit(font.render("MERGE", True, merge_fg), (merge_obj_btn.x + 12, merge_obj_btn.y + 10))
@@ -13918,8 +13969,15 @@ def editor_main():
         
         screen.blit(
             font.render(status_txt, True, (0, 255, 0)),
-            (15, SCREEN_H - EDITOR_STATUS_BAR_H + 8),
+            (134, SCREEN_H - EDITOR_STATUS_BAR_H + 8),
         )
+        help_rect = pygame.Rect(10, SCREEN_H - EDITOR_STATUS_BAR_H + 4, 116, 26)
+        pygame.draw.rect(screen, (52, 72, 98), help_rect, border_radius=5)
+        screen.blit(help_font.render("F1 사용 도움말", True, (239, 245, 255)), (help_rect.x + 7, help_rect.y + 4))
+        if save_feedback and pygame.time.get_ticks() - save_feedback_t < 3600:
+            note = help_font.render(save_feedback, True, (255, 235, 143))
+            screen.fill((28, 35, 50), pygame.Rect(10, SCREEN_H - 62, note.get_width() + 20, 25))
+            screen.blit(note, (18, SCREEN_H - 58))
 
         # KEYDOWN이 들어오는지 확실히 보이게 하단에 표시(최근 2초)
         if debug_last_key:
@@ -14777,6 +14835,12 @@ def editor_main():
         ):
             _editor_draw_modal_hover_tips(screen, font, SCREEN_W, SCREEN_H, mx, my)
 
+        if save_conflicts:
+            pygame.draw.rect(screen, (98, 40, 33), (10, 80, min(720, SCREEN_W - 20), 55), border_radius=6)
+            screen.blit(help_font.render(f"다른 창에서 변경됨: {save_conflicts} · 덮어쓰지 않았습니다.", True, (255, 231, 216)), (18, 86))
+            screen.blit(help_font.render("수정은 이 창에 남아 있습니다. 최신 파일을 확인하기 전에는 창을 닫지 마세요.", True, (255, 231, 216)), (18, 109))
+        if show_workflow_help:
+            draw_map_help(screen, help_font, help_title, edit_mode)
         pygame.display.flip()
         pygame.time.Clock().tick(60)
 

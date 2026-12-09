@@ -147,7 +147,7 @@ func _ready() -> void:
 	var launch_event := ""
 	var target_map := ""
 	var target_pos: Variant = null
-	var stage := ""
+	var stages := PackedStringArray()
 	for arg: String in args:
 		if arg == "--perf-auto":
 			perf.begin()
@@ -160,10 +160,15 @@ func _ready() -> void:
 			if coords.size() == 2 and coords[0].is_valid_float() and coords[1].is_valid_float():
 				target_pos = Vector2(coords[0].to_float(), coords[1].to_float())
 		elif arg.begins_with("--stage="):
-			stage = arg.trim_prefix("--stage=")
-	if preview_mode and stage.contains("="):
-		var assignment := stage.split("=", true, 1)
-		session[assignment[0].strip_edges()] = vm.literal(assignment[1])
+			stages.append(arg.trim_prefix("--stage="))
+	if preview_mode:
+		for stage: String in stages:
+			if not stage.contains("="):
+				continue
+			var assignment := stage.split("=", true, 1)
+			var key := assignment[0].strip_edges()
+			if not key.is_empty() and key not in ["gamestart", "field_boot_ready", "player_char", "parent_char"]:
+				session[key] = vm.literal(assignment[1])
 	if not launch_event.is_empty():
 		startup_phase = 2
 		session["gamestart"] = 2
@@ -171,7 +176,7 @@ func _ready() -> void:
 		var work_map := target_map if not target_map.is_empty() else str(ev.get("work_map", ev.get("map_id", "bg_jjangpu")))
 		if not data.maps.has(work_map):
 			work_map = "bg_jjangpu"
-		if not load_map(work_map, target_pos if target_pos != null else save_data.get("player_pos", NEW_POS)):
+		if not load_map(work_map, target_pos):
 			get_tree().quit(3)
 			return
 		if not vm.start(launch_event):
