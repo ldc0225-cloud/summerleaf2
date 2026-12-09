@@ -160,6 +160,10 @@ func run() -> void:
 	game.vm.abort()
 	game.vm.abort() # Abort of the intro starts the demo; skip both for this chapter test.
 	game.ui._select("summer_k")
+	for _frame in 48:
+		await physics_frame
+		if game.startup_phase == 2:
+			break
 	for _i in 30:
 		tick()
 		if game.vm.active():

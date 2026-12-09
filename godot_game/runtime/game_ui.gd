@@ -6,6 +6,7 @@ var overlays: Dictionary = {}
 var options_button: Button
 var fade := ColorRect.new()
 var fade_tween: Tween
+var selector_cover := ColorRect.new()
 var dialog := PanelContainer.new()
 var copy := Label.new()
 var yes := Button.new()
@@ -79,10 +80,16 @@ func setup(target: Node, font: Font) -> void:
 	add_child(scene_picture)
 	scene_picture.hide()
 	fade.size = size
-	fade.color = Color.TRANSPARENT
+	fade.color = Color(0, 0, 0, 0)
 	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fade.z_index = 12
 	add_child(fade)
+	selector_cover.size = size
+	selector_cover.color = Color(0, 0, 0, 0)
+	selector_cover.z_index = 60
+	selector_cover.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(selector_cover)
+	selector_cover.hide()
 	tip.position = Vector2(8, 12)
 	tip.size = Vector2(258, 25)
 	tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -486,6 +493,8 @@ func map_changed() -> void:
 				_remove_overlay(str(id), 0.0)
 
 func toggle_options() -> void:
+	if game.demo_exiting or game.selection_pending:
+		return
 	if restart_panel.visible:
 		_cancel_restart()
 		return
@@ -708,8 +717,21 @@ func choose_character(kids: Array) -> void:
 	set_fade(0.5, 0.2)
 
 func _select(id: String) -> void:
+	game.select_starting_character(id)
+
+func cover_character_choice(covered: Callable) -> void:
+	# The dimmer behind the picker stays unchanged; a separate transparent
+	# cover darkens the whole composition without a jump in brightness.
+	get_viewport().gui_release_focus()
+	selector_cover.color.a = 0.0
+	selector_cover.show()
+	var transition := create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	transition.tween_property(selector_cover, "color:a", 1.0, 0.55)
+	transition.tween_callback(covered)
+
+func finish_character_choice() -> void:
 	selector.hide()
-	game.enter_field(id)
+	selector_cover.hide()
 
 func notify(text: String) -> void:
 	tip.text = text
@@ -718,8 +740,13 @@ func notify(text: String) -> void:
 func render_state(dt: float = 0.0) -> void:
 	_update_say_bubbles(dt)
 	baseball_world_board.update_for(game.baseball)
+	update_startup_buttons()
+
+func update_startup_buttons() -> void:
 	if game.startup_phase < 2:
 		options_button.visible = true
+		options_button.modulate.a = 1.0 - fade.color.a
 	elif game.startup_phase == 15:
 		options_button.visible = false
-	skip.visible = game.vm.can_skip() and not dialog.visible and not options.visible
+		options_button.modulate.a = 1.0
+	skip.visible = game.vm.can_skip() and not game.demo_exiting and not dialog.visible and not options.visible

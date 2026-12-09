@@ -111,7 +111,7 @@ func run() -> void:
 	need(game.startup_phase == 15, "intro exits to character selection")
 	need(game.ui.selector.visible, "character picker appears")
 	game.ui._select("summer_k")
-	await ticks(10)
+	await ticks(48)
 	need(game.startup_phase == 2 and game.player.actor_id == "summer_k", "selection spawns player")
 	var seen_dialog := false
 	for i in 2200:

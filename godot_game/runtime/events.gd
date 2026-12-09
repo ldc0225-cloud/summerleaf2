@@ -176,7 +176,7 @@ func confirm(accept := true) -> void:
 				state["loop_at"] = -1
 			else:
 				state["cursor"] = escape_at
-			if is_instance_valid(game.player):
+			if not game.begin_demo_exit() and is_instance_valid(game.player):
 				game.player.clear_motion()
 			pause = 0.0
 			motion_wait.clear()
@@ -291,7 +291,8 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 		"TUNE":
 			game.tune(step)
 		"GAME_OPTIONS_BUTTON":
-			game.options_button.visible = game.on(step.get("val", 1))
+			if not (game.new_game_handoff and top_id == "ev_gl_field_boot"):
+				game.options_button.visible = game.on(step.get("val", 1))
 		"GAME_DEBUG_BUTTON", "CURSOR_VISIBLE":
 			pass
 		"CAMERA":
@@ -301,6 +302,10 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 		"SHEAR", "TILT":
 			game.set_perspective(step, kind)
 		"FADEIN", "FADEOUT":
+			# A clean start has another authored fade-in after the first scene
+			# moves the characters on screen. Do not reveal the boot map first.
+			if kind == "FADEIN" and game.new_game_handoff and top_id == "ev_gl_field_boot":
+				return
 			pause = maxf(0.0, float(step.get("val", 0.3)))
 			game.fade_to(0.0 if kind == "FADEIN" else 1.0, pause, step)
 		"SAY", "NOTICE":

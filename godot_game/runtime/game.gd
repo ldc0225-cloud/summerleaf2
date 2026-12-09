@@ -98,6 +98,9 @@ var save_path := SAVE
 var save_revision := 0
 var restarting_story := false
 var startup_phase := 0
+var demo_exiting := false
+var selection_pending := false
+var new_game_handoff := false
 var camera_pos := Vector2.ZERO
 var camera_target := ""
 var camera_fixed := Vector2.ZERO
@@ -197,7 +200,8 @@ func _ready() -> void:
 	elif not load_map("bg_title"):
 		get_tree().quit(3)
 	else:
-		ui.set_fade(1.0, 0.0)
+		fade_to(1.0, 0.0)
+		ui.update_startup_buttons()
 		vm.start("ev_intro_scene")
 
 func _exit_tree() -> void:
@@ -1762,7 +1766,7 @@ func _fishing_input(event: InputEvent) -> void:
 		fishing.input_up()
 
 func action() -> void:
-	if paused or field_activity_active():
+	if paused or demo_exiting or selection_pending or field_activity_active():
 		return
 	if vm.active():
 		vm.confirm()
@@ -1771,6 +1775,9 @@ func action() -> void:
 			_interact_actor()
 
 func _input(event: InputEvent) -> void:
+	if demo_exiting or selection_pending:
+		get_viewport().set_input_as_handled()
+		return
 	if _swing_active() and not swing_source.is_empty() and not event.is_pressed() and _swing_event_source(event) == swing_source:
 		_swing_input(event)
 		get_viewport().set_input_as_handled()
@@ -1783,6 +1790,8 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if demo_exiting or selection_pending:
+		return
 	if is_instance_valid(racing):
 		if not vm.active():
 			racing.input_event(event)
@@ -2109,6 +2118,7 @@ func _event_ended(id: String, ok: bool) -> void:
 		session["gamestart"] = 1
 		vm.start("ev_gl_demo_02")
 	elif id == "ev_gl_demo_02" and startup_phase == 1:
+		demo_exiting = false
 		if saved_disk.is_empty():
 			startup_phase = 15
 			options_button.hide()
@@ -2116,12 +2126,34 @@ func _event_ended(id: String, ok: bool) -> void:
 			ui.choose_character(KIDS)
 		else:
 			enter_field(str(saved_disk.get("player_char", KIDS[0])))
+	elif id == "ev_gl_field_boot" and new_game_handoff:
+		new_game_handoff = false
+		_auto_event()
+		if not vm.active():
+			ui.options_button.show()
+			ui.set_fade(0.0, 0.4)
+	elif id == "ev_gl_post_demo_mainprogress_sample" and startup_phase == 2:
+		options_button.show()
+		if ok and not smoke_mode and not field_activity_active():
+			write_save()
 	elif id == "ev_gl_field_boot" and ok and _resume_bullfrog_exit():
 		pass
 	elif ok and startup_phase == 2 and not smoke_mode and not field_activity_active():
 		write_save()
 
-func enter_field(id: String) -> void:
+func begin_demo_exit() -> bool:
+	if startup_phase != 1 or vm.top_id != "ev_gl_demo_02":
+		return false
+	demo_exiting = true
+	return true
+
+func select_starting_character(id: String) -> void:
+	if startup_phase != 15 or selection_pending or not KIDS.has(id):
+		return
+	selection_pending = true
+	ui.cover_character_choice(func() -> void: enter_field(id, true))
+
+func enter_field(id: String, from_selector := false) -> void:
 	startup_phase = 2
 	session.clear()
 	session["gamestart"] = 2
@@ -2131,12 +2163,28 @@ func enter_field(id: String) -> void:
 	save_data["player_char"] = id
 	save_data["parent_char"] = PARENTS.get(id, "carrot_a")
 	player.change_skin(id)
+	# The demo camera's smoothing must not pan across the staging position
+	# when the opening event places the player just before its reveal.
+	camera_damping = 0.0
 	_begin_world_zoom(FIELD_ZOOM, 0.0)
 	var new_map := str(save_data.get("current_map", "bg_jjangpu"))
 	var at := Legacy.vec(save_data.get("player_pos"), NEW_POS)
 	if not load_map(new_map, at):
 		load_map("bg_jjangpu", NEW_POS)
 	ui.clear_overlays()
+	ui.options_button.modulate.a = 1.0
+	if from_selector:
+		# Switch from the picker to the original first event entirely under black.
+		# Only the event's FADEIN reveals its final character placement.
+		fade_to(1.0, 0.0)
+		ui.finish_character_choice()
+		selection_pending = false
+		new_game_handoff = true
+		_auto_event()
+		if vm.active():
+			new_game_handoff = vm.top_id == "ev_gl_field_boot"
+			return
+		new_game_handoff = false
 	ui.set_fade(0.0, 0.4)
 	ui.options_button.show()
 	if not saved_disk.is_empty():
