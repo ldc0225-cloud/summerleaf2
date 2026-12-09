@@ -13,6 +13,8 @@ var illustrations := {}
 var illustrated_dialogue := false
 var speech_art := false
 var captured_picture := false
+var fading_in := false
+var fading_out := false
 var dt := 1.0 / 60.0
 
 func _initialize() -> void:
@@ -29,6 +31,13 @@ func tick() -> void:
 	game._physics_process(dt)
 	for row: Dictionary in game.vm.stack:
 		opened[row["id"]] = true
+	for job: Dictionary in game.appearance_jobs:
+		var alpha: float = job["actor"].modulate.a
+		if alpha > 0.05 and alpha < 0.95:
+			if job["remove"]:
+				fading_out = true
+			else:
+				fading_in = true
 	if game.ui.scene_picture.visible:
 		illustrations[game.ui.scene_picture.texture.resource_path] = true
 		illustrated_dialogue = illustrated_dialogue or game.vm.prompt == "talk"
@@ -169,6 +178,7 @@ func run() -> void:
 		need(game.map_id == "bg_jjangpu" and opened.get("ev_flower1_5_6", false) and game.lookup("progress_flower1_1") == 1008, "the real chapter outro plays and completes")
 		need(bookmark is Dictionary and int(bookmark.get("progress_flower1_1", 0)) == 1008, "the completed chapter is written to disk")
 	need(game.vm.unsupported.is_empty(), "chapter encounters no unsupported event commands")
+	need(fading_in and fading_out and game.appearance_jobs.is_empty(), "story PLACE fades in and out, without leaving transition jobs")
 	var villagers: Array = game.actor_list("nachos_a")
 	if need(not villagers.is_empty() and villagers[0].roam_mode == "wander", "original market NPC loads authored randomwalk"):
 		var npc: Variant = villagers[0]
@@ -182,7 +192,18 @@ func run() -> void:
 		need(not npc.path.is_empty() and npc.path[0].distance_to(npc.origin) <= 64.0 and game._walkable(npc.path[0]), "ambient NPC chooses a reachable point inside its radius")
 		npc.update_actor(0.08)
 		need(npc.position.distance_to(initial) > 0.0, "ambient NPC really walks")
-	print("CHAPTER_ONE checks=", checks, " failures=", failures, " events=", opened)
+	game.music_stop({"fade_out": 0.0})
+	game.music.stream = null
+	await create_timer(0.2).timeout
 	game.queue_free()
 	await process_frame
+	# A fresh scene must load the completed bookmark, not re-enter chapter one.
+	game = Game.instantiate()
+	root.add_child(game)
+	game.set_physics_process(false)
+	need(game.saved_disk.get("progress_flower1_1", 0) == 1008 and game.saved_disk.get("current_map") == "bg_jjangpu",
+		"fresh runtime loads the finished chapter bookmark")
+	game.queue_free()
+	await process_frame
+	print("CHAPTER_ONE checks=", checks, " failures=", failures, " events=", opened)
 	quit(0 if failures.is_empty() else 1)

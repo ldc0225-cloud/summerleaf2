@@ -20,6 +20,8 @@ var anim_interval := 0.12
 var animation_state := ""
 var cached_frames: Dictionary = {}
 var forced_anim := ""
+var forced_hold := false
+var forced_loop := true
 var forced_time := 0.0
 var path := PackedVector2Array()
 var path_copy := PackedVector2Array()
@@ -351,13 +353,16 @@ func update_actor(dt: float) -> void:
 		var next := ("run" if roam_running else "walk") if moved.length_squared() > 0.004 else "idle"
 		if ground_jump > 0.0:
 			next = "jump"
-		if forced_time > 0.0 and not forced_anim.is_empty():
+		if (forced_hold or forced_time > 0.0) and not forced_anim.is_empty():
 			next = forced_anim
 		select_animation(next)
 	refresh_height()
 	anim_elapsed += dt
 	if frames.size() > 1:
-		draw_frame(int(anim_elapsed / anim_interval))
+		var frame := int(anim_elapsed / anim_interval)
+		if (forced_hold or forced_time > 0.0) and not forced_loop:
+			frame = mini(frame, frames.size() - 1)
+		draw_frame(frame)
 
 
 func refresh_height() -> void:

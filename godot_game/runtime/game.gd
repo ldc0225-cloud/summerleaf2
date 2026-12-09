@@ -41,6 +41,12 @@ var music := AudioStreamPlayer.new()
 var music_key := ""
 var music_loop := false
 var music_fx: Tween
+var music_queued: Dictionary = {}
+var music_pending_key := ""
+var music_event_touched := false
+var music_event_persist := false
+var music_map_pending := false
+var music_level := 0.8
 var options_button: Button
 var actor_nodes: Array[Actor] = []
 var field_art_watch: Array[Actor] = []
@@ -177,7 +183,9 @@ func _ready() -> void:
 		vm.start("ev_intro_scene")
 
 func _exit_tree() -> void:
-	if is_instance_valid(music) and music.is_inside_tree():
+	if music_fx != null:
+		music_fx.kill()
+	if is_instance_valid(music):
 		music.stop()
 		music.stream = null
 
@@ -215,7 +223,7 @@ func _make_graphics() -> void:
 				ellipse.set_pixel(x, y, Color.WHITE)
 	shade = ImageTexture.create_from_image(ellipse)
 	add_child(music)
-	music.finished.connect(func() -> void: if music_loop: music.play())
+	music.finished.connect(_music_finished)
 
 func _use_inputs() -> void:
 	_bind("go_left", [KEY_LEFT, KEY_A], [JOY_BUTTON_DPAD_LEFT])
@@ -341,9 +349,11 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 				var config: Dictionary = effects[kind].duplicate()
 				config["kind"] = kind
 				screen_fx(config)
-	var track := str(field.get("music", ""))
-	if startup_phase == 2 and not track.is_empty():
-		music_play({"music": track, "loop": field.get("music_loop", true), "volume": field.get("music_volume", 0.8)})
+	if startup_phase == 2:
+		if vm.active():
+			music_map_pending = true
+		else:
+			_map_music(false)
 	ui.map_changed()
 	_project_world()
 	return true
@@ -443,14 +453,43 @@ func waypoints(raw: Variant) -> PackedVector2Array:
 			points.append(Legacy.vec(raw))
 	return points
 
-func place(step: Dictionary) -> void:
+var appearance_jobs: Array[Dictionary] = []
+
+func update_placement(dt: float) -> void:
+	for index in range(appearance_jobs.size() - 1, -1, -1):
+		var job: Dictionary = appearance_jobs[index]
+		var actor: Actor = job["actor"]
+		if not is_instance_valid(actor) or actor.is_queued_for_deletion():
+			appearance_jobs.remove_at(index)
+			continue
+		job["elapsed"] = float(job["elapsed"]) + dt
+		var ratio := clampf((float(job["elapsed"]) + 0.00001) / float(job["duration"]), 0.0, 1.0)
+		actor.modulate.a = lerpf(job["from"], job["to"], ratio)
+		if ratio >= 1.0:
+			appearance_jobs.remove_at(index)
+			if job["remove"]:
+				_remove_actor(actor)
+
+func _fade_placement(actor: Actor, duration: float, remove: bool) -> void:
+	if not remove:
+		actor.modulate.a = 0.0
+	appearance_jobs.append({"actor": actor, "elapsed": 0.0, "duration": duration, "remove": remove,
+		"from": actor.modulate.a, "to": 0.0 if remove else 1.0})
+
+func place(step: Dictionary) -> float:
+	var fade_time := maxf(0.05, float(step.get("appear_sec", 0.85))) if str(step.get("appear", "")).to_lower() == "fade" else 0.0
+	var used_fade := false
 	var entries := str(step.get("target", step.get("name", ""))).replace(";", ",").split(",", false)
 	if str(step.get("action", "")).to_lower() == "remove":
 		for actor: Actor in actor_list(",".join(entries)):
 			if actor.authored.get("_port_persist", false) or step.get("persist", false):
 				_track_prop(actor, true)
-			_remove_actor(actor)
-		return
+			if fade_time > 0.0 and actor.visible:
+				_fade_placement(actor, fade_time, true)
+				used_fade = true
+			else:
+				_remove_actor(actor)
+		return fade_time if used_fade else 0.0
 	var slot := 0
 	for raw: String in entries:
 		var key := _resolve(raw.strip_edges())
@@ -479,9 +518,19 @@ func place(step: Dictionary) -> void:
 		if step.has("pos"):
 			actor.position = at
 			actor.previous = at
-		actor.visible = true
-		actor.clear_motion()
-		actor.set_dir(str(step.get("dir", "")))
+			actor.origin = at
+			actor.clear_motion()
+		if actor != player and step.has("behavior"):
+			actor.set_ambient_behavior(step["behavior"])
+		actor.visible = on(step.get("visible", true))
+		actor.modulate.a = 1.0
+		if actor.visible and fade_time > 0.0:
+			_fade_placement(actor, fade_time, false)
+			used_fade = true
+		if step.has("dir"):
+			actor.clear_motion()
+			var facing := str(step["dir"]).to_lower()
+			actor.set_dir(("right" if player.position.x >= actor.position.x else "left") if facing == "player" else facing)
 		if step.has("zoom"):
 			actor.set_base_zoom(float(step["zoom"]))
 		if step.has("height"):
@@ -492,6 +541,7 @@ func place(step: Dictionary) -> void:
 			actor.authored["_port_persist"] = true
 			_track_prop(actor, false)
 	_restore_followers(false)
+	return fade_time if used_fade else 0.0
 
 func _track_prop(actor: Actor, removed: bool) -> void:
 	var maps_saved: Dictionary = save_data.get("placed_by_map", {})
@@ -704,7 +754,7 @@ func carry(step: Dictionary) -> void:
 		carried.height_offset = 0.0
 		carried = null
 
-func animation_step(step: Dictionary) -> void:
+func animation_step(step: Dictionary) -> float:
 	var id := str(step.get("name", ""))
 	if str(step.get("type", "")) == "ANIM_ONCE" and not id.is_empty():
 		var frames: Array[Texture2D] = data.frames_in("images/event/" + id)
@@ -716,22 +766,32 @@ func animation_step(step: Dictionary) -> void:
 			effect.draw_frame(0)
 			effect.set_projection(last_skew, last_tilt)
 			create_tween().bind_node(effect).tween_callback(_remove_actor.bind(effect)).set_delay(effect.anim_interval * frames.size())
-			return
+			return maxf(0.0, effect.anim_interval * frames.size()) if on(step.get("wait", false)) else 0.0
+	var hold := str(step.get("mode", "once")) == "hold"
+	var duration := maxf(0.05, float(step.get("val", step.get("duration", 1.0))))
+	var loop := on(step.get("loop", hold))
+	var applied := false
 	for actor: Actor in actor_list(str(step.get("target", "player"))):
-		actor.forced_anim = str(step.get("anim", step.get("action", "idle")))
-		var duration := maxf(0.12, float(step.get("val", 0.5)))
+		var name := str(step.get("name", step.get("anim", step.get("action", "idle"))))
+		actor.clear_motion()
+		actor.cancel_event_hop()
+		actor.forced_anim = name
 		actor.forced_time = duration
-		if actor.forced_anim in ["jump", "hop"]:
-			actor.event_hop(duration, float(step.get("height", 50.0)), on(step.get("loop", false)))
-		else:
-			actor.cancel_event_hop()
+		actor.forced_hold = hold
+		actor.forced_loop = loop and name != "falldown"
 		actor.set_dir(str(step.get("dir", "")))
+		actor.select_animation(name)
+		actor.anim_elapsed = 0.0
+		if name in ["jump", "hop"]:
+			actor.event_hop(duration, float(step.get("height", 50.0)), hold and loop)
+		applied = true
+	return duration if applied and not hold and on(step.get("wait", true)) else 0.0
 
 func _tick_ambient_npc(actor: Actor, dt: float) -> void:
 	if actor.roam_mode not in ["wander", "randomplay"] or actor == player or actor.is_prop or not actor.visible or is_instance_valid(actor.following):
 		return
 	actor.roam_clock = maxf(0.0, actor.roam_clock - dt)
-	if actor.roam_clock > 0.0 or not actor.path.is_empty() or actor.forced_time > 0.0 or actor.event_hop_duration > 0.0:
+	if actor.roam_clock > 0.0 or not actor.path.is_empty() or actor.forced_hold or actor.forced_time > 0.0 or actor.event_hop_duration > 0.0:
 		return
 	# Cutscene directives and activity-owned actors take priority over ambient movement.
 	if actor.position.distance_squared_to(camera_pos) > 450.0 * 450.0:
@@ -1823,8 +1883,16 @@ func restore_event(checkpoint: Dictionary) -> void:
 func _event_ended(id: String, ok: bool) -> void:
 	for actor: Actor in actor_nodes:
 		actor.end_event_zoom(ok)
+		actor.forced_hold = false
+		actor.forced_time = 0.0
+		actor.cancel_event_hop()
 		actor.set_entity_fx(actor.persisted_fx, false)
 	ui.hide_picture()
+	if (music_event_touched and (not music_event_persist or not ok)) or (music_map_pending and not music_event_touched):
+		_map_music(music_event_touched)
+	music_event_touched = false
+	music_event_persist = false
+	music_map_pending = false
 	if id == "ev_intro_scene" and startup_phase == 0:
 		startup_phase = 1
 		session["gamestart"] = 1
@@ -2054,23 +2122,87 @@ func entity_fx(step: Dictionary) -> void:
 			actor.authored["_port_persist"] = true
 			_track_prop(actor, false)
 
+func _map_music(force: bool) -> void:
+	var field: Dictionary = world_map.get("field", {})
+	var track := str(field.get("music", "")).strip_edges()
+	if not track.is_empty():
+		music_play({"music": track, "loop": field.get("music_loop", true),
+			"volume": field.get("music_volume", 0.8), "fade_in": 1.8, "queue": false})
+	elif force:
+		music_stop({"fade_out": 1.8})
+
+func _music_finished() -> void:
+	if not music_queued.is_empty():
+		var step := music_queued
+		music_queued = {}
+		step["queue"] = false
+		music_play(step)
+	elif music_loop and music_pending_key.is_empty():
+		music.play()
+		music.stream_paused = not on(save_data.get("music_enabled", true))
+
+func event_music(step: Dictionary, kind: String) -> void:
+	match kind:
+		"MUSIC_PAUSE":
+			music.stream_paused = true
+			return
+		"MUSIC_RESUME":
+			music.stream_paused = not on(save_data.get("music_enabled", true))
+			return
+	music_event_touched = true
+	music_event_persist = on(step.get("persist", false))
+	if kind == "MUSIC_PLAY":
+		music_play(step)
+	elif kind == "MUSIC_END":
+		music_stop({"fade_out": 0.0})
+	else:
+		music_stop(step)
+
 func music_play(step: Dictionary) -> void:
-	var requested := str(step.get("music", ""))
-	if music.playing and requested == music_key:
+	var requested := str(step.get("music", step.get("name", ""))).strip_edges()
+	if requested.is_empty() or requested == music_pending_key:
+		return
+	if music.playing and requested == music_key and music_pending_key.is_empty():
 		return
 	var stream := data.audio(requested)
 	if stream == null:
-		return # Lite and tracks not in the partial cue-name map are optional.
+		return # The Android Lite pack deliberately omits music.
+	var level := clampf(float(step.get("volume", music_level)), 0.0, 1.0)
+	if music.playing and requested == music_key:
+		# Returning to the playing track cancels its pending fade out.
+		music_fx.kill()
+		music_pending_key = ""
+		music_queued.clear()
+		music_loop = on(step.get("loop", music_loop))
+		music_level = level
+		music.volume_db = linear_to_db(maxf(0.001, level))
+		return
+	var loop := on(step.get("loop", false))
+	var fade := maxf(0.0, float(step.get("fade_in", step.get("fadein", 0.0))))
+	if music.playing and not music.stream_paused and music_pending_key.is_empty() and not music_loop and on(step.get("queue", true)):
+		music_queued = step.duplicate()
+		return
 	if music_fx != null:
 		music_fx.kill()
+	music_queued.clear()
+	if music.playing and not music.stream_paused:
+		music_pending_key = requested
+		music_fx = create_tween()
+		music_fx.tween_property(music, "volume_db", -60.0, 0.35)
+		music_fx.tween_callback(_start_music.bind(requested, stream, loop, level, fade))
+	else:
+		_start_music(requested, stream, loop, level, fade)
+
+func _start_music(key: String, stream: AudioStream, loop: bool, level: float, fade: float) -> void:
+	music_pending_key = ""
 	music.stream = stream
-	music_key = requested
-	music_loop = step.get("loop", true)
-	var target_db := linear_to_db(clampf(float(step.get("volume", 0.8)), 0.001, 1.0))
-	var fade := maxf(0.0, float(step.get("fade_in", 0.0)))
-	music.volume_db = -50.0 if fade > 0.0 else target_db
+	music_key = key
+	music_loop = loop
+	music_level = level
+	var target_db := linear_to_db(maxf(0.001, level))
+	music.volume_db = -60.0 if fade > 0.0 else target_db
 	music.play()
-	music.stream_paused = not bool(save_data.get("music_enabled", true))
+	music.stream_paused = not on(save_data.get("music_enabled", true))
 	if fade > 0.0:
 		music_fx = create_tween()
 		music_fx.tween_property(music, "volume_db", target_db, fade)
@@ -2078,11 +2210,18 @@ func music_play(step: Dictionary) -> void:
 func music_stop(step: Dictionary) -> void:
 	if music_fx != null:
 		music_fx.kill()
+	music_queued.clear()
 	music_loop = false
-	var fade := maxf(0.0, float(step.get("fade_out", 0.0)))
-	if fade <= 0.0:
-		music.stop()
+	var fade := maxf(0.0, float(step.get("fade_out", step.get("fadeout", 0.2))))
+	if not music.playing or music.stream_paused or fade <= 0.0:
+		_end_music()
 	else:
+		music_pending_key = "__stop"
 		music_fx = create_tween()
-		music_fx.tween_property(music, "volume_db", -50.0, fade)
-		music_fx.tween_callback(music.stop)
+		music_fx.tween_property(music, "volume_db", -60.0, fade)
+		music_fx.tween_callback(_end_music)
+
+func _end_music() -> void:
+	music.stop()
+	music_key = ""
+	music_pending_key = ""

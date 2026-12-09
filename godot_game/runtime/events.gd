@@ -186,6 +186,7 @@ func confirm(accept := true) -> void:
 	game.clear_prompt()
 
 func update(dt: float) -> void:
+	game.update_placement(dt)
 	if not active():
 		return
 	if pause > 0.0:
@@ -290,7 +291,7 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 					if bool(step.get("wait", false)) and not actor.path_loop:
 						motion_wait = actor
 		"PLACE":
-			game.place(step)
+			pause = game.place(step)
 		"CHANGE":
 			pause = game.change_event_actor(step)
 		"FOLLOW_START", "FOLLOW_STOP":
@@ -341,10 +342,8 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 				else:
 					game.show_prompt("", "계속")
 					prompt = "talk"
-		"MUSIC_PLAY":
-			game.music_play(step)
-		"MUSIC_STOP", "MUSIC_END":
-			game.music_stop(step)
+		"MUSIC_PLAY", "MUSIC_STOP", "MUSIC_END", "MUSIC_PAUSE", "MUSIC_RESUME":
+			game.event_music(step, kind)
 		"EVT_STOP_BEGIN":
 			escape_at = int(state["cursor"]) + 1
 			escape_overlay = str(step.get("after_overlay", ""))
@@ -354,7 +353,7 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 		"ENTITY_FX":
 			game.entity_fx(step)
 		"ANIM_ONCE", "ACTION_ANIM":
-			game.animation_step(step)
+			pause = game.animation_step(step)
 		"CARRY":
 			game.carry(step)
 		"LOOP_START":
