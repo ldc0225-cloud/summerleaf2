@@ -81,6 +81,7 @@ var walk_mask: Image
 var map_id := ""
 var blockers: Array[Actor] = []
 var blocked_zones: Array[Dictionary] = []
+var interaction_speaker: Actor
 var prior_zones: Dictionary = {}
 var save_data: Dictionary = {}
 var session: Dictionary = {}
@@ -293,6 +294,8 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		swing = null
 		swing_source = ""
 	field_presence.clear(self)
+	interaction_speaker = null
+	ui.set_field_hints([])
 	var player_skin := str(save_data.get("player_char", "summer_k"))
 	if is_instance_valid(player):
 		player_skin = player.actor_id
@@ -376,7 +379,13 @@ func _map_entity(entry: Dictionary, prop: bool) -> void:
 	if id.is_empty():
 		return
 	var inherited: Dictionary = (data.objects if prop else data.characters).get(id, {}).duplicate(true)
+	var inherited_interact: Variant = inherited.get("interact", {})
+	var instance_interact: Variant = entry.get("interact", {})
 	inherited.merge(entry, true)
+	if inherited_interact is Dictionary and instance_interact is Dictionary:
+		var merged: Dictionary = inherited_interact.duplicate()
+		merged.merge(instance_interact, true)
+		inherited["interact"] = merged
 	var t := Legacy.vec(entry.get("pos"))
 	var key := str(entry.get("instance_id", "%s@%s_%s" % [id, int(t.x), int(t.y)]))
 	if actors_by_key.has(key):
@@ -402,6 +411,8 @@ func _spawn(id: String, key: String, at: Vector2, entry: Dictionary, prop: bool)
 	return actor
 
 func _remove_actor(actor: Actor) -> void:
+	if interaction_speaker == actor:
+		interaction_speaker = null
 	if carried == actor:
 		carried = null
 	if actor == player:
@@ -992,8 +1003,13 @@ func _zone_contains(rect: Rect2, at: Vector2) -> bool:
 func _valid_event(id: String) -> bool:
 	return not id.is_empty() and not data.event(id).is_empty()
 
-func _start_field_interaction(id: String) -> bool:
+func _start_field_interaction(id: String, source: Actor = null) -> bool:
 	if vm.start(id):
+		if is_instance_valid(source) and not source.is_prop:
+			interaction_speaker = source
+			var spec: Dictionary = source.authored.get("interact", {})
+			if on(spec.get("face_player_on_talk", true)):
+				source.set_dir("left" if player.position.x < source.position.x else "right")
 		_clear_walk_route()
 		ui.set_field_hints([])
 		return true
@@ -1029,7 +1045,7 @@ func _trigger_in_range(confirm: bool, pointer: Variant = null) -> bool:
 func _actor_interactions(icon_only := false) -> Array[Dictionary]:
 	var choices: Array[Dictionary] = []
 	for actor: Actor in actor_nodes:
-		if actor == player or actor == carried or not actor.visible:
+		if actor == player or actor == carried or not actor.visible or actor.modulate.a <= 0.0 or actor.visual.self_modulate.a <= 0.0:
 			continue
 		var interact: Variant = actor.authored.get("interact", {})
 		if not interact is Dictionary or not on(interact.get("enabled", false)) or (icon_only and not on(interact.get("prompt_enabled", true))):
@@ -1038,15 +1054,29 @@ func _actor_interactions(icon_only := false) -> Array[Dictionary]:
 		var distance := player.position.distance_to(actor.position + offset)
 		if distance > float(interact.get("range", 16 if actor.is_prop else 48)):
 			continue
-		for binding in interact.get("bindings", []):
+		var bindings: Array = interact.get("bindings", []) if interact.get("bindings", []) is Array else []
+		if bindings.is_empty() and interact.has("event_id"):
+			var condition: Variant = interact.get("condition", "")
+			if str(condition).strip_edges().is_empty():
+				condition = interact.get("when", "")
+			bindings = [{"event_id": interact["event_id"], "condition": condition, "priority": interact.get("priority", 100)}]
+		var selected := ""
+		var priority := INF
+		for binding in bindings:
 			if not binding is Dictionary:
 				continue
 			var id := str(binding.get("event_id", "")).strip_edges()
+			var rank := float(binding.get("priority", 100))
+			if not selected.is_empty() and (rank > priority or (rank == priority and id >= selected)):
+				continue
 			if _valid_event(id) and vm.test_condition(binding.get("condition", "")):
-				var anchor := actor.position + Vector2(float(interact.get("prompt_offset_x", 0.0)), float(interact.get("prompt_offset_y", -28.0)))
-				choices.append({"event": id, "score": float(binding.get("priority", 0)) * 1000.0 - distance,
-					"actor": actor, "anchor": anchor, "set": str(interact.get("prompt_set", "pushbutton01"))})
-	choices.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["score"] > b["score"])
+				selected = id
+				priority = rank
+		if not selected.is_empty():
+			var anchor := actor.position + Vector2(float(interact.get("prompt_offset_x", 0.0)), float(interact.get("prompt_offset_y", -28.0)))
+			choices.append({"event": selected, "distance": distance,
+				"actor": actor, "anchor": anchor, "set": str(interact.get("prompt_set", "pushbutton01"))})
+	choices.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["distance"] < b["distance"])
 	return choices
 
 func _interact_actor(pointer: Variant = null) -> bool:
@@ -1058,7 +1088,7 @@ func _interact_actor(pointer: Variant = null) -> bool:
 			var foot := actor.position - Vector2(0.0, actor.height_offset)
 			if not Rect2(foot - Vector2(dim.x * 0.5, dim.y), dim).grow(4.0).has_point(pointer):
 				continue
-		if _start_field_interaction(option["event"]):
+		if _start_field_interaction(option["event"], actor):
 			return true
 	return false
 
@@ -1078,14 +1108,11 @@ func _sync_field_hints() -> void:
 			if _zone_contains(rect, player.position) and _zone_ok(zone) and _valid_event(id):
 				hints.append({"event": id, "at": _world_to_hud(rect.get_center() + Vector2(0, -6)), "set": "pushbutton01"})
 		if hints.size() < 6:
-			var shown: Dictionary = {}
 			for choice in _actor_interactions(true):
 				if hints.size() == 6:
 					break
-				if shown.has(choice["actor"]):
-					continue
-				shown[choice["actor"]] = true
-				hints.append({"event": choice["event"], "at": _world_to_hud(choice["anchor"]), "set": choice["set"]})
+				hints.append({"event": choice["event"], "at": _world_to_hud(choice["anchor"]),
+					"set": choice["set"], "actor": choice["actor"]})
 	ui.set_field_hints(hints)
 
 func tap_field(at: Vector2) -> void:
@@ -1099,8 +1126,10 @@ func tap_field(at: Vector2) -> void:
 		if Rect2(hint["at"] - Vector2(13, 13), Vector2(26, 26)).has_point(at):
 			_sync_field_hints()
 			for candidate in ui.field_hints:
-				if candidate["event"] == hint["event"] and Rect2(candidate["at"] - Vector2(13, 13), Vector2(26, 26)).has_point(at):
-					if _start_field_interaction(candidate["event"]):
+				if candidate["event"] != hint["event"] or candidate.get("actor") != hint.get("actor"):
+					continue
+				if Rect2(candidate["at"] - Vector2(13, 13), Vector2(26, 26)).has_point(at):
+					if _start_field_interaction(candidate["event"], candidate.get("actor")):
 						return
 			break
 	if not _interact_actor(point):
@@ -1685,11 +1714,14 @@ func _physics_process(dt: float) -> void:
 			_field_move(dt)
 		vm.update(dt)
 		var allow_ambient := not field_activity_active()
+		var talking := vm.prompt in ["talk", "auto"]
 		for actor: Actor in actor_nodes:
 			if not hidden_party.has(actor) and (actor != player or (not is_instance_valid(bullfrog) and not _lotus_active() and not _swing_active() and not is_instance_valid(baseball))):
-				if allow_ambient and not actor.is_prop and not actor.roam_mode.is_empty() and (not vm.active() or actor.roam_mode == "randomplay"):
+				if allow_ambient and actor != interaction_speaker and not actor.is_prop and not actor.roam_mode.is_empty() and (not vm.active() or actor.roam_mode == "randomplay"):
 					_tick_ambient_npc(actor, dt)
-				actor.update_actor(dt)
+				# The original pauses ordinary paths and following during dialogue,
+				# but still advances an airborne actor and non-motion animation.
+				actor.update_actor(dt, not talking or (not actor.is_prop and actor.event_hop_duration > 0.0))
 		if is_instance_valid(racing) and not vm.active():
 			racing.tick(dt)
 		if is_instance_valid(baseball) and not vm.active():
@@ -1928,6 +1960,7 @@ func restore_event(checkpoint: Dictionary) -> void:
 	ui.options_button.show()
 
 func _event_ended(id: String, ok: bool) -> void:
+	interaction_speaker = null
 	for actor: Actor in actor_nodes:
 		actor.end_event_zoom(ok)
 		actor.forced_hold = false

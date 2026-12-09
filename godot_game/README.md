@@ -45,6 +45,8 @@ cp "$project/tests/runtime_smoke.gd" "$out/"
 
 `tests/one_tap_smoke.gd`는 원본 이벤트 박스와 오브젝트에 한 번 탭해 들어가는 흐름을, `tests/field_route_smoke.gd`는 터치 이동 경로를, `tests/restart_story_smoke.gd`는 격리 저장 파일의 재시작을 검증한다. `tests/cloud_shadows_smoke.gd`는 원본 구름 PNG가 밝은 구름이 아니라 어두운 그림자로 그려지는지, `tests/field_screen_fx_smoke.gd`는 실내 비네팅과 연못의 비가 맵 설정을 따르는지 확인한다.
 
+`tests/npc_talk_smoke.gd`는 실제 짱푸·연못에서 NPC를 한 번 탭했을 때의 대화와 방향 전환, 대화 중 이동 일시정지, 연못의 결과별 대사를 확인한다.
+
 Android용 프리셋은 별도 패키지 이름의 ARM64 미리보기다. 라이트 APK를 만들 때는 Android SDK·Godot 내보내기 템플릿과 같은 테스트용 서명 키를 사용한다. 이 브랜치는 Pygame APK 워크플로가 자동으로 돌지 않는 작업 브랜치다.
 
 [현재 옮긴 범위와 남은 작업](../docs/godot-migration-status.md)

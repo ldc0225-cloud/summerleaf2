@@ -322,7 +322,7 @@ func cancel_event_hop() -> void:
 		ground_jump = 0.0
 	event_hop_duration = 0.0
 
-func update_actor(dt: float) -> void:
+func update_actor(dt: float, advance_motion := true) -> void:
 	if tint_material != null and fx_pulse:
 		_tick_entity_tint(dt)
 	if event_hop_duration > 0.0:
@@ -337,7 +337,7 @@ func update_actor(dt: float) -> void:
 		if zoom_elapsed >= zoom_duration:
 			zoom_duration = 0.0
 		_update_sprite_basis()
-	if is_instance_valid(following) and path.is_empty():
+	if advance_motion and is_instance_valid(following) and path.is_empty():
 		var goal: Variant = following.trail_goal(follow_distance)
 		if goal is Vector2:
 			position = position.move_toward(goal, dt * follow_speed)
@@ -345,8 +345,8 @@ func update_actor(dt: float) -> void:
 			var diff := following.position - position
 			if diff.length() > follow_distance:
 				position += diff.normalized() * minf(diff.length() - follow_distance, dt * follow_speed)
-	var moving_anim := path_anim if not path.is_empty() else ""
-	if not path.is_empty():
+	var moving_anim := path_anim if advance_motion and not path.is_empty() else ""
+	if advance_motion and not path.is_empty():
 		var speed := Pace.grid_speed(path[0] - position, path_grid, path_speed / Pace.REFERENCE_HZ) if path_grid > 0 else path_speed
 		position = position.move_toward(path[0], dt * speed)
 		if position.is_equal_approx(path[0]):
