@@ -214,6 +214,15 @@ func set_dir(direction: String) -> void:
 	if direction == "right" or direction == "left":
 		right = direction == "right"
 
+func stop_for_facing() -> void:
+	clear_motion()
+	cancel_event_hop()
+	forced_hold = false
+	forced_time = 0.0
+	forced_anim = ""
+	previous = position
+	select_animation("idle")
+
 func select_animation(next: String) -> void:
 	if is_prop:
 		return

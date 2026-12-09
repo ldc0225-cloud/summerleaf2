@@ -475,13 +475,22 @@ func _resolve(key: String) -> String:
 			return str(other[index])
 	return key
 
-func actor_list(targets: String) -> Array[Actor]:
+func _actor_tokens(raw: Variant) -> PackedStringArray:
+	var found := PackedStringArray()
+	if raw is Array:
+		for part in raw:
+			found.append_array(_actor_tokens(part))
+	elif raw != null:
+		found = str(raw).replace(";", ",").split(",", false)
+	return found
+
+func actor_list(targets: Variant) -> Array[Actor]:
 	var found: Array[Actor] = []
-	for raw: String in targets.replace(";", ",").split(",", false):
+	for raw: String in _actor_tokens(targets):
 		var token := raw.strip_edges()
 		if token.to_lower() in ["all_npcs", "allnpc", "all_npc", "*npcs"]:
-			for member: Actor in actor_nodes:
-				if member != player and not member.is_prop and not found.has(member):
+			for member: Actor in field_npcs:
+				if not found.has(member):
 					found.append(member)
 			continue
 		var key := _resolve(token)
@@ -556,15 +565,7 @@ func place(step: Dictionary) -> float:
 	for raw: String in entries:
 		var key := _resolve(raw.strip_edges())
 		var matches := actor_list(key)
-		var at: Vector2 = Legacy.vec(step.get("pos"), player.position)
-		var spacing := maxf(0.0, float(step.get("spacing", 50.0)))
-		if entries.size() > 1:
-			match str(step.get("group", step.get("layout", "circle"))).to_lower():
-				"left", "l": at.x -= spacing * slot
-				"up", "top", "u": at.y -= spacing * slot
-				"down", "bottom", "d": at.y += spacing * slot
-				"right", "r": at.x += spacing * slot
-				_: at += Vector2.from_angle(-PI * 0.5 + TAU * slot / entries.size()) * spacing
+		var at: Vector2 = Legacy.vec(step.get("pos"), player.position) + Events.formation_offset(step, slot, entries.size())
 		slot += 1
 		var actor: Actor
 		if not matches.is_empty():

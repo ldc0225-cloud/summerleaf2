@@ -405,17 +405,64 @@ func _move_step(step: Dictionary, state: Dictionary) -> void:
 	for movement: Dictionary in bundle:
 		_move_actors(movement, bundle.size() > 1 or game.on(movement.get("wait", false)))
 
+static func formation_offset(step: Dictionary, index: int, count: int) -> Vector2:
+	if count < 2:
+		return Vector2.ZERO
+	var spacing := maxf(0.0, FieldArt.number(step.get("spacing"), 50.0))
+	var layout := ""
+	for key: String in ["group", "layout", "group_layout", "formation"]:
+		layout = str(step.get(key, "") if step.get(key) != null else "").strip_edges().to_lower()
+		if not layout.is_empty():
+			break
+	match layout:
+		"left", "l": return Vector2.LEFT * spacing * index
+		"right", "r": return Vector2.RIGHT * spacing * index
+		"up", "top", "u": return Vector2.UP * spacing * index
+		"down", "bottom", "d": return Vector2.DOWN * spacing * index
+		_: return Vector2.from_angle(-PI * 0.5 + TAU * index / count) * spacing
+
+func _apply_move_facing(actor, step: Dictionary) -> bool:
+	var direction := str(step.get("dir", "")).strip_edges().to_lower()
+	if direction.is_empty():
+		direction = str(step.get("face", "")).strip_edges().to_lower()
+	match direction:
+		"l": direction = "left"
+		"r": direction = "right"
+		"player", "face_player", "toward_player", "to_player", "look_player":
+			if actor == game.player:
+				return true
+			direction = "left" if game.player.position.x < actor.position.x else "right"
+		"left", "right": pass
+		_: return false
+	actor.set_dir(direction)
+	return true
+
 func _move_actors(step: Dictionary, wait: bool) -> void:
 	var points: PackedVector2Array = game.waypoints(step.get("pos"))
-	for actor in game.actor_list(str(step.get("target", "player"))):
-		actor.set_dir(str(step.get("dir", "")))
+	var actors: Array = game.actor_list(step.get("target", "player"))
+	for index in actors.size():
+		var actor = actors[index]
 		if points.is_empty():
+			if _apply_move_facing(actor, step):
+				actor.stop_for_facing()
+				if actor == game.player:
+					game._clear_walk_route()
 			continue
-		if game.on(step.get("instant", false)):
-			actor.clear_motion()
-			actor.position = points[-1]
+		var offset := formation_offset(step, index, actors.size())
+		var actor_points := points
+		if not offset.is_zero_approx():
+			actor_points = points.duplicate()
+			for point_index in actor_points.size():
+				actor_points[point_index] += offset
+		if FieldArt.on(step.get("instant", false)):
+			actor.stop_for_facing()
+			actor.position = actor_points[-1]
 			actor.previous = actor.position
+			actor.origin = actor.position
+			_apply_move_facing(actor, step)
+			actor.select_animation("idle")
 			continue
+		_apply_move_facing(actor, step)
 		var settings: Dictionary = game.data.characters.get(actor.actor_id, {})
 		var mask_nav: bool = actor == game.player or game.on(settings.get("mask_nav", false))
 		# Pygame's EVENT_MOVE_FORCE_DEFAULT is true: omitted flags are staging,
@@ -423,7 +470,7 @@ func _move_actors(step: Dictionary, wait: bool) -> void:
 		var raw: Variant = step.get("force", step.get("ignore_mask", step.get("noclip")))
 		var force: bool = raw == null or str(raw).strip_edges().is_empty() or FieldArt.on(raw)
 		var walk: Callable = game._field_walkable.bind(actor) if mask_nav and not force else Callable()
-		actor.motion_scripted(points, Pace.DIRECT_SPEED * float(step.get("speed", 1.0)),
+		actor.motion_scripted(actor_points, Pace.DIRECT_SPEED * float(step.get("speed", 1.0)),
 			game.on(step.get("loop", false)), str(step.get("move_anim", step.get("path_anim", ""))), walk)
 		if wait and not actor.path_loop and not motion_wait.has(actor):
 			motion_wait.append(actor)
