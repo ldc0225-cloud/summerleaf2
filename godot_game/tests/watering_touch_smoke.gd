@@ -67,6 +67,12 @@ func run() -> void:
 		tap(pending["at"])
 		need(game.vm.active() and game.vm.top_id == "ev_wateringcan", "tapping the original icon launches the pickup event")
 		tick()
+		need(game.carried == can and game.carry_flights.has(can) and game.lookup("progress_wateringcan") == 1001,
+			"original can is airborne before the event advances pickup progress")
+		for _i in 60:
+			tick()
+			if not game.vm.active():
+				break
 		need(is_instance_valid(game.carried) and game.carried.actor_id == "wateringcan2" and game.lookup("progress_wateringcan") == 1002,
 			"rotated/zoomed UI is not required: one tap picks up the full can")
 	print("WATER_TOUCH checks=", checks, " failures=", failures)

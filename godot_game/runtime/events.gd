@@ -10,6 +10,7 @@ var top_id := ""
 var pause := 0.0
 var prompt := ""
 var motion_wait: Array[Node2D] = []
+var carry_wait: Node2D
 var escape_overlay := ""
 var escape_at := -1
 var unsupported: Dictionary = {}
@@ -44,6 +45,7 @@ func _reset_waits() -> void:
 	pause = 0.0
 	prompt = ""
 	motion_wait.clear()
+	carry_wait = null
 	escape_at = -1
 	escape_overlay = ""
 
@@ -181,6 +183,7 @@ func confirm(accept := true) -> void:
 				game.player.clear_motion()
 			pause = 0.0
 			motion_wait.clear()
+			carry_wait = null
 			escape_at = -1
 			escape_overlay = ""
 		return
@@ -201,6 +204,9 @@ func update(dt: float) -> void:
 			game.clear_prompt()
 	if not prompt.is_empty():
 		return
+	if is_instance_valid(carry_wait) and game.carry_flights.has(carry_wait):
+		return
+	carry_wait = null
 	for actor in motion_wait:
 		if is_instance_valid(actor) and not actor.path.is_empty():
 			return
@@ -223,7 +229,7 @@ func update(dt: float) -> void:
 		state["cursor"] = index + 1
 		var step: Dictionary = steps[index]
 		perform(step, state)
-		if pause > 0.0 or not prompt.is_empty() or not motion_wait.is_empty():
+		if pause > 0.0 or not prompt.is_empty() or not motion_wait.is_empty() or is_instance_valid(carry_wait):
 			return
 
 func unported(kind: String, state: Dictionary, critical: bool) -> void:
@@ -351,7 +357,10 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 		"ANIM_ONCE", "ACTION_ANIM":
 			pause = game.animation_step(step)
 		"CARRY":
-			game.carry(step)
+			var item: Node2D = game.carry(step)
+			var wait: Variant = step.get("wait")
+			if is_instance_valid(item) and (wait == null or (str(wait).strip_edges().to_lower() not in ["0", "false", "f", "no", "n", "off"] if wait is String else bool(wait))):
+				carry_wait = item
 		"LOOP_START":
 			state["loop_at"] = int(state["cursor"])
 		"LOOP_END":

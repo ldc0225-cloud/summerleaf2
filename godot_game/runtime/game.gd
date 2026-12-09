@@ -61,6 +61,7 @@ var field_backdrop_zones: Array = []
 var actors_by_key: Dictionary = {}
 var player: Actor
 var carried: Actor
+var carry_flights: Dictionary = {}
 var racing: Racing
 var racing_options_were_visible := false
 var baseball: Baseball
@@ -324,6 +325,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	blocked_zones.clear()
 	prior_zones.clear()
 	carried = null
+	carry_flights.clear()
 	_clear_walk_route()
 	map_id = id
 	world_map = spec
@@ -431,7 +433,7 @@ func _spawn(id: String, key: String, at: Vector2, entry: Dictionary, prop: bool)
 func _register_zoom_detail(actor: Actor) -> void:
 	if actor.accepts_zoom_detail():
 		zoom_detail_props[actor] = true
-		actor.set_detail_alpha(1.0 if actor == carried else zoom_detail_alpha)
+		actor.set_detail_alpha(1.0 if actor == carried or carry_flights.has(actor) else zoom_detail_alpha)
 	elif zoom_detail_props.erase(actor):
 		actor.set_detail_alpha(1.0)
 
@@ -441,7 +443,7 @@ func _update_zoom_detail() -> void:
 		return
 	zoom_detail_alpha = opacity
 	for actor: Actor in zoom_detail_props:
-		if actor != carried:
+		if actor != carried and not carry_flights.has(actor):
 			actor.set_detail_alpha(opacity)
 
 func _remove_actor(actor: Actor) -> void:
@@ -451,6 +453,7 @@ func _remove_actor(actor: Actor) -> void:
 		interaction_speaker = null
 	if carried == actor:
 		carried = null
+	carry_flights.erase(actor)
 	if actor == player:
 		player.visible = false
 		return
@@ -830,21 +833,75 @@ func change_event_actor(step: Dictionary) -> float:
 			crossfade.chain().tween_callback(ghost.queue_free)
 	return seconds if changed else 0.0
 
-func carry(step: Dictionary) -> void:
-	var previous_carried := carried
-	var targets := actor_list(str(step.get("target", "")))
-	if str(step.get("action", "")) == "pick" and not targets.is_empty() and targets[0].is_prop:
-		carried = targets[0]
-		carried.visible = true
-	elif carried != null:
-		carried.position = Legacy.vec(step.get("pos"), player.position + last_dir * 15.0)
-		carried.height_offset = 0.0
+func _carry_anchor(facing_right: bool) -> Vector2:
+	return player.position + Vector2(12.0 if facing_right else -12.0, -6.0)
+
+func carry(step: Dictionary) -> Actor:
+	var holder := str(step.get("holder", step.get("who", "player"))).strip_edges()
+	if not holder.is_empty() and holder != "player":
+		return null
+	var action := str(step.get("action", step.get("mode", ""))).strip_edges().to_lower()
+	var target := str(step.get("target", step.get("name", step.get("item", "")))).strip_edges()
+	if action in ["pick", "take", "grab", "hold", "get", "pickup", "pick_up", "들기"]:
+		if target.is_empty() or is_instance_valid(carried):
+			return null
+		for item: Actor in actor_list(target):
+			var definition: Dictionary = data.objects.get(item.actor_id, {})
+			if not item.is_prop or not FieldArt.on(definition.get("is_holdable", false)) or carry_flights.has(item):
+				continue
+			item.clear_motion()
+			item.visible = true
+			item.set_detail_alpha(1.0)
+			carry_flights[item] = {"pick": true, "right": player.right}
+			carried = item
+			return item
+	elif action in ["put", "drop", "place", "release", "putdown", "put_down", "drop_down", "놓기", "내려놓기"]:
+		if not is_instance_valid(carried):
+			return null
+		var dest := player.position
+		if step.has("pos"):
+			var raw: Variant = step["pos"]
+			if not raw is Array or raw.size() < 2 or not str(raw[0]).is_valid_float() or not str(raw[1]).is_valid_float():
+				return null
+			dest = Vector2(float(raw[0]), float(raw[1]))
+			if not dest.is_finite():
+				return null
+		elif not target.is_empty():
+			# The authored story uses world positions; a named slot is not a
+			# world drop and must not silently consume the held object.
+			return null
+		var item := carried
+		item.visual.flip_h = false
+		item.ground_jump = 0.0
+		carry_flights[item] = {"pick": false, "destination": dest}
 		carried = null
-	if previous_carried != carried:
-		if is_instance_valid(previous_carried) and zoom_detail_props.has(previous_carried):
-			previous_carried.set_detail_alpha(zoom_detail_alpha)
-		if is_instance_valid(carried) and zoom_detail_props.has(carried):
-			carried.set_detail_alpha(1.0)
+		return item
+	return null
+
+func _update_carry(dt: float) -> void:
+	if not carry_flights.is_empty():
+		# Original FieldItem moves 20% closer every 1/60s, snapping inside 2px.
+		var blend := 1.0 - pow(0.8, dt * Pace.REFERENCE_HZ)
+		for item: Actor in carry_flights.keys():
+			var job: Dictionary = carry_flights[item]
+			var picking: bool = job["pick"]
+			var goal: Vector2 = _carry_anchor(job["right"]) if picking else job["destination"]
+			item.position = item.position.lerp(goal, blend)
+			if item.position.distance_to(goal) < 2.0:
+				item.position = goal
+				carry_flights.erase(item)
+				if not picking:
+					item.set_detail_alpha(zoom_detail_alpha if zoom_detail_props.has(item) else 1.0)
+			item.origin = item.position
+			item.previous = item.position
+			item.refresh_height()
+	if is_instance_valid(carried) and not carry_flights.has(carried):
+		carried.position = _carry_anchor(player.right)
+		carried.origin = carried.position
+		carried.previous = carried.position
+		carried.visual.flip_h = player.right
+		carried.ground_jump = player.ground_jump
+		carried.refresh_height()
 
 func animation_step(step: Dictionary) -> float:
 	var id := str(step.get("name", ""))
@@ -954,7 +1011,7 @@ func _walkable_in_layer(at: Vector2, layer: int, cross_actor: bool) -> bool:
 				if vm.test_condition("%s %s %s" % [block.get("var", ""), block.get("op", "=="), value]):
 					return false
 		for b: Actor in blockers:
-			if b == carried or not b.visible or b.z_index != layer:
+			if b == carried or carry_flights.has(b) or not b.visible or b.z_index != layer:
 				continue
 			var width := 8.0 if b.visual.texture == null else maxf(2.0, b.visual.texture.get_width() * 0.5 - 2.0)
 			var d := at - b.position
@@ -1166,7 +1223,7 @@ func _trigger_in_range(confirm: bool, pointer: Variant = null) -> bool:
 	return false
 
 func _interaction_spec(actor: Actor) -> Dictionary:
-	if not is_instance_valid(actor) or actor == player or actor == carried or hidden_party.has(actor):
+	if not is_instance_valid(actor) or actor == player or actor == carried or carry_flights.has(actor) or hidden_party.has(actor):
 		return {}
 	var spec: Variant = actor.authored.get("interact")
 	if not spec is Dictionary or not on(spec.get("enabled", false)):
@@ -1991,9 +2048,7 @@ func _physics_process(dt: float) -> void:
 			ui.update_fishing(fishing)
 			if fishing.complete and not vm.active():
 				finish_fishing(fishing.phase == Fishing.Phase.WON)
-		if is_instance_valid(carried):
-			carried.position = player.position + Vector2(12 if player.right else -12, -6)
-			carried.height_offset = 10.0 + player.ground_jump
+		_update_carry(dt)
 		if not vm.active() and startup_phase == 2 and not field_activity_active():
 			_trigger_in_range(false)
 			if not vm.active():
