@@ -110,7 +110,17 @@ func run_versus(b: Ball, mode: Ball.Mode) -> void:
 		var bonus := Rules.compare_scores(first_m, second_m)
 		expected += Vector2i(int(bonus > 0), int(bonus < 0))
 		need(b.points == expected and b.winner == Rules.compare_scores(expected.x, expected.y), "alternate mode awards one point per round plus distance bonus")
-	need(game.ui.baseball_scores.visible and game.save_data.get("baseball_records", []).size() == 1, "versus result is shown without adding a solo record")
+	step(1)
+	need(game.ui.baseball_hud.panel == "final" and game.save_data.get("baseball_records", []).size() == 1,
+		"two-sided versus result is shown without adding a solo record")
+	var out := OS.get_environment("JJANG_BASEBALL_HUD_SHOTS")
+	if not out.is_empty() and mode == Ball.Mode.DUO_ALT:
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		need(game.ui.baseball_hud.portraits.size() == 2 and not game.ui.baseball_hud.portraits[0]["frames"].is_empty(),
+			"original batter art is animated on both sides of the result")
+		need(frame != null and frame.save_png(out.path_join("baseball-final.png")) == OK, "renders the two-sided final result")
 	press(false)
 	need(b.state == Ball.State.MENU and b.menu == Ball.Menu.MAIN, "result returns to the original main menu")
 
@@ -199,7 +209,9 @@ func test_story_and_demo() -> void:
 		return
 	select_entry(0)
 	play_fast_hits(b, 0.50)
-	need(b.state == Ball.State.DEMO_END and game.ui.baseball_scores.visible, "demo presents all five hits")
+	step(1)
+	need(b.state == Ball.State.DEMO_END and game.ui.baseball_hud.panel == "final" and not b.match_lines.is_empty(),
+		"demo presents all five hits")
 	press(false)
 	need(b.menu == Ball.Menu.DEMO_REPLAY, "demo asks to replay")
 	select_entry(0)
@@ -252,6 +264,8 @@ func run() -> void:
 	press(false)
 	step(8)
 	need(b.state == Ball.State.AIM and absf(b.angle) <= 22.0, "D-pad A starts moving direction gauge")
+	need(game.ui.baseball_hud.panel == "aim" and game.ui.baseball_hud.timer_left() > 4.0,
+		"original fan guide and remaining time are tied to the active aim phase")
 	need(game.ui.baseball_world_board.visible and not game.ui.baseball_board.visible and b.scoreboard_lines()[0] == "세트 0/5",
 		"actual stadium board replaces the detached HUD and shows the original set count")
 	var board_shot := OS.get_environment("JJANG_BASEBALL_BOARD_SCREENSHOT")
@@ -291,7 +305,7 @@ func run() -> void:
 		press(i % 2 == 0)
 		var batted: bool = b.state == Ball.State.POWER and game.camera_target.is_empty()
 		step(1)
-		need(batted and game.ui.baseball_bar.visible, "second gauge opens and is rendered")
+		need(batted and game.ui.baseball_hud.panel == "power", "second gauge opens and is rendered")
 		if i == 0:
 			var shot := OS.get_environment("JJANG_BASEBALL_SCREENSHOT")
 			if not shot.is_empty():
@@ -338,11 +352,21 @@ func run() -> void:
 		need(b.state == Ball.State.RESULT and b.carries.size() == i + 1 and saw_swing and saw_peak and
 			not game.ambient.settings.has("shake"), "each swing flies, stops shaking and scores once")
 		if i == 0:
+			need(game.ui.baseball_hud.panel == "hit" and game.ui.baseball_hud.hides_footer(),
+				"original result announcement replaces the ordinary caption")
+			var result_dir := OS.get_environment("JJANG_BASEBALL_HUD_SHOTS")
+			if not result_dir.is_empty():
+				await process_frame
+				await RenderingServer.frame_post_draw
+				need(root.get_texture().get_image().save_png(result_dir.path_join("baseball-hit.png")) == OK,
+					"renders the hit announcement")
 			need(b.last["is_foul"] and b.last["meters"] == 0, "bad timing gives a zero-point foul")
 		record.append(float(b.last["carry_px"]))
 		press(false)
 	need(traveled, "camera tracks a raised fly ball")
-	need(b.state == Ball.State.RECORD and b.finished_record and record.size() == 5 and game.ui.baseball_scores.visible, "five swings reach record screen")
+	step(1)
+	need(b.state == Ball.State.RECORD and b.finished_record and record.size() == 5 and game.ui.baseball_hud.panel == "ranks",
+		"five swings reach the original ranked record screen")
 	var table: Array = game.save_data.get("baseball_records", [])
 	need(table.size() == 1 and table[0]["score"] == Rules.nearest_even(b.rules.top_three_meters(record)) and table[0]["score"] > 0, "record scores best three balls")
 	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(save))
@@ -358,7 +382,9 @@ func run() -> void:
 	pad(JOY_BUTTON_DPAD_DOWN)
 	pad(JOY_BUTTON_DPAD_DOWN)
 	press(false)
-	need(b.menu == Ball.Menu.RECORDS and game.ui.baseball_scores.text.contains("1."), "records menu shows saved rank")
+	step(1)
+	need(b.menu == Ball.Menu.RECORDS and game.ui.baseball_hud.panel == "ranks" and game.save_data["baseball_records"].size() == 1,
+		"records menu shows saved rank")
 	press(true)
 	pad(JOY_BUTTON_DPAD_DOWN)
 	pad(JOY_BUTTON_DPAD_DOWN)
@@ -370,9 +396,9 @@ func run() -> void:
 	var diff_save: Variant = JSON.parse_string(FileAccess.get_file_as_string(save))
 	need(diff_save is Dictionary and diff_save.get("baseball_difficulty") == "hard" and diff_save.get("current_map") == "bg_jjangpu", "difficulty persists at safe return map")
 	b.rng.seed = 610
-	run_versus(b, Ball.Mode.NPC)
-	run_versus(b, Ball.Mode.DUO_ALT)
-	run_versus(b, Ball.Mode.DUO_BATCH)
+	await run_versus(b, Ball.Mode.NPC)
+	await run_versus(b, Ball.Mode.DUO_ALT)
+	await run_versus(b, Ball.Mode.DUO_BATCH)
 	need(str(game.player.actor_id) == original_player, "versus games never change the player's story identity")
 	test_fielding(b)
 	game.ui.baseball_exit.pressed.emit()

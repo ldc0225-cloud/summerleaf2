@@ -150,8 +150,6 @@ func _open_menu(page: Menu) -> void:
 	_camera(rules.camera, 0.25)
 	enter(State.MENU)
 	_refresh_menu()
-	if page == Menu.RECORDS:
-		game.ui.show_baseball_scores(game.save_data.get("baseball_records", []), "A로 돌아가기")
 
 func _refresh_menu() -> void:
 	game.ui.set_baseball_menu(menu_title(), menu_entries(), menu_index)
@@ -326,7 +324,6 @@ func _finish_match() -> void:
 			"2P %s: 홈런 %d / %dm" % [rival, second_homers, Rules.nearest_even(second_m)]]
 	match_lines.append("무승부!" if winner == 0 else ((first if winner > 0 else rival) + " 승리!"))
 	_camera(rules.camera, 0.25)
-	game.ui.show_baseball_lines(match_lines)
 	enter(State.MATCH_END)
 
 func setup(host, configured: Rules, requested: Dictionary) -> void:
@@ -484,7 +481,7 @@ func next_turn() -> void:
 			var hits: Array[String] = []
 			for hit in carries:
 				hits.append("파울" if hit <= 0.0 else ("%dm" % Rules.nearest_even(hit / maxf(0.1, rules.num("px_per_meter", 7.2)))))
-			game.ui.show_baseball_lines(["타격 기록: " + ", ".join(hits), "거리 합: %dm" % Rules.nearest_even(rules.top_three_meters(carries))])
+			match_lines = ["타격 기록: " + ", ".join(hits), "거리 합: %dm" % Rules.nearest_even(rules.top_three_meters(carries))]
 			_camera(rules.camera, 0.25)
 			enter(State.DEMO_END)
 			return
@@ -521,9 +518,9 @@ func _finish_story() -> void:
 	var opponent := rules.top_three_meters(second_carries)
 	var won := total > opponent or (total == opponent and total > 0.0)
 	winner = 1 if won else -1
-	game.ui.show_baseball_lines(["플레이어 홈런 %d / %dm" % [homers, Rules.nearest_even(total)],
+	match_lines = ["플레이어 홈런 %d / %dm" % [homers, Rules.nearest_even(total)],
 		"%s %dm" % [str(rules.field.get("npc_name", "NPC")), Rules.nearest_even(opponent)],
-		"승리!" if won else "패배…"])
+		"승리!" if won else "패배…"]
 	if won:
 		var win_flag := str(rules.field.get("story_win_flag", "progress_baseball_story"))
 		var seed_flag := str(rules.field.get("story_seed_flag", "progress_baseball_seed"))
@@ -865,12 +862,11 @@ func _draw() -> void:
 		draw_colored_polygon(zone["vertices"], zone["color"])
 		if not str(zone["label"]).is_empty():
 			draw_string(font, zone["at"], zone["label"], HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, Color.WHITE)
-	if state == State.AIM:
-		var direction := Vector2.from_angle(deg_to_rad(angle))
-		var tip := rules.tee + direction * 68.0 - Vector2(0, ball_h)
-		draw_line(rules.tee - Vector2(0, ball_h), tip, Color.GOLD, 2.0)
-		draw_colored_polygon(PackedVector2Array([tip + direction * 5, tip - direction * 7 + direction.orthogonal() * 4,
-			tip - direction * 7 - direction.orthogonal() * 4]), Color.GOLD)
+	if state in [State.AIM, State.POWER] and bool(rules.field.get("fan_half_guide_visible", true)):
+		var half_angle := deg_to_rad(rules.num("fan_half_deg", 22.0))
+		var length := clampf(rules.num("max_carry_px", 720.0), 120.0, 1800.0)
+		for sign_: float in [-1.0, 1.0]:
+			draw_line(rules.tee, rules.tee + Vector2.from_angle(sign_ * half_angle) * length, Color8(255, 220, 80), 2.0)
 	if not waiting_art.is_empty():
 		var off := Rules.Legacy.vec(rules.field.get("wait_opponent_offset"), Vector2(-30, 22))
 		_draw_actor_at(waiting_art, rules.plate + off)

@@ -29,6 +29,7 @@ func start(event_id: String) -> bool:
 	var item: Dictionary = game.data.event(event_id)
 	if item.is_empty():
 		return false
+	game.field_presence.clear(game)
 	top_id = event_id
 	checkpoint = game.checkpoint_event()
 	_reset_waits()

@@ -9,6 +9,8 @@ const Perf := preload("res://runtime/perf_log.gd")
 const FieldScreenFx := preload("res://runtime/field_screen_fx.gd")
 const CloudShadows := preload("res://runtime/cloud_shadows.gd")
 const FieldRoute := preload("res://runtime/field_route.gd")
+const Presence := preload("res://runtime/presence_zones.gd")
+var field_presence := Presence.new()
 const Pace := preload("res://runtime/field_pace.gd")
 const Racing := preload("res://runtime/racing.gd")
 const Baseball := preload("res://runtime/baseball.gd")
@@ -290,6 +292,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		swing.queue_free()
 		swing = null
 		swing_source = ""
+	field_presence.clear(self)
 	var player_skin := str(save_data.get("player_char", "summer_k"))
 	if is_instance_valid(player):
 		player_skin = player.actor_id
@@ -307,6 +310,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	_clear_walk_route()
 	map_id = id
 	world_map = spec
+	field_presence.load_zones(spec.get("presence_zones", []))
 	field_backdrop_zones = spec.get("bg_zones", [])
 	for zone: Dictionary in spec.get("event_zones", []):
 		if zone.get("block") is Dictionary:
@@ -1274,7 +1278,7 @@ func _start_baseball(step: Dictionary) -> bool:
 	baseball.z_index = 2
 	world.add_child(baseball)
 	baseball.setup(self, rules, step)
-	ui.set_baseball(true, baseball.caption(), false, 0.5, 0.0, 0.0, 0.0)
+	ui.set_baseball(true, baseball.caption())
 	return true
 
 func store_baseball_record() -> void:
@@ -1291,7 +1295,6 @@ func store_baseball_record() -> void:
 	table.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("score", 0)) > int(b.get("score", 0)))
 	table = table.slice(0, 10)
 	save_data["baseball_records"] = table
-	ui.show_baseball_scores(table)
 	persist_baseball()
 
 func persist_baseball() -> void:
@@ -1307,7 +1310,7 @@ func _close_baseball() -> void:
 	baseball = null
 	_restore_activity_party()
 	options_button.visible = baseball_options_were_visible
-	ui.set_baseball(false, "", false, 0.5, 0.0, 0.0, 0.0)
+	ui.set_baseball(false, "")
 
 func finish_baseball() -> void:
 	if not is_instance_valid(baseball) or vm.active():
@@ -1317,7 +1320,7 @@ func finish_baseball() -> void:
 	if baseball.state == Baseball.State.TURN_FADE:
 		ui.set_fade(0.0, 0.0)
 	_begin_world_zoom(FIELD_ZOOM, 0.0)
-	ui.set_baseball(false, "", false, 0.5, 0.0, 0.0, 0.0)
+	ui.set_baseball(false, "")
 	if baseball.use_exit_event and vm.start("ev_baseball_exit"):
 		if not vm.checkpoint.is_empty():
 			vm.checkpoint["map"] = next
@@ -1692,8 +1695,7 @@ func _physics_process(dt: float) -> void:
 		if is_instance_valid(baseball) and not vm.active():
 			baseball.tick(dt)
 			var b := baseball
-			var gauge := b.state in [Baseball.State.POWER, Baseball.State.CONFIRM]
-			ui.set_baseball(true, b.caption(), gauge, b.marker, b.rules.sweet_width(), b.rules.power_width(), b.rules.trap_width(), b.scoreboard())
+			ui.set_baseball(true, b.caption(), b.scoreboard())
 		if is_instance_valid(swing) and (swing.active() or camera_pos.distance_squared_to(swing.anchor) < 520.0 * 520.0):
 			swing.tick(dt)
 			if swing.active() and not vm.active():
@@ -1724,6 +1726,7 @@ func _physics_process(dt: float) -> void:
 				auto_timer = 0.0
 				_auto_event()
 			playfield_time += dt
+		field_presence.tick(self, vm.active() or startup_phase != 2 or field_activity_active())
 		if not smoke_mode and not preview_mode and startup_phase == 2 and not vm.active() and not field_activity_active():
 			save_timer += dt
 			if save_timer >= 4.0:

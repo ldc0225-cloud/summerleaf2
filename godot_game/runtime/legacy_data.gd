@@ -65,8 +65,8 @@ func event(event_id: String) -> Dictionary:
 func asset(relative: String) -> String:
 	return root.path_join("assets").path_join(relative)
 
-func font() -> Font:
-	var path := asset("fonts/NanumGothic.ttf")
+func font(relative: String = "fonts/NanumGothic.ttf") -> Font:
+	var path := asset(relative)
 	if ResourceLoader.exists(path, "FontFile"):
 		return load(path)
 	var font_file := FontFile.new()
