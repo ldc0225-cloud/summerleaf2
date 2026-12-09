@@ -1,5 +1,6 @@
 extends RefCounted
 const Pace := preload("res://runtime/field_pace.gd")
+const FieldArt := preload("res://runtime/field_art.gd")
 ## Stack interpreter for editor-authored events. Unknown gameplay steps stop
 ## the event instead of skipping ahead and committing unrelated progress.
 signal finished(event_id: String, ok: bool)
@@ -417,8 +418,12 @@ func _move_actors(step: Dictionary, wait: bool) -> void:
 			continue
 		var settings: Dictionary = game.data.characters.get(actor.actor_id, {})
 		var mask_nav: bool = actor == game.player or game.on(settings.get("mask_nav", false))
-		var grid: int = Pace.COARSE_GRID if mask_nav and not game.on(step.get("force", false)) else 0
-		actor.motion(points, Pace.DIRECT_SPEED * float(step.get("speed", 1.0)), game.on(step.get("loop", false)),
-			str(step.get("move_anim", "")), grid)
+		# Pygame's EVENT_MOVE_FORCE_DEFAULT is true: omitted flags are staging,
+		# not terrain navigation. An explicit false opts a mask walker in.
+		var raw: Variant = step.get("force", step.get("ignore_mask", step.get("noclip")))
+		var force: bool = raw == null or str(raw).strip_edges().is_empty() or FieldArt.on(raw)
+		var walk: Callable = game._field_walkable.bind(actor) if mask_nav and not force else Callable()
+		actor.motion_scripted(points, Pace.DIRECT_SPEED * float(step.get("speed", 1.0)),
+			game.on(step.get("loop", false)), str(step.get("move_anim", step.get("path_anim", ""))), walk)
 		if wait and not actor.path_loop and not motion_wait.has(actor):
 			motion_wait.append(actor)

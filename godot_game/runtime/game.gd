@@ -1957,7 +1957,13 @@ func _physics_process(dt: float) -> void:
 					var next := actor.position.move_toward(actor.path[0], dt * actor.path_speed)
 					if not _field_walkable(next, actor):
 						actor.clear_motion()
+				var terrain_move := advance and actor.script_walk.is_valid() and not actor.path.is_empty()
+				var before := actor.position
 				actor.update_actor(dt, advance)
+				if terrain_move and actor.position != before:
+					var layer := Legacy.terrain_layer(walk_mask, actor.position)
+					if layer >= 0:
+						field_presence.set_ground_layer(actor, layer)
 		if is_instance_valid(racing) and not vm.active():
 			racing.tick(dt)
 		if is_instance_valid(baseball) and not vm.active():

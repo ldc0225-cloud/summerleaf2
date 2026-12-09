@@ -14,14 +14,16 @@ var waypoints := PackedVector2Array()
 var pass_index := 0
 var visits := 0
 var walk: Callable
+var sample_spacing := 2.0
 var came: Dictionary = {}
 var costs: Dictionary = {}
 var checked: Dictionary = {}
 var open: Array[Dictionary] = []
 
-func setup(at: Vector2, target: Vector2, can_walk: Callable) -> void:
+func setup(at: Vector2, target: Vector2, can_walk: Callable, spacing := 2.0) -> void:
 	start = at
 	walk = can_walk
+	sample_spacing = spacing
 	found = false
 	done = false
 	waypoints.clear()
@@ -32,7 +34,7 @@ func setup(at: Vector2, target: Vector2, can_walk: Callable) -> void:
 		done = true
 		return
 	goal = snapped
-	if at.distance_to(goal) <= 224.0 and is_clear(at, goal, can_walk):
+	if at.distance_to(goal) <= 224.0 and is_clear(at, goal, can_walk, sample_spacing):
 		waypoints.append(goal)
 		found = true
 		done = true
@@ -50,8 +52,8 @@ static func snap(target: Vector2, allowed: Callable) -> Variant:
 				return candidate
 	return null
 
-static func is_clear(a: Vector2, b: Vector2, allowed: Callable) -> bool:
-	var n := maxi(1, ceili(a.distance_to(b) / 2.0))
+static func is_clear(a: Vector2, b: Vector2, allowed: Callable, spacing := 2.0) -> bool:
+	var n := maxi(1, ceili(a.distance_to(b) / maxf(0.25, spacing)))
 	for i in range(1, n + 1):
 		if not allowed.call(a.lerp(b, float(i) / n)):
 			return false
@@ -98,7 +100,7 @@ func tick(max_visits := 96, budget_us := 1800) -> void:
 			continue
 		visits += 1
 		var at := _world(cell)
-		if at.distance_to(goal) <= step_size * 2.0 and is_clear(at, goal, walk):
+		if at.distance_to(goal) <= step_size * 2.0 and is_clear(at, goal, walk, sample_spacing):
 			_build(cell)
 			done = true
 			found = true
@@ -114,7 +116,7 @@ func tick(max_visits := 96, budget_us := 1800) -> void:
 			if weight >= float(costs.get(next, INF)):
 				continue
 			var next_at := _world(next)
-			if not is_clear(at, next_at, walk):
+			if not is_clear(at, next_at, walk, sample_spacing):
 				continue
 			costs[next] = weight
 			came[next] = cell

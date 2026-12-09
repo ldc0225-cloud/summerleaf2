@@ -2,6 +2,7 @@ extends Node2D
 ## Scene nodes stay at their feet. The default ground sort ignores visual lift.
 const FieldArt := preload("res://runtime/field_art.gd")
 const Pace := preload("res://runtime/field_pace.gd")
+const FieldRoute := preload("res://runtime/field_route.gd")
 var visual := Sprite2D.new()
 var shadow: Sprite2D
 var hide_feet_shadow := false
@@ -241,9 +242,78 @@ func draw_frame(index: int) -> void:
 			_update_sprite_basis()
 
 var path_anim := ""
+var scripted_path := false
+var script_walk: Callable
+var script_plan: FieldRoute
+var script_leg := PackedVector2Array()
+var script_corner := 0
+var script_replans := 0
+var script_blocked := 0.0
+
+func motion_scripted(points: PackedVector2Array, speed: float, loop: bool, moving_anim: String, walk: Callable) -> void:
+	if scripted_path and not path.is_empty():
+		# Consecutive MOVE steps on the same actor extend the active route.
+		var first := 1 if path[-1].distance_to(points[0]) < 8.0 else 0
+		path.append_array(points.slice(first))
+		return
+	motion(points, speed, loop, moving_anim, Pace.COARSE_GRID if walk.is_valid() else 0)
+	scripted_path = true
+	script_walk = walk
+
+func _reset_script_leg() -> void:
+	script_plan = null
+	script_leg.clear()
+	script_corner = 0
+	script_blocked = 0.0
+
+func _finish_waypoint() -> void:
+	path.remove_at(0)
+	if path_loop and path.is_empty():
+		path = path_copy.duplicate()
+
+func _tick_script_walk(dt: float) -> void:
+	if script_leg.is_empty():
+		if script_plan == null:
+			# Skip building a search heap when a long leg is truly unobstructed.
+			if position.distance_to(path[0]) > 224.0 and FieldRoute.is_clear(position, path[0], script_walk, 1.0):
+				script_leg.append(path[0])
+				path_grid = Pace.COARSE_GRID
+			else:
+				script_plan = FieldRoute.new()
+				script_plan.setup(position, path[0], script_walk, 1.0)
+		if script_plan != null:
+			script_plan.tick(64, 600)
+			if not script_plan.done:
+				return
+			if not script_plan.found:
+				clear_motion()
+				return
+			script_leg = script_plan.waypoints
+			path_grid = script_plan.step_size
+			script_plan = null
+	var goal := script_leg[script_corner]
+	var pace := Pace.grid_speed(goal - position, path_grid, path_speed / Pace.REFERENCE_HZ)
+	var next := position.move_toward(goal, dt * pace)
+	if not next.is_equal_approx(position) and not FieldRoute.is_clear(position, next, script_walk, 1.0):
+		script_blocked += dt
+		if script_blocked >= 0.35:
+			if script_replans >= 3:
+				clear_motion()
+			else:
+				script_replans += 1
+				_reset_script_leg()
+		return
+	position = next
+	script_blocked = 0.0
+	if position.is_equal_approx(goal):
+		script_corner += 1
+		if script_corner >= script_leg.size():
+			_finish_waypoint()
+			_reset_script_leg()
+			script_replans = 0
 
 func motion(points: PackedVector2Array, speed: float, loop: bool = false, moving_anim: String = "", grid: int = 0) -> void:
-	ambient_path = false
+	clear_motion()
 	path = points.duplicate()
 	path_anim = moving_anim.strip_edges().to_lower()
 	path_copy = points.duplicate()
@@ -253,6 +323,10 @@ func motion(points: PackedVector2Array, speed: float, loop: bool = false, moving
 
 func clear_motion() -> void:
 	ambient_path = false
+	scripted_path = false
+	script_walk = Callable()
+	script_replans = 0
+	_reset_script_leg()
 	path.clear()
 	path_copy.clear()
 	path_loop = false
@@ -423,12 +497,13 @@ func update_actor(dt: float, advance_motion := true) -> void:
 				position += diff.normalized() * minf(diff.length() - follow_distance, dt * follow_speed)
 	var moving_anim := path_anim if advance_motion and not path.is_empty() else ""
 	if advance_motion and not path.is_empty():
-		var speed := Pace.grid_speed(path[0] - position, path_grid, path_speed / Pace.REFERENCE_HZ) if path_grid > 0 else path_speed
-		position = position.move_toward(path[0], dt * speed)
-		if position.is_equal_approx(path[0]):
-			path.remove_at(0)
-			if path_loop and path.is_empty():
-				path = path_copy.duplicate()
+		if script_walk.is_valid():
+			_tick_script_walk(dt)
+		else:
+			var speed := Pace.grid_speed(path[0] - position, path_grid, path_speed / Pace.REFERENCE_HZ) if path_grid > 0 else path_speed
+			position = position.move_toward(path[0], dt * speed)
+			if position.is_equal_approx(path[0]):
+				_finish_waypoint()
 	if record_trail:
 		_record_trail()
 	var moved := position - previous
