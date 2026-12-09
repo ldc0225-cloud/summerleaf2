@@ -3,7 +3,7 @@ extends Control
 const Session := preload("res://runtime/race_session.gd")
 const RaceView := preload("res://runtime/race_view.gd")
 const Legacy := preload("res://runtime/legacy_data.gd")
-enum Page { MAIN, CHARACTER, TRACK, LAPS, CONFIRM, RECORDS, RUN, FINISH, QUIT }
+enum Page { MAIN, CHARACTER, TRACK, LAPS, DIFFICULTY, CONFIRM, RECORDS, OPTIONS, RUN, FINISH, QUIT }
 var game
 var page := Page.MAIN
 var selection := 0
@@ -13,6 +13,16 @@ var courses: Array[String] = []
 var course_names: Dictionary = {}
 var lap_options: Array[int] = []
 var character := ""
+var versus := false
+var pick_slot := 0
+var selected: Array[String] = []
+var difficulty := "normal"
+var quality := "medium"
+var show_minimap := true
+var options_from_run := false
+const QUALITY := ["high", "medium", "low", "lowest"]
+const QUALITY_NAMES := ["높음", "중간", "낮음", "최저"]
+const DIFFICULTIES := ["easy", "normal", "hard"]
 var course := ""
 var laps := 1
 var return_map := "bg_jjangpu"
@@ -68,6 +78,13 @@ func setup(host, map_id: String, params: Dictionary) -> bool:
 	if lap_options.is_empty():
 		lap_options.append(1)
 	course = map_id
+	difficulty = str(game.save_data.get("racing_difficulty", cfg.get("difficulty_default", "normal")))
+	if difficulty not in DIFFICULTIES:
+		difficulty = "normal"
+	quality = str(game.save_data.get("racing_mode7_quality", cfg.get("mode7_quality", "medium")))
+	if quality not in QUALITY:
+		quality = "medium"
+	show_minimap = bool(game.save_data.get("racing_minimap_enabled", true))
 	character = str(game.player.actor_id) if roster.has(str(game.player.actor_id)) else roster[0]
 	laps = int(cfg.get("laps", 3)) if lap_options.has(int(cfg.get("laps", 3))) else lap_options[0]
 	size = Vector2(320, 240)
@@ -103,7 +120,7 @@ func _build_ui() -> void:
 		item.pressed.connect(func() -> void: choose(i))
 		rows.append(item)
 		stack.add_child(item)
-	banner.position = Vector2(6, 7)
+	banner.position = Vector2(74, 7)
 	banner.size = Vector2(210, 24)
 	banner.z_index = 2
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -114,7 +131,7 @@ func _build_ui() -> void:
 	add_child(banner)
 	left = _on_screen_button("◀", Vector2(104, 205), func() -> void: steer(-1))
 	right = _on_screen_button("▶", Vector2(174, 205), func() -> void: steer(1))
-	stop = _on_screen_button("그만두기", Vector2(9, 207), func() -> void: back())
+	stop = _on_screen_button("옵션", Vector2(8, 8), func() -> void: _open_options(true))
 
 func _on_screen_button(label: String, at: Vector2, action: Callable) -> Button:
 	var item: Button = game.ui._button(label)
@@ -131,6 +148,27 @@ func _char_label(id: String) -> String:
 	var info: Dictionary = game.data.characters.get(id, {})
 	return str(info.get("display_name", info.get("name", id)))
 
+func _choices() -> Array[String]:
+	var options := roster.duplicate()
+	for i in mini(pick_slot, selected.size()):
+		options.erase(selected[i])
+	return options
+
+func _new_pick(compete: bool) -> void:
+	versus = compete
+	selected.clear()
+	pick_slot = 0
+	_open(Page.CHARACTER, maxi(0, roster.find(character)))
+
+func _result_text() -> String:
+	if session == null:
+		return ""
+	if versus:
+		var rank := session.place(0)
+		var names: Dictionary = session.config.get("ceremony_rank_msg", {})
+		return str(names.get(str(rank), "경기 종료")) if session.winner == 0 else "%s 우승! · %d등" % [_char_label(session.ids[session.winner]), rank]
+	return ("신기록! " if best else "골인! ") + str(session.record().get("time_str", ""))
+
 func _open(next: Page, default := 0) -> void:
 	page = next
 	selection = default
@@ -138,10 +176,10 @@ func _open(next: Page, default := 0) -> void:
 	match page:
 		Page.MAIN:
 			heading.text = "자벌레 레이싱"
-			entries.assign(["혼자하기 (기록)", "기록 보기", "나가기"])
+			entries.assign(["혼자하기 (기록)", "여럿이하기 (경쟁)", "기록 보기", "옵션", "나가기"])
 		Page.CHARACTER:
-			heading.text = "캐릭터 고르기"
-			for id in roster:
+			heading.text = ["캐릭터 고르기", "A 차선 상대 고르기", "C 차선 상대 고르기"][pick_slot]
+			for id in _choices():
 				entries.append(_char_label(id))
 			entries.append("뒤로")
 		Page.TRACK:
@@ -153,6 +191,12 @@ func _open(next: Page, default := 0) -> void:
 			heading.text = "몇 바퀴 달릴까요?"
 			for n in lap_options:
 				entries.append("%d 바퀴" % n)
+			entries.append("뒤로")
+		Page.DIFFICULTY:
+			heading.text = "난이도 고르기"
+			var labels: Dictionary = game.data.racing_settings.get("difficulty", {})
+			for option in DIFFICULTIES:
+				entries.append(str(labels.get(option, {}).get("label", option)))
 			entries.append("뒤로")
 		Page.CONFIRM:
 			heading.text = "%s · %d 바퀴" % [str(course_names[course]), laps]
@@ -166,8 +210,15 @@ func _open(next: Page, default := 0) -> void:
 					var row: Dictionary = table.get("%s:%d" % [id, n], {})
 					if not row.is_empty():
 						entries.append("%s %d바퀴 · %s" % [course_names[id], n, row.get("time_str", "")])
+		Page.OPTIONS:
+			heading.text = "레이싱 옵션"
+			entries.assign(["미니맵: " + ("켬" if show_minimap else "끔"),
+				"해상도: " + QUALITY_NAMES[QUALITY.find(quality)]])
+			if options_from_run:
+				entries.append("경기 중지")
+			entries.append("뒤로")
 		Page.FINISH:
-			heading.text = ("신기록! " if best else "골인! ") + str(session.record().get("time_str", ""))
+			heading.text = _result_text()
 			entries.assign(["메뉴로", "나가기"])
 		Page.QUIT:
 			heading.text = "레이스를 그만할까요?"
@@ -198,15 +249,30 @@ func choose(index: int) -> void:
 	match page:
 		Page.MAIN:
 			match index:
-				0: _open(Page.CHARACTER, maxi(0, roster.find(character)))
-				1: _open(Page.RECORDS)
-				2: game.finish_racing()
+				0: _new_pick(false)
+				1:
+					if roster.size() >= 3:
+						_new_pick(true)
+				2: _open(Page.RECORDS)
+				3: _open_options(false)
+				4: game.finish_racing()
 		Page.CHARACTER:
-			if index == roster.size():
+			var options := _choices()
+			if index == options.size():
 				back()
 			else:
-				character = roster[index]
-				_open(Page.TRACK, maxi(0, courses.find(course)))
+				if selected.size() <= pick_slot:
+					selected.append(options[index])
+				else:
+					selected[pick_slot] = options[index]
+					selected.resize(pick_slot + 1)
+				if pick_slot == 0:
+					character = selected[0]
+				if versus and pick_slot < 2:
+					pick_slot += 1
+					_open(Page.CHARACTER)
+				else:
+					_open(Page.TRACK, maxi(0, courses.find(course)))
 		Page.TRACK:
 			if index == courses.size():
 				back()
@@ -218,6 +284,13 @@ func choose(index: int) -> void:
 				back()
 			else:
 				laps = lap_options[index]
+				_open(Page.DIFFICULTY, maxi(0, DIFFICULTIES.find(difficulty))) if versus else _open(Page.CONFIRM)
+		Page.DIFFICULTY:
+			if index == DIFFICULTIES.size():
+				back()
+			else:
+				difficulty = DIFFICULTIES[index]
+				game.save_data["racing_difficulty"] = difficulty
 				_open(Page.CONFIRM)
 		Page.CONFIRM:
 			if index == 0:
@@ -227,6 +300,22 @@ func choose(index: int) -> void:
 		Page.RECORDS:
 			if index == 0:
 				_open(Page.MAIN)
+		Page.OPTIONS:
+			match index:
+				0:
+					show_minimap = not show_minimap
+					_store_options()
+					_open(Page.OPTIONS, index)
+				1:
+					quality = QUALITY[(QUALITY.find(quality) + 1) % QUALITY.size()]
+					_store_options()
+					_open(Page.OPTIONS, index)
+				2:
+					if options_from_run:
+						_open(Page.QUIT)
+					else:
+						back()
+				3: back()
 		Page.FINISH:
 			if index == 0:
 				_clear_run()
@@ -244,10 +333,22 @@ func back() -> void:
 		return
 	match page:
 		Page.MAIN: game.finish_racing()
-		Page.CHARACTER, Page.RECORDS: _open(Page.MAIN)
-		Page.TRACK: _open(Page.CHARACTER, maxi(0, roster.find(character)))
+		Page.CHARACTER:
+			if pick_slot > 0:
+				pick_slot -= 1
+				_open(Page.CHARACTER)
+			else:
+				_open(Page.MAIN)
+		Page.RECORDS: _open(Page.MAIN)
+		Page.OPTIONS: _open(Page.RUN if options_from_run else Page.MAIN)
+		Page.TRACK: _open(Page.CHARACTER, maxi(0, _choices().find(selected[pick_slot])))
 		Page.LAPS: _open(Page.TRACK, maxi(0, courses.find(course)))
-		Page.CONFIRM: _open(Page.LAPS, maxi(0, lap_options.find(laps)))
+		Page.DIFFICULTY: _open(Page.LAPS, maxi(0, lap_options.find(laps)))
+		Page.CONFIRM:
+			if versus:
+				_open(Page.DIFFICULTY, maxi(0, DIFFICULTIES.find(difficulty)))
+			else:
+				_open(Page.LAPS, maxi(0, lap_options.find(laps)))
 		Page.FINISH:
 			_clear_run()
 			_open(Page.MAIN)
@@ -256,24 +357,42 @@ func back() -> void:
 				_open(Page.QUIT)
 		Page.QUIT: _open(Page.RUN)
 
+func _open_options(active_run: bool) -> void:
+	options_from_run = active_run
+	_open(Page.OPTIONS)
+
+func _apply_display() -> void:
+	if not is_instance_valid(race_view):
+		return
+	var key := "mode7_quality_scales_android" if OS.has_feature("android") else "mode7_quality_scales"
+	var scales: Dictionary = session.config.get(key, {"medium": 0.72, "low": 0.5, "lowest": 0.35})
+	race_view.display_options(float(scales.get(quality, 1.0)), show_minimap)
+
+func _store_options() -> void:
+	game.save_data["racing_minimap_enabled"] = show_minimap
+	game.save_data["racing_mode7_quality"] = quality
+	game.persist_racing()
+	_apply_display()
+
 func _start_run() -> void:
 	var cfg: Dictionary = game.data.racing_config(course)
 	var row: Dictionary = game.data.maps[course]
 	var map: Texture2D = game.data.texture("images/bg/" + str(row.get("bg_img", "")))
 	var trial := Session.new()
-	if not trial.configure(course, cfg, [character], laps) or map == null:
+	if not trial.configure(course, cfg, selected, laps, game.data.racing_settings, difficulty) or map == null:
 		game.notify("이 서킷을 읽을 수 없어요.")
 		return
 	_clear_run()
 	var view := RaceView.new()
 	add_child(view)
 	move_child(view, 0)
-	if not view.setup(game.data, cfg, trial.path, map, trial.riders, trial.ids):
+	if not view.setup(game.data, cfg, trial.path, map, trial.riders, trial.ids, trial.extras):
 		view.queue_free()
 		game.notify("레이스 화면을 준비하지 못했어요.")
 		return
 	race_view = view
 	session = trial
+	_apply_display()
 	game.set_field_rendering(false)
 	stored = false
 	best = false
@@ -289,12 +408,12 @@ func _clear_run() -> void:
 	game.set_field_rendering(true)
 
 func tick(dt: float) -> void:
-	if page != Page.RUN or session == null or closing:
+	if (page != Page.RUN and not (page == Page.OPTIONS and options_from_run)) or session == null or closing:
 		return
 	session.tick(dt)
 	race_view.show_tick(dt, session.state in [Session.State.CEREMONY, Session.State.RESULTS])
 	_update_banner()
-	if not stored and session.winner >= 0:
+	if not stored and not versus and session.winner >= 0:
 		stored = true
 		best = game.store_race_record(session.record())
 	if session.state == Session.State.RESULTS:
@@ -308,8 +427,12 @@ func _update_banner() -> void:
 		Session.State.RACING:
 			var seconds := session.elapsed
 			text = "%d / %d 바퀴    %d:%05.2f" % [session.riders[0].lap + 1, session.laps, floori(seconds / 60.0), fposmod(seconds, 60.0)]
+			if versus:
+				text += "    %d등" % session.place(0)
+			if session.extras != null and session.extras.message_time > 0.0:
+				text += "\n" + session.extras.message
 		_:
-			text = ("신기록! " if best else "골인! ") + str(session.record().get("time_str", ""))
+			text = _result_text()
 	if banner.text != text:
 		banner.text = text
 	var can_steer := session.state == Session.State.RACING

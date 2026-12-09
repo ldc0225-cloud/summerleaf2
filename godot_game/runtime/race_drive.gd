@@ -19,6 +19,11 @@ var boost_mul := 1.0
 var boost_time := 0.0
 var slip_mul := 1.0
 var frozen_time := 0.0
+var trail_time := 0.0
+var bump_time := 0.0
+var bump_mul := 1.0
+var slip_time := 0.0
+var yellow_trail := false
 var phase := Pose.CRAWL
 var frame := 0
 var frame_clock := 0.0
@@ -48,15 +53,15 @@ func step(dt: float, time: float, racing := true, celebration := false) -> void:
 		anim_fps = 0.0
 		_update_world()
 		return
+	trail_time = maxf(0.0, trail_time - dt)
+	bump_time = maxf(0.0, bump_time - dt)
 	boost_time = maxf(0.0, boost_time - dt)
 	if boost_time == 0.0:
 		boost_mul = 1.0
 	var turn := path.lookahead_turn(s, _n("corner_lookahead_px", 90.0))
-	var limit := _n("max_speed", 200.0) * maxf(0.15, boost_mul) * maxf(0.2, weather_mul) * npc_speed_mul
+	var limit := speed_cap()
 	var slip := slip_mul > 1.01
-	if slip:
-		limit *= slip_mul
-	var minimum := _n("min_corner_speed", 50.0) * clampf(boost_mul, 0.15, 1.0)
+	var minimum := _n("min_corner_speed", 50.0) * clampf(_speed_modifier(), 0.15, 1.0)
 	var target := maxf(minimum, minf(limit, limit / maxf(0.01, 1.0 + turn * _n("corner_brake", 1.4)))) if racing else 0.0
 	_update_pose(target, dt)
 	if speed < target and phase == Pose.CRAWL:
@@ -75,8 +80,13 @@ func step(dt: float, time: float, racing := true, celebration := false) -> void:
 
 func request_lane(direction: int, other_riders: Array) -> bool:
 	var want := clampi(lane_target + signi(direction), -1, 1)
-	if want == lane_target or finish_time >= 0.0:
+	return want != lane_target and try_lane(want, other_riders)
+
+func try_lane(want: int, other_riders: Array) -> bool:
+	if finish_time >= 0.0 or want < -1 or want > 1:
 		return false
+	if want == lane_target:
+		return true
 	var separation := maxf(8.0, _n("lane_occupy_s", 40.0))
 	for other in other_riders:
 		if other == self or other.finish_time >= 0.0:
@@ -118,6 +128,15 @@ func _update_pose(target: float, dt: float) -> void:
 	if frames_elapsed > 0:
 		frame = (frame + frames_elapsed) % maxi(1, frame_count)
 		frame_clock -= frames_elapsed
+
+func speed_cap() -> float:
+	return _n("max_speed", 200.0) * maxf(0.15, _speed_modifier()) * maxf(0.2, weather_mul) * npc_speed_mul * maxf(1.0, slip_mul)
+
+func _speed_modifier() -> float:
+	return minf(boost_mul, bump_mul) if bump_time > 0.0 else boost_mul
+
+func refresh_position() -> void:
+	_update_world()
 
 func _update_world() -> void:
 	var sample := path.sample(s)

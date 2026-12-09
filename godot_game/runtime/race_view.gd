@@ -1,5 +1,6 @@
 extends Node2D
 ## Screen-space racing view with one GPU map pass and depth-sorted authored billboards.
+const Extras := preload("res://runtime/race_extras.gd")
 const Lens := preload("res://runtime/mode7_camera.gd")
 const Drive := preload("res://runtime/race_drive.gd")
 const PathRules := preload("res://runtime/race_path.gd")
@@ -7,8 +8,15 @@ const Road := preload("res://runtime/race_road.gd")
 const SIZE := Vector2i(320, 240)
 var camera := Lens.new()
 var ground := ColorRect.new()
+var ground_raster := SubViewport.new()
+var ground_present := TextureRect.new()
+var minimap_enabled := true
 var ground_material: ShaderMaterial
 var art: Dictionary = {}
+var item_art: Dictionary = {}
+var legacy_data
+var extras: Extras
+var rain_phase := 0.0
 var map: Texture2D
 var riders: Array[Drive] = []
 var labels: Array[String] = []
@@ -21,17 +29,31 @@ var minimap := Rect2()
 var minimap_scale := 0.0625
 var minimap_texture: Texture2D
 
-func setup(legacy, cfg: Dictionary, path: PathRules, raw_map: Texture2D, racers: Array[Drive], ids: Array[String]) -> bool:
+func setup(legacy, cfg: Dictionary, path: PathRules, raw_map: Texture2D, racers: Array[Drive], ids: Array[String], effects: Extras = null) -> bool:
 	if racers.is_empty() or raw_map == null:
 		return false
 	config = cfg
 	riders = racers
+	extras = effects
+	legacy_data = legacy
 	map = Road.bake(raw_map, path, cfg)
 	minimap_texture = map
+	ground_raster.disable_3d = true
+	ground_raster.size = SIZE
+	ground_raster.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(ground_raster)
 	ground.size = Vector2(SIZE)
 	ground.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ground.show_behind_parent = true
-	add_child(ground)
+	ground_raster.add_child(ground)
+	ground_present.texture = ground_raster.get_texture()
+	ground_present.position = Vector2.ZERO
+	ground_present.size = Vector2(SIZE)
+	ground_present.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ground_present.stretch_mode = TextureRect.STRETCH_SCALE
+	ground_present.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ground_present.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ground_present.show_behind_parent = true
+	add_child(ground_present)
 	font = legacy.font()
 	for key in ["front", "left"]:
 		art[key] = legacy.frames_in("images/character/racing/moveinchworm_racing_" + key)
@@ -63,8 +85,17 @@ func _camera_update(dt: float, ceremony: bool) -> void:
 		camera.update_material(ground_material)
 	queue_redraw()
 
+func display_options(scale: float, show_map: bool) -> void:
+	var factor := clampf(scale, 0.25, 1.0)
+	var pixels := Vector2i(Vector2(SIZE) * factor)
+	ground_raster.size = pixels
+	ground.size = Vector2(pixels)
+	minimap_enabled = show_map
+	queue_redraw()
+
 func show_tick(dt: float, ceremony := false) -> void:
 	if not riders.is_empty():
+		rain_phase = fposmod(rain_phase + dt * 260.0, 240.0)
 		_camera_update(dt, ceremony)
 
 func _frames(racer: Drive) -> Array:
@@ -107,16 +138,91 @@ func _draw_racer(i: int, pixel: Vector4) -> void:
 		draw_string_outline(font, top, display, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color("#20233a"))
 		draw_string(font, top, display, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
 
+func _draw_item(row: Dictionary, pixel: Vector4) -> void:
+	var point := Vector2(pixel.x, pixel.y)
+	if pixel.z <= 0.0 or not Rect2(-32, -32, 384, 304).has_point(point):
+		return
+	var key := str(row["asset"])
+	if not item_art.has(key):
+		var object: Dictionary = legacy_data.objects.get(key, {})
+		var frames: Array = legacy_data.object_frames(object) if not object.is_empty() else []
+		if frames.is_empty():
+			var relative := "images/object/" + key + ".png"
+			var file: String = legacy_data.asset(relative)
+			item_art[key] = legacy_data.texture(relative) if ResourceLoader.exists(file, "Texture2D") or FileAccess.file_exists(file) else null
+		else:
+			item_art[key] = frames[0]
+	var texture: Texture2D = item_art[key]
+	if texture != null:
+		_draw_sprite(texture, point, pixel.z, false)
+	else:
+		var raw: Array = row["color"]
+		var ink := Color8(int(raw[0]), int(raw[1]), int(raw[2]))
+		var radius := clampf(8.0 * pixel.z, 2.0, 16.0)
+		draw_rect(Rect2(point - Vector2(radius, radius), Vector2(radius, radius) * 2.0), ink)
+		draw_rect(Rect2(point - Vector2(radius, radius), Vector2(radius, radius) * 2.0), Color.WHITE, false)
+		if row["kind"] == "secret" and radius > 4.0:
+			draw_string(font, point + Vector2(-3, 4), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#253148"))
+
+func _draw_trail(rider: Drive) -> void:
+	var color := Color.TRANSPARENT
+	var length := 0.0
+	if rider.slip_mul > 1.01:
+		color = Color(0.43, 1.0, 0.6, 0.75)
+		length = float(config.get("afterburner_len_slip", 72.0))
+	elif rider.trail_time > 0.0:
+		color = Color(1.0, 0.32, 0.19, 0.80)
+		length = float(config.get("afterburner_len_speed", 36.0))
+	elif rider.yellow_trail:
+		color = Color(1.0, 0.85, 0.25, 0.70)
+		length = float(config.get("afterburner_len_slip", 72.0))
+	if length <= 0.0:
+		return
+	var previous := camera.project(rider.world, 3.0)
+	for i in range(1, 7):
+		var part := float(i) / 6.0
+		var at := rider.path.lane_point(rider.s - part * length, rider.lane, float(config.get("lane_width", 30.0)))
+		var projected := camera.project(at, 3.0)
+		if previous.z > 0.0 and projected.z > 0.0:
+			var shade := color
+			shade.a *= (1.0 - part * 0.83)
+			draw_line(Vector2(previous.x, previous.y), Vector2(projected.x, projected.y), shade, maxf(1.0, projected.z * 9.0 * (1.0 - part)))
+		previous = projected
+
+func _draw_weather() -> void:
+	if extras == null:
+		return
+	for effect in extras.flashes:
+		var pixel := camera.project(effect["at"], 4.0)
+		if pixel.z > 0.0:
+			var fraction := clampf(float(effect["time"]) / maxf(0.05, float(effect["duration"])), 0.0, 1.0)
+			var paint: Color = effect["color"]
+			paint.a *= fraction
+			draw_arc(Vector2(pixel.x, pixel.y), maxf(2.0, pixel.z * (6.0 + (1.0 - fraction) * 19.0)), 0.0, TAU, 16, paint, 2.0)
+	if extras.active_weather == "rain":
+		for i in 36:
+			var at := Vector2(fposmod(i * 97.0 + rain_phase * 0.2, 320.0), fposmod(i * 67.0 + rain_phase, 240.0))
+			draw_line(at, at + Vector2(-2, 8), Color(0.69, 0.84, 1.0, 0.43), 1.0)
+
 func _draw() -> void:
 	if map == null:
 		return
 	var order: Array[Dictionary] = []
 	for i in riders.size():
+		_draw_trail(riders[i])
 		order.append({"index": i, "pixel": camera.project(riders[i].world)})
+	if extras != null:
+		for item in extras.items:
+			if not item["taken"]:
+				order.append({"item": item, "pixel": camera.project(extras.position_of(item), float(config.get("item_draw_height", 10.0)))})
 	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["pixel"].w > b["pixel"].w)
 	for row in order:
-		_draw_racer(row["index"], row["pixel"])
-	if bool(config.get("minimap_enabled", true)):
+		if row.has("item"):
+			_draw_item(row["item"], row["pixel"])
+		else:
+			_draw_racer(row["index"], row["pixel"])
+	_draw_weather()
+	if minimap_enabled and bool(config.get("minimap_enabled", true)):
 		var alpha := clampf(float(config.get("minimap_alpha", 215)) / 255.0, 0.0, 1.0)
 		draw_texture_rect(minimap_texture, minimap, false, Color(1, 1, 1, alpha))
 		for i in riders.size():

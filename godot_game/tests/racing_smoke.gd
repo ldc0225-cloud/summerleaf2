@@ -56,6 +56,51 @@ func start_solo(activity: Racing, course_index := 0) -> void:
 	need(activity.page == Racing.Page.CONFIRM and activity.laps == 1, "lap picker accepts original one lap option")
 	activity.rows[0].pressed.emit()
 
+func run_competition() -> void:
+	enter_via_door(true)
+	var race: Racing = game.racing
+	if not need(is_instance_valid(race), "can re-enter after time trial"):
+		return
+	race.rows[3].pressed.emit()
+	need(race.page == Racing.Page.OPTIONS and race.show_minimap, "race options open from menu")
+	race.rows[0].pressed.emit()
+	race.rows[1].pressed.emit()
+	need(not race.show_minimap and race.quality == "low", "options change minimap and raster quality")
+	race.rows[2].pressed.emit()
+	race.rows[1].pressed.emit()
+	need(race.versus and race.pick_slot == 0, "competitive menu starts first selection")
+	for i in 3:
+		need(race.pick_slot == i and race._choices().size() == race.roster.size() - i, "versus selects distinct players for each lane")
+		race.rows[0].pressed.emit()
+	race.rows[0].pressed.emit()
+	race.rows[0].pressed.emit()
+	need(race.page == Racing.Page.DIFFICULTY, "competition includes difficulty screen")
+	race.rows[0].pressed.emit()
+	race.rows[0].pressed.emit()
+	if not need(race.session != null and race.session.riders.size() == 3 and race.session.extras != null, "three racers and track extras enter the actual activity"):
+		return
+	need(race.race_view.ground_raster.size == Vector2i(160, 120) and not race.race_view.minimap_enabled,
+		"low quality reduces only GPU ground raster and hides minimap")
+	var capture := OS.get_environment("JJANG_RACE_VERSUS_SCREENSHOT")
+	if not capture.is_empty():
+		step(300)
+		for _frame in 40:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		need(frame != null and frame.save_png(capture) == OK, "renders three racers and live competitive rankings")
+
+	for _i in 5500:
+		step(1)
+		if race.page == Racing.Page.FINISH:
+			break
+	need(race.page == Racing.Page.FINISH and race.session.winner >= 0 and not race.heading.text.is_empty(),
+		"competition ends on first finisher and shows rank")
+	need(game.save_data.get("racing_records", {}).size() == 1, "competing does not overwrite time-trial records")
+	race.rows[1].pressed.emit()
+	exit_racing()
+	need(game.racing == null and game.map_id == "bg_jjangpu", "competitive race returns to town")
+
 func run() -> void:
 	var save := OS.get_environment("JJANG_GODOT_TEST_SAVE")
 	if save.is_empty() or not save.get_file().begins_with("jjang-smoke-"):
@@ -119,7 +164,7 @@ func run() -> void:
 	need(not game.store_race_record({"map_id":"bg_circurt01","laps":1,"time_sec":300.0}), "slower time does not overwrite best")
 	race.rows[0].pressed.emit()
 	need(race.page == Racing.Page.MAIN and game.output.visible, "race result can return to menu without leaving the field")
-	race.rows[1].pressed.emit()
+	race.rows[2].pressed.emit()
 	need(race.page == Racing.Page.RECORDS and race.entries.size() == 2, "records menu reads saved best")
 	pad(JOY_BUTTON_A)
 	start_solo(race, 1)
@@ -130,6 +175,7 @@ func run() -> void:
 	need(game.racing == null and game.map_id == "bg_jjangpu" and game.player.position == Vector2(850,2310) and game.player.visible and game.output.visible, "original exit restores town and renderer")
 	need(game.actor_list("dani_k")[0].visible and game.actor_list("dani_k")[0].following == game.player, "followers restored without save changes")
 	need(game.save_data.get("racing_records", {}).size() == 1, "abandoned race does not add a record")
+	await run_competition()
 	print("RACING_SMOKE checks=", checks, " failures=", failures)
 	game.queue_free()
 	await process_frame

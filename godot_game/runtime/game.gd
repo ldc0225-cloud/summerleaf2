@@ -875,12 +875,15 @@ func store_race_record(record: Dictionary) -> bool:
 		return false
 	table[key] = record.duplicate()
 	save_data["racing_records"] = table
-	if not preview_mode:
+	persist_racing()
+	return true
+
+func persist_racing() -> void:
+	if not preview_mode and is_instance_valid(racing):
 		save_data["current_map"] = racing.return_map
 		save_data["player_pos"] = [roundi(racing.return_at.x), roundi(racing.return_at.y)]
 		if not _write_save_data(save_data):
-			push_warning("Could not immediately save racing record.")
-	return true
+			push_warning("Could not immediately save racing progress.")
 
 func _start_baseball(step: Dictionary) -> bool:
 	if field_activity_active():
