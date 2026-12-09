@@ -25,7 +25,11 @@ var ready_for_input := false
 var baseball_exit: Button
 var baseball_caption: Label
 var baseball_scores := Label.new()
+var baseball_board := Label.new()
 var baseball_bar: ColorRect
+var baseball_menu := PanelContainer.new()
+var baseball_menu_title := Label.new()
+var baseball_choices: Array[Button] = []
 var baseball_parts: Array[ColorRect] = []
 var swing_exit: Button
 var swing_caption: Label
@@ -102,7 +106,7 @@ func setup(target: Node, font: Font) -> void:
 func _setup_baseball() -> void:
 	baseball_exit = _button("야구 그만두기")
 	baseball_exit.position = Vector2(8, 8)
-	baseball_exit.z_index = 17
+	baseball_exit.z_index = 18
 	baseball_exit.pressed.connect(func() -> void: game.finish_baseball())
 	add_child(baseball_exit)
 	baseball_caption = Label.new()
@@ -114,6 +118,14 @@ func _setup_baseball() -> void:
 	baseball_caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	baseball_caption.z_index = 17
 	add_child(baseball_caption)
+	baseball_board.position = Vector2(158, 10)
+	baseball_board.size = Vector2(154, 20)
+	baseball_board.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	baseball_board.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	baseball_board.z_index = 17
+	baseball_board.add_theme_color_override("font_outline_color", Color("#253148"))
+	baseball_board.add_theme_constant_override("outline_size", 4)
+	add_child(baseball_board)
 	baseball_bar = ColorRect.new()
 	baseball_bar.position = Vector2(55, 192)
 	baseball_bar.size = Vector2(210, 12)
@@ -136,11 +148,40 @@ func _setup_baseball() -> void:
 	baseball_scores.z_index = 17
 	add_child(baseball_scores)
 	baseball_scores.hide()
+	baseball_menu.z_index = 17
+	baseball_menu.position = Vector2(64, 36)
+	baseball_menu.custom_minimum_size = Vector2(192, 0)
+	_panel(baseball_menu, Color("#161d35ef"))
+	add_child(baseball_menu)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 2)
+	baseball_menu.add_child(stack)
+	baseball_menu_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	baseball_menu_title.add_theme_font_size_override("font_size", 14)
+	stack.add_child(baseball_menu_title)
+	for i in 10:
+		var choice := _button("")
+		choice.add_theme_font_size_override("font_size", 12)
+		choice.custom_minimum_size.y = 17
+		for style in ["normal", "hover", "pressed"]:
+			var box: StyleBox = choice.get_theme_stylebox(style).duplicate()
+			box.content_margin_top = 1
+			box.content_margin_bottom = 1
+			choice.add_theme_stylebox_override(style, box)
+		choice.pressed.connect(func() -> void:
+			if is_instance_valid(game.baseball):
+				game.baseball.choose(i))
+		baseball_choices.append(choice)
+		stack.add_child(choice)
 	set_baseball(false, "", false, 0.5, 0.0, 0.0, 0.0)
 
-func set_baseball(on_screen: bool, caption: String, gauge: bool, marker: float, sweet: float, power: float, trap: float) -> void:
+func set_baseball(on_screen: bool, caption: String, gauge: bool, marker: float, sweet: float, power: float, trap: float, board := "") -> void:
+	baseball_board.visible = on_screen and not board.is_empty()
+	if baseball_board.text != board:
+		baseball_board.text = board
 	if not on_screen:
 		baseball_scores.hide()
+		baseball_menu.hide()
 	baseball_exit.visible = on_screen
 	baseball_caption.visible = on_screen
 	if baseball_caption.text != caption:
@@ -153,16 +194,35 @@ func set_baseball(on_screen: bool, caption: String, gauge: bool, marker: float, 
 			baseball_parts[i].position = Vector2(210 * starts[i], -2 if i == 4 else 0)
 			baseball_parts[i].size = Vector2(210 * widths[i], 16 if i == 4 else 12)
 
-func show_baseball_scores(table: Array) -> void:
-	var lines := PackedStringArray(["야구 기록"])
+func set_baseball_menu(title: String, labels: Array, selected: int) -> void:
+	baseball_scores.hide()
+	baseball_menu.visible = not labels.is_empty()
+	baseball_menu_title.text = title
+	for i in baseball_choices.size():
+		var choice := baseball_choices[i]
+		choice.visible = i < labels.size()
+		if choice.visible:
+			choice.text = ("▶  " if i == selected else "") + str(labels[i])
+	baseball_menu.reset_size()
+
+func show_baseball_lines(lines: Array) -> void:
+	baseball_menu.hide()
+	baseball_scores.text = "\n".join(lines)
+	baseball_scores.show()
+
+func show_baseball_scores(table: Array, footer := "") -> void:
+	var lines: Array[String] = ["야구 기록"]
+	if table.is_empty():
+		lines.append("아직 기록이 없어요")
 	for i in mini(5, table.size()):
 		var entry: Dictionary = table[i]
 		var id := str(entry.get("char", ""))
 		var spec: Dictionary = game.data.characters.get(id, {})
-		var name := str(spec.get("display_name", spec.get("name_ko", id)))
+		var name := str(spec.get("display_name", spec.get("name_ko", spec.get("name", id))))
 		lines.append("%d. %s  %dm" % [i + 1, name, int(entry.get("score", 0))])
-	baseball_scores.text = "\n".join(lines)
-	baseball_scores.show()
+	if not footer.is_empty():
+		lines.append(footer)
+	show_baseball_lines(lines)
 
 func _setup_swing() -> void:
 	swing_exit = _button("그네 그만두기")

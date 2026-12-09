@@ -808,7 +808,7 @@ func _start_baseball(step: Dictionary) -> bool:
 		return false
 	var rules := BaseballRules.new()
 	var target_map := str(step.get("map", "bg_baseball1"))
-	if not rules.configure(data, target_map, str(save_data.get("baseball_difficulty", "normal"))):
+	if not rules.configure(data, target_map, str(save_data.get("baseball_difficulty", "easy"))):
 		return false
 	if target_map != map_id and not load_map(target_map, rules.plate):
 		return false
@@ -817,7 +817,7 @@ func _start_baseball(step: Dictionary) -> bool:
 	baseball = Baseball.new()
 	baseball.z_index = 2
 	world.add_child(baseball)
-	baseball.setup(self, rules)
+	baseball.setup(self, rules, step)
 	ui.set_baseball(true, baseball.caption(), false, 0.5, 0.0, 0.0, 0.0)
 	return true
 
@@ -831,17 +831,21 @@ func store_baseball_record() -> void:
 		if d > 0.0:
 			distances.append(BaseballRules.nearest_even(d / maxf(0.1, rules.num("px_per_meter", 7.2))))
 	var table: Array = save_data.get("baseball_records", [])
-	table.append({"mode": "record_1p", "char": player.actor_id, "score": total, "player": total, "distances": distances, "home_runs": baseball.homers})
+	table.append({"mode": "record_1p", "char": baseball.first_char, "score": total, "player": total, "distances": distances, "home_runs": baseball.homers})
 	table.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("score", 0)) > int(b.get("score", 0)))
 	table = table.slice(0, 10)
 	save_data["baseball_records"] = table
 	ui.show_baseball_scores(table)
-	if not preview_mode:
+	persist_baseball()
+
+func persist_baseball() -> void:
+	if is_instance_valid(baseball) and not preview_mode:
+		var rules := baseball.rules
 		var at := Legacy.vec(rules.field.get("exit_pos"), Vector2(853, 2304))
 		save_data["current_map"] = str(rules.field.get("exit_map", "bg_jjangpu"))
 		save_data["player_pos"] = [roundi(at.x), roundi(at.y)]
 		if not _write_save_data(save_data):
-			push_warning("Could not immediately save baseball record.")
+			push_warning("Could not immediately save baseball progress.")
 
 func _close_baseball() -> void:
 	baseball.close()
@@ -868,10 +872,17 @@ func finish_baseball() -> void:
 func _baseball_input(event: InputEvent) -> void:
 	if vm.active():
 		return
-	if event.is_action_pressed("menu", false):
-		finish_baseball()
-	elif event.is_action_pressed("confirm", false) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+	if event.is_action_pressed("menu", false) or (baseball.state == Baseball.State.MENU and event.is_action_pressed("jump", false)):
+		baseball.menu_back()
+	elif event.is_action_pressed("go_up", true):
+		baseball.move_menu(-1)
+	elif event.is_action_pressed("go_down", true):
+		baseball.move_menu(1)
+	elif event.is_action_pressed("confirm", false):
 		baseball.input()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if baseball.state != Baseball.State.MENU or baseball.menu == Baseball.Menu.RECORDS:
+			baseball.input()
 
 func _swing_active() -> bool:
 	return is_instance_valid(swing) and swing.active()
@@ -1202,7 +1213,7 @@ func _physics_process(dt: float) -> void:
 			baseball.tick(dt)
 			var b := baseball
 			var gauge := b.state in [Baseball.State.POWER, Baseball.State.CONFIRM]
-			ui.set_baseball(true, b.caption(), gauge, b.marker, b.rules.sweet_width(), b.rules.power_width(), b.rules.trap_width())
+			ui.set_baseball(true, b.caption(), gauge, b.marker, b.rules.sweet_width(), b.rules.power_width(), b.rules.trap_width(), b.scoreboard())
 		if is_instance_valid(swing) and (swing.active() or camera_pos.distance_squared_to(swing.anchor) < 520.0 * 520.0):
 			swing.tick(dt)
 			if swing.active() and not vm.active():

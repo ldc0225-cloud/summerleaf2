@@ -1,7 +1,7 @@
 extends Node2D
 const Rules := preload("res://runtime/baseball_rules.gd")
 const S := Rules.Swing
-enum State { MENU, AIM, POWER, CONFIRM, PAUSE, SWING, ARC, BOUNCE, ROLL, RESULT, RECORD }
+enum State { MENU, AIM, POWER, CONFIRM, PAUSE, SWING, ARC, BOUNCE, ROLL, RESULT, RECORD, MATCH_END }
 var state := State.MENU
 var rules: Rules
 var game
@@ -10,6 +10,9 @@ var font: Font
 var ball: Texture2D
 var bat_idle: Array[Texture2D]
 var bat_swing: Array[Texture2D]
+var batter_art: Dictionary = {}
+var waiting_art: Dictionary = {}
+var player_visual_was_visible := true
 var angle := 0.0
 var marker := 0.5
 var locked_dir := 0.0
@@ -34,16 +37,248 @@ var hidden_props: Dictionary = {}
 var zone_draw: Array[Dictionary] = []
 var finished_record := false
 
-func setup(host, configured: Rules) -> void:
+enum Mode { SOLO, NPC, DUO_ALT, DUO_BATCH }
+enum Menu { MAIN, SOLO, DUO, DIFFICULTY, PICK_FIRST, PICK_SECOND, RECORDS }
+const DIFFICULTIES := ["easy", "normal", "hard"]
+const DIFFICULTY_LABELS := ["짱짱(초급)", "푸들(중급)", "아마(고급)"]
+var mode := Mode.SOLO
+var menu := Menu.MAIN
+var menu_index := 0
+var difficulty := "easy"
+var roster: Array[String] = []
+var first_char := ""
+var second_char := ""
+var batting_second := false
+var second_carries: Array[float] = []
+var second_homers := 0
+var points := Vector2i.ZERO
+var winner := 0
+var round_message := ""
+var match_lines: Array[String] = []
+
+func name_of(id: String) -> String:
+	var row: Dictionary = game.data.characters.get(id, {})
+	return str(row.get("display_name", row.get("name", id)))
+
+func _build_roster() -> void:
+	var fixed: Variant = rules.field.get("char_pick_fixed", [])
+	if not (fixed is Array) or fixed.is_empty():
+		fixed = rules.field.get("demo_chars", rules.field.get("p2_chars", []))
+	var hidden: Variant = rules.field.get("char_pick_hidden", [])
+	var flags: Variant = game.save_data.get("flags", {})
+	for i in 2:
+		var source: Variant = fixed if i == 0 else hidden
+		if not source is Array:
+			continue
+		for item in source.slice(0, 6 if i == 0 else 2):
+			var id := str(item)
+			if i == 1 and (not flags is Dictionary or not flags.get("unlock_" + id, false)):
+				continue
+			if game.data.characters.has(id) and not roster.has(id):
+				roster.append(id)
+	if roster.is_empty():
+		roster.append(str(game.player.actor_id))
+
+func _pick_roster() -> Array[String]:
+	var choices := roster.duplicate()
+	if menu == Menu.PICK_SECOND:
+		choices.erase(first_char)
+	return choices
+
+func menu_title() -> String:
+	match menu:
+		Menu.MAIN: return "야구"
+		Menu.SOLO: return "혼자서 하기"
+		Menu.DUO: return "둘이서 하기"
+		Menu.DIFFICULTY: return "난이도 선택"
+		Menu.PICK_FIRST: return "1P 캐릭터 선택"
+		Menu.PICK_SECOND: return "NPC 캐릭터 선택" if mode == Mode.NPC else "2P 캐릭터 선택"
+	return ""
+
+func menu_entries() -> Array[String]:
+	match menu:
+		Menu.MAIN: return ["혼자서 하기", "둘이서 하기", "최고 기록", "난이도", "경기장 나가기"]
+		Menu.SOLO: return ["기록 갱신", "NPC와 하기", "뒤로"]
+		Menu.DUO: return ["번갈아 하기", "모아서 하기", "뒤로"]
+		Menu.DIFFICULTY:
+			var labels: Array[String] = []
+			for i in DIFFICULTIES.size():
+				labels.append(DIFFICULTY_LABELS[i] + (" (현재)" if DIFFICULTIES[i] == difficulty else ""))
+			labels.append("뒤로")
+			return labels
+		Menu.PICK_FIRST, Menu.PICK_SECOND:
+			var labels: Array[String] = []
+			if menu == Menu.PICK_SECOND and mode == Mode.NPC and not _pick_roster().is_empty():
+				labels.append("랜덤")
+			for id in _pick_roster():
+				labels.append(name_of(id))
+			labels.append("뒤로")
+			return labels
+	return []
+
+func _open_menu(page: Menu) -> void:
+	menu = page
+	menu_index = 0
+	if page == Menu.PICK_FIRST:
+		menu_index = maxi(0, roster.find(str(game.player.actor_id)))
+	elif page == Menu.DIFFICULTY:
+		menu_index = maxi(0, DIFFICULTIES.find(difficulty))
+	ball_at = rules.tee
+	ball_h = rules.num("tee_height", 16)
+	_camera(rules.camera, 0.25)
+	enter(State.MENU)
+	_refresh_menu()
+	if page == Menu.RECORDS:
+		game.ui.show_baseball_scores(game.save_data.get("baseball_records", []), "A로 돌아가기")
+
+func _refresh_menu() -> void:
+	game.ui.set_baseball_menu(menu_title(), menu_entries(), menu_index)
+
+func move_menu(delta: int) -> void:
+	if state == State.MENU:
+		var count := menu_entries().size()
+		if count > 0:
+			menu_index = posmod(menu_index + delta, count)
+			_refresh_menu()
+
+func menu_back() -> void:
+	if state != State.MENU or menu == Menu.MAIN:
+		game.finish_baseball()
+		return
+	match menu:
+		Menu.PICK_SECOND: _open_menu(Menu.PICK_FIRST)
+		Menu.PICK_FIRST:
+			_open_menu(Menu.DUO if mode in [Mode.DUO_ALT, Mode.DUO_BATCH] else Menu.SOLO)
+		_: _open_menu(Menu.MAIN)
+
+func choose(index: int) -> void:
+	if state != State.MENU:
+		return
+	if menu == Menu.RECORDS:
+		_open_menu(Menu.MAIN)
+		return
+	if index < 0 or index >= menu_entries().size():
+		return
+	match menu:
+		Menu.MAIN:
+			match index:
+				0: _open_menu(Menu.SOLO)
+				1: _open_menu(Menu.DUO)
+				2: _open_menu(Menu.RECORDS)
+				3: _open_menu(Menu.DIFFICULTY)
+				4: game.finish_baseball()
+		Menu.SOLO, Menu.DUO:
+			if index == 2:
+				menu_back()
+			else:
+				mode = ([Mode.SOLO, Mode.NPC] if menu == Menu.SOLO else [Mode.DUO_ALT, Mode.DUO_BATCH])[index]
+				_open_menu(Menu.PICK_FIRST)
+		Menu.DIFFICULTY:
+			if index < DIFFICULTIES.size():
+				difficulty = DIFFICULTIES[index]
+				rules.diff_prefix = "difficulty_" + difficulty + "_"
+				game.save_data["baseball_difficulty"] = difficulty
+				game.persist_baseball()
+			_open_menu(Menu.MAIN)
+		Menu.PICK_FIRST, Menu.PICK_SECOND:
+			var choices := _pick_roster()
+			if index == menu_entries().size() - 1:
+				menu_back()
+			elif menu == Menu.PICK_FIRST:
+				first_char = choices[index]
+				if mode == Mode.SOLO:
+					start_match()
+				else:
+					_open_menu(Menu.PICK_SECOND)
+			else:
+				second_char = choices[rng.randi_range(0, choices.size() - 1)] if mode == Mode.NPC and index == 0 else choices[index - int(mode == Mode.NPC)]
+				start_match()
+
+func _set_batter(id: String) -> void:
+	batter_art = game.data.actor_frames(id, "idle", true)
+	waiting_art = game.data.actor_frames(first_char if batting_second else second_char, "idle", true) if mode != Mode.SOLO and not second_char.is_empty() else {}
+	var overlay := "baseball_a" if id.ends_with("_a") else "baseball_k"
+	bat_idle = game.data.actor_frames(overlay, "idle_baseball", false)["frames"]
+	bat_swing = game.data.actor_frames(overlay, "swing_baseball", false)["frames"]
+
+func start_match() -> void:
+	carries.clear()
+	second_carries.clear()
+	homers = 0
+	second_homers = 0
+	points = Vector2i.ZERO
+	winner = 0
+	finished_record = false
+	batting_second = false
+	last.clear()
+	match_lines.clear()
+	round_message = ""
+	game.ui.set_baseball_menu("", [], 0)
+	_begin_turn()
+
+func _begin_turn() -> void:
+	_set_batter(second_char if batting_second else first_char)
+	aim()
+	if mode == Mode.NPC and batting_second:
+		plan = rules.npc_swing(rng)
+		if plan["kind"] == S.POP_FOUL:
+			enter(State.SWING)
+		else:
+			if plan["kind"] == S.POWER:
+				game.set_zoom({"val": rules.num("power_swing_zoom_value", 4.0), "duration_sec": rules.num("power_swing_zoom_in_sec", 0.12)})
+			enter(State.PAUSE)
+
+func _swings() -> int:
+	return maxi(1, int(rules.num("swings", 5)))
+
+func _alternate() -> bool:
+	return mode in [Mode.NPC, Mode.DUO_ALT]
+
+func _turn_label() -> String:
+	var id := second_char if batting_second else first_char
+	return ("%s %s" % ["NPC" if mode == Mode.NPC else "2P", name_of(id)]) if batting_second else ("1P " + name_of(id))
+
+func _award_round() -> void:
+	match Rules.compare_scores(carries.back(), second_carries.back()):
+		1:
+			points.x += 1
+			round_message = name_of(first_char) + " 1점!"
+		-1:
+			points.y += 1
+			round_message = name_of(second_char) + " 1점!"
+		_: round_message = "동점!"
+
+func _finish_match() -> void:
+	var first_m := rules.top_three_meters(carries)
+	var second_m := rules.top_three_meters(second_carries)
+	var first := name_of(first_char)
+	var rival := name_of(second_char)
+	if _alternate():
+		var bonus := Rules.compare_scores(first_m, second_m)
+		points += Vector2i(int(bonus > 0), int(bonus < 0))
+		winner = Rules.compare_scores(points.x, points.y)
+		match_lines = ["1P %s: %d점 / %dm" % [first, points.x, Rules.nearest_even(first_m)],
+			"%s: %d점 / %dm" % [rival, points.y, Rules.nearest_even(second_m)],
+			"합계비거리 동점" if bonus == 0 else ("합계비거리 보너스: %s +1점" % (first if bonus > 0 else rival))]
+	else:
+		winner = Rules.batch_winner(homers, first_m, second_homers, second_m)
+		match_lines = ["1P %s: 홈런 %d / %dm" % [first, homers, Rules.nearest_even(first_m)],
+			"2P %s: 홈런 %d / %dm" % [rival, second_homers, Rules.nearest_even(second_m)]]
+	match_lines.append("무승부!" if winner == 0 else ((first if winner > 0 else rival) + " 승리!"))
+	_camera(rules.camera, 0.25)
+	game.ui.show_baseball_lines(match_lines)
+	enter(State.MATCH_END)
+
+func setup(host, configured: Rules, requested: Dictionary) -> void:
 	game = host
 	rules = configured
 	font = game.ui.ui_font
 	var images: Array[Texture2D] = game.data.object_frames(game.data.objects.get("ball1", {}))
 	ball = images[0] if not images.is_empty() else null
-	var adult: bool = str(game.player.actor_id).ends_with("_a")
-	var overlay := "baseball_a" if adult else "baseball_k"
-	bat_idle = game.data.actor_frames(overlay, "idle_baseball", false)["frames"]
-	bat_swing = game.data.actor_frames(overlay, "swing_baseball", false)["frames"]
+	difficulty = str(rules.diff_prefix.trim_prefix("difficulty_").trim_suffix("_"))
+	_build_roster()
+	first_char = str(game.player.actor_id)
+	_set_batter(first_char)
 	rng.randomize()
 	for actor in game.actor_nodes:
 		if actor.actor_id in ["ball1", "baseballbat1"] or str(actor.actor_id).begins_with("bbzone_"):
@@ -51,7 +286,9 @@ func setup(host, configured: Rules) -> void:
 			actor.hide()
 	game.player.clear_motion()
 	game.player.position = rules.plate
-	game.player.set_dir("right")
+	game.player.set_dir(str(rules.field.get("batter_face", "right")))
+	player_visual_was_visible = game.player.visual.visible
+	game.player.visual.hide()
 	_camera(rules.camera, 0.35)
 	ball_at = rules.tee
 	ball_h = rules.num("tee_height", 16)
@@ -65,11 +302,25 @@ func setup(host, configured: Rules) -> void:
 		var dim := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14) if not label.is_empty() else Vector2.ZERO
 		zone_draw.append({"vertices": vertices, "color": zone["color"], "label": label, "at": zone["center"] + Vector2(-dim.x * 0.5, 5)})
 
+	match str(requested.get("mode", "")).to_lower():
+		"record_1p":
+			mode = Mode.SOLO
+			_open_menu(Menu.PICK_FIRST)
+		"record_2p":
+			mode = Mode.DUO_BATCH
+			_open_menu(Menu.PICK_FIRST)
+		"npc_vs":
+			mode = Mode.NPC
+			_open_menu(Menu.PICK_FIRST)
+		_:
+			_open_menu(Menu.MAIN)
+
 func close() -> void:
 	for actor in hidden_props:
 		if is_instance_valid(actor):
 			actor.visible = hidden_props[actor]
 	hidden_props.clear()
+	game.player.visual.visible = player_visual_was_visible
 	game.player.select_animation("idle")
 	hide()
 	queue_free()
@@ -93,7 +344,7 @@ func aim() -> void:
 func input() -> void:
 	match state:
 		State.MENU:
-			aim()
+			choose(menu_index)
 		State.AIM:
 			locked_dir = angle
 			phase = rng.randf_range(0.0, TAU)
@@ -104,16 +355,28 @@ func input() -> void:
 			enter(State.CONFIRM)
 		State.RESULT:
 			next_turn()
-		State.RECORD:
-			game.finish_baseball()
+		State.RECORD, State.MATCH_END:
+			_open_menu(Menu.MAIN)
 
 func next_turn() -> void:
-	if carries.size() >= maxi(1, int(rules.num("swings", 5))):
-		finished_record = true
-		game.store_baseball_record()
-		enter(State.RECORD)
-	else:
-		aim()
+	round_message = ""
+	if mode == Mode.SOLO:
+		if carries.size() >= _swings():
+			finished_record = true
+			game.store_baseball_record()
+			enter(State.RECORD)
+			return
+	elif _alternate():
+		if batting_second and second_carries.size() >= _swings():
+			_finish_match()
+			return
+		batting_second = not batting_second
+	elif not batting_second and carries.size() >= _swings():
+		batting_second = true
+	elif batting_second and second_carries.size() >= _swings():
+		_finish_match()
+		return
+	_begin_turn()
 
 func _ground_setup() -> void:
 	first_landing = plan["land_xy"]
@@ -141,8 +404,14 @@ func _ground_setup() -> void:
 func tally() -> void:
 	ball_h = 0.0
 	last = rules.score(plan, ball_at, rules.plate.distance_to(first_landing))
-	carries.append(float(last["carry_px"]))
-	homers += 1 if last["is_home_run"] else 0
+	if batting_second:
+		second_carries.append(float(last["carry_px"]))
+		second_homers += int(last["is_home_run"])
+		if _alternate():
+			_award_round()
+	else:
+		carries.append(float(last["carry_px"]))
+		homers += int(last["is_home_run"])
 	enter(State.RESULT)
 
 func tick(dt: float) -> void:
@@ -185,7 +454,7 @@ func tick(dt: float) -> void:
 			ball_at = rules.tee.lerp(first_landing, ratio)
 			ball_h = rules.num("tee_height", 16) * (1.0 - ratio) + 4.0 * float(plan["peak"]) * ratio * (1.0 - ratio)
 			if ratio >= 1.0:
-				if plan["kind"] == S.POP_FOUL or (float(plan["carry_px"]) <= 8.0 and not plan["fence_hit"]):
+				if plan["kind"] == S.POP_FOUL or (plan["is_foul"] and mode == Mode.NPC and batting_second) or (float(plan["carry_px"]) <= 8.0 and not plan["fence_hit"]):
 					tally()
 				else:
 					enter(State.BOUNCE)
@@ -221,15 +490,37 @@ func tick(dt: float) -> void:
 
 func caption() -> String:
 	match state:
-		State.MENU: return "기록 갱신 · A 또는 화면을 눌러 시작"
-		State.AIM: return "타격 %d/%d · 방향을 맞춰 누르기" % [carries.size() + 1, int(rules.num("swings"))]
+		State.MENU: return ""
+		State.AIM: return "%s %d/%d · 방향 맞추기" % [_turn_label(), (second_carries.size() if batting_second else carries.size()) + 1, _swings()]
 		State.POWER: return "파워를 맞춰 누르기"
-		State.CONFIRM, State.PAUSE: return "초강력 타격!" if plan.get("kind") == S.POWER else "스윙!"
+		State.CONFIRM, State.PAUSE: return _turn_label() + (" · 초강력 타격!" if plan.get("kind") == S.POWER else " · 스윙!")
 		State.RESULT:
 			var outcome := "파울" if last["is_foul"] else "홈런!" if last["is_home_run"] else "%dm" % roundi(float(last["meters"]))
-			return outcome + (" · " + last["label"] if not str(last["label"]).is_empty() else "")
-		State.RECORD: return "기록 %dm · 홈런 %d · A로 퇴장" % [roundi(rules.top_three_meters(carries)), homers]
+			return outcome + (" · " + last["label"] if not str(last["label"]).is_empty() else "") + (" · " + round_message if not round_message.is_empty() else "")
+		State.RECORD: return "기록 %dm · 홈런 %d · A로 계속" % [Rules.nearest_even(rules.top_three_meters(carries)), homers]
+		State.MATCH_END: return "경기 종료 · A로 계속"
 	return ""
+
+func scoreboard() -> String:
+	if mode == Mode.SOLO or state in [State.MENU, State.MATCH_END]:
+		return ""
+	if _alternate():
+		return "1P %d : %d %s" % [points.x, points.y, "NPC" if mode == Mode.NPC else "2P"]
+	return "홈런  %d : %d" % [homers, second_homers]
+
+func _draw_actor_at(art: Dictionary, foot: Vector2) -> void:
+	var frames: Array = art.get("frames", [])
+	if frames.is_empty():
+		return
+	var sprite: Texture2D = frames[0]
+	var dim := sprite.get_size()
+	var pos := (foot - Vector2(dim.x * 0.5, dim.y)).round()
+	if art.get("flip", false):
+		draw_set_transform(pos + Vector2(dim.x, 0), 0.0, Vector2(-1, 1))
+		draw_texture(sprite, Vector2.ZERO)
+		draw_set_transform(Vector2.ZERO)
+	else:
+		draw_texture(sprite, pos)
 
 func _draw() -> void:
 	if rules == null:
@@ -244,6 +535,10 @@ func _draw() -> void:
 		draw_line(rules.tee - Vector2(0, ball_h), tip, Color.GOLD, 2.0)
 		draw_colored_polygon(PackedVector2Array([tip + direction * 5, tip - direction * 7 + direction.orthogonal() * 4,
 			tip - direction * 7 - direction.orthogonal() * 4]), Color.GOLD)
+	if not waiting_art.is_empty():
+		var off := Rules.Legacy.vec(rules.field.get("wait_opponent_offset"), Vector2(-30, 22))
+		_draw_actor_at(waiting_art, rules.plate + off)
+	_draw_actor_at(batter_art, rules.plate)
 	var texture: Texture2D
 	if state == State.SWING and not bat_swing.is_empty():
 		texture = bat_swing[mini(bat_swing.size() - 1, int(elapsed * 30))]

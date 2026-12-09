@@ -56,6 +56,61 @@ func finish() -> void:
 		if not game.vm.active() and not is_instance_valid(game.baseball):
 			break
 
+
+func pad(code: JoyButton) -> void:
+	var event := InputEventJoypadButton.new()
+	event.button_index = code
+	event.pressed = true
+	game._unhandled_input(event)
+
+func select_entry(i: int) -> void:
+	game.ui.baseball_choices[i].pressed.emit()
+
+func run_versus(b: Ball, mode: Ball.Mode) -> void:
+	select_entry(1 if mode in [Ball.Mode.DUO_ALT, Ball.Mode.DUO_BATCH] else 0)
+	need(b.menu == (Ball.Menu.SOLO if mode == Ball.Mode.NPC else Ball.Menu.DUO), "menu opens the original mode group")
+	select_entry(0 if mode == Ball.Mode.DUO_ALT else 1)
+	need(b.menu == Ball.Menu.PICK_FIRST, "mode opens first batter selection")
+	select_entry(0)
+	need(b.menu == Ball.Menu.PICK_SECOND and not b._pick_roster().has(b.first_char), "opponent cannot pick the first batter")
+	select_entry(0)
+	need(b.state == Ball.State.AIM and b.mode == mode and b.first_char != b.second_char, "selected characters open first plate appearance")
+	need(str(game.player.actor_id) != "" and not game.player.visual.visible and not b.batter_art.is_empty(), "batter art is separate from saved player")
+	for i in 10:
+		need(b.batting_second == (i >= 5 if mode == Ball.Mode.DUO_BATCH else i % 2 == 1), "each side bats in original order")
+		if mode == Ball.Mode.NPC and b.batting_second:
+			need(b.state != Ball.State.AIM and not b.plan.is_empty(), "NPC chooses a shot without input")
+		else:
+			b.angle = 0.0
+			press(false)
+			b.marker = 0.50 if b.batting_second else (0.22 if i % 2 == 0 else 0.50)
+			press(true)
+		for _frame in 720:
+			step(1)
+			if b.state == Ball.State.RESULT:
+				break
+		if not need(b.state == Ball.State.RESULT, "each turn resolves an actual shot"):
+			return
+		press(false)
+	need(b.state == Ball.State.MATCH_END and b.carries.size() == 5 and b.second_carries.size() == 5, "both sides finish five shots")
+	var first_m := b.rules.top_three_meters(b.carries)
+	var second_m := b.rules.top_three_meters(b.second_carries)
+	if mode == Ball.Mode.DUO_BATCH:
+		var expected := Rules.batch_winner(b.homers, first_m, b.second_homers, second_m)
+		need(b.winner == expected, "batch mode uses homers before distance")
+	else:
+		var expected := Vector2i.ZERO
+		for i in 5:
+			var compare := Rules.compare_scores(b.carries[i], b.second_carries[i])
+			expected += Vector2i(int(compare > 0), int(compare < 0))
+		var bonus := Rules.compare_scores(first_m, second_m)
+		expected += Vector2i(int(bonus > 0), int(bonus < 0))
+		need(b.points == expected and b.winner == Rules.compare_scores(expected.x, expected.y), "alternate mode awards one point per round plus distance bonus")
+	need(game.ui.baseball_scores.visible and game.save_data.get("baseball_records", []).size() == 1, "versus result is shown without adding a solo record")
+	press(false)
+	need(b.state == Ball.State.MENU and b.menu == Ball.Menu.MAIN, "result returns to the original main menu")
+
+
 func run() -> void:
 	var save := OS.get_environment("JJANG_GODOT_TEST_SAVE")
 	if save.is_empty() or not save.get_file().begins_with("jjang-smoke-"):
@@ -71,6 +126,7 @@ func run() -> void:
 	game.session["gamestart"] = 2
 	game.session["field_boot_ready"] = 1
 	game.save_data["mainprogress"] = "010200"
+	game.save_data["baseball_difficulty"] = "normal"
 	game.save_data["progress_flower1_1"] = 1009
 	game.load_map("bg_jjangpu", Vector2(880,2300))
 	game.place({"target":"dani_k","pos":[862,2300]})
@@ -86,6 +142,8 @@ func run() -> void:
 	need(not game.actor_list("dani_k")[0].visible and not game.write_save(), "party hidden and no stadium coordinates saved")
 	need(not b.bat_idle.is_empty() and not b.bat_swing.is_empty(), "uses original bat overlay art")
 	b.rng.seed = 11
+	press(false)
+	press(false)
 	press(false)
 	step(8)
 	need(b.state == Ball.State.AIM and absf(b.angle) <= 22.0, "D-pad A starts moving direction gauge")
@@ -126,10 +184,32 @@ func run() -> void:
 	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(save))
 	need(saved is Dictionary and saved.get("current_map") == "bg_jjangpu" and saved.get("baseball_records", []).size() == 1, "record writes a safe return bookmark")
 	press(false)
+	game.ui.baseball_exit.pressed.emit()
 	finish()
 	need(game.baseball == null and game.map_id == "bg_jjangpu" and game.player.position == Vector2(853,2304), "authored exit restores town")
 	need(game.actor_list("dani_k")[0].visible and game.actor_list("dani_k")[0].following == game.player, "party restores without changing roster")
 	begin(true)
+	b = game.baseball
+	var original_player := str(game.player.actor_id)
+	pad(JOY_BUTTON_DPAD_DOWN)
+	pad(JOY_BUTTON_DPAD_DOWN)
+	press(false)
+	need(b.menu == Ball.Menu.RECORDS and game.ui.baseball_scores.text.contains("1."), "records menu shows saved rank")
+	press(true)
+	pad(JOY_BUTTON_DPAD_DOWN)
+	pad(JOY_BUTTON_DPAD_DOWN)
+	pad(JOY_BUTTON_DPAD_DOWN)
+	press(false)
+	need(b.menu == Ball.Menu.DIFFICULTY, "controller can reach difficulty")
+	select_entry(2)
+	need(b.rules.diff_prefix == "difficulty_hard_" and game.save_data.get("baseball_difficulty") == "hard", "difficulty applies original balance")
+	var diff_save: Variant = JSON.parse_string(FileAccess.get_file_as_string(save))
+	need(diff_save is Dictionary and diff_save.get("baseball_difficulty") == "hard" and diff_save.get("current_map") == "bg_jjangpu", "difficulty persists at safe return map")
+	b.rng.seed = 610
+	run_versus(b, Ball.Mode.NPC)
+	run_versus(b, Ball.Mode.DUO_ALT)
+	run_versus(b, Ball.Mode.DUO_BATCH)
+	need(str(game.player.actor_id) == original_player, "versus games never change the player's story identity")
 	game.ui.baseball_exit.pressed.emit()
 	finish()
 	need(game.baseball == null and game.save_data.get("baseball_records", []).size() == 1, "cancel does not add a record")

@@ -254,29 +254,86 @@ func locked_swing(angle: float, marker: float, rng: RandomNumberGenerator) -> Di
 	var power := 1.0 - absf(clampf(marker, 0.0, 1.0) - 0.5) * 2.0
 	var max_carry := num("max_carry_px", 720.0)
 	if kind == Swing.POP_FOUL:
-		var spread_deg := num("pop_foul_angle_spread_deg", 12.0)
-		var foul_angle := num("pop_foul_angle_deg", 180.0) + rng.randf_range(-spread_deg, spread_deg)
-		var foul_carry := maxf(8.0, num("pop_foul_carry_px", 58.0))
-		var end := tee + Vector2.from_angle(deg_to_rad(foul_angle)) * foul_carry
-		var foul_height := clampf(num("pop_foul_height_px", 36.0), 14.0, 48.0)
-		var override := num("pop_foul_flight_dur_sec")
-		var secs := maxf(0.45, override) if override > 0.0 else clampf(0.56 + foul_carry / 125.0 + sqrt(foul_height) / 28.0, 0.78, 1.18)
-		return {"kind": kind, "power": power, "peak": foul_height, "seconds": secs / maxf(0.05, num("ball_motion_speed_mul", 0.9)),
-			"carry_px": foul_carry, "land_xy": end, "is_foul": true, "fence_hit": false, "is_home_run": false,
-			"ground_angle_deg": foul_angle}
+		return _pop_foul(power, rng)
 	var carry := max_carry * power * num("carry_distance_mul", 1.3)
 	if kind in [Swing.POWER, Swing.SWEET]:
 		carry *= num("pwr_power_sweet_spot_bonus_mul", 1.2) if kind == Swing.POWER else num("pwr_sweet_spot_bonus_mul", 1.1)
+	return _swing_flight(angle, power, carry, kind, rng)
+
+func _pop_foul(power: float, rng: RandomNumberGenerator) -> Dictionary:
+	var spread_deg := num("pop_foul_angle_spread_deg", 12.0)
+	var foul_angle := num("pop_foul_angle_deg", 180.0) + rng.randf_range(-spread_deg, spread_deg)
+	var foul_carry := maxf(8.0, num("pop_foul_carry_px", 58.0))
+	var end := tee + Vector2.from_angle(deg_to_rad(foul_angle)) * foul_carry
+	var foul_height := clampf(num("pop_foul_height_px", 36.0), 14.0, 48.0)
+	var override := num("pop_foul_flight_dur_sec")
+	var secs := maxf(0.45, override) if override > 0.0 else clampf(0.56 + foul_carry / 125.0 + sqrt(foul_height) / 28.0, 0.78, 1.18)
+	return {"kind": Swing.POP_FOUL, "power": power, "peak": foul_height, "seconds": secs / maxf(0.05, num("ball_motion_speed_mul", 0.9)),
+		"carry_px": foul_carry, "land_xy": end, "is_foul": true, "fence_hit": false, "is_home_run": false,
+		"ground_angle_deg": foul_angle}
+
+func _swing_flight(angle: float, power: float, carry: float, kind: Swing, rng: RandomNumberGenerator, direction_foul := false) -> Dictionary:
+	var max_carry := maxf(80.0, num("max_carry_px", 720.0))
 	var half := maxf(1.0, num("fan_half_deg", 32.0))
 	var scatter := half * (clampf(num("swing_dir_spread_ratio", 0.10), 0.0, 0.5)
 		+ clampf(num("swing_dir_spread_pwr_ratio", 0.02), 0.0, 0.25) * minf(1.0, absf(power - 0.5) * 2.0))
 	var peak := clampf((36.0 + carry * 0.18) * num("flight_height_mul", 1.5), 24.0, 270.0)
-	var plan := flight(tee, angle + (rng.randf_range(-scatter, scatter) if scatter > 0.000001 else 0.0), carry, peak)
+	var actual := angle + (rng.randf_range(-scatter, scatter) if not direction_foul and scatter > 0.000001 else 0.0)
+	var plan := flight(tee, actual, carry, peak)
+	if direction_foul:
+		plan = {"carry_px": carry, "land_xy": tee + Vector2.from_angle(deg_to_rad(actual)) * carry,
+			"is_foul": true, "is_home_run": false, "fence_hit": false, "ground_angle_deg": actual}
 	plan["kind"] = kind
 	plan["peak"] = peak
 	plan["power"] = power
 	plan["seconds"] = clampf(0.7 + float(plan["carry_px"]) / maxf(80.0, max_carry) * 1.6, 0.9, 2.8) / maxf(0.05, num("ball_motion_speed_mul", 0.9))
 	return plan
+
+func npc_swing(rng: RandomNumberGenerator) -> Dictionary:
+	const DEFAULTS := {
+		"difficulty_easy_": [0.14, 0.20, 0.24, 0.18, 0.14, 0.10],
+		"difficulty_normal_": [0.08, 0.10, 0.12, 0.22, 0.30, 0.18],
+		"difficulty_hard_": [0.04, 0.06, 0.08, 0.20, 0.36, 0.26],
+	}
+	const BANDS := [Vector2.ZERO, Vector2(0.0, 0.20), Vector2(0.21, 0.40),
+		Vector2(0.41, 0.60), Vector2(0.61, 0.80), Vector2(0.81, 1.0)]
+	var defaults: Array = DEFAULTS.get(diff_prefix, DEFAULTS["difficulty_normal_"])
+	var raw: Variant = field.get(diff_prefix + "npc_band_weights", defaults)
+	var weights := PackedFloat32Array()
+	var total := 0.0
+	for i in 6:
+		var w := maxf(0.0, _setting(raw[i], 0.0)) if raw is Array and raw.size() >= 6 else float(defaults[i])
+		weights.append(w)
+		total += w
+	if total <= 0.000000001:
+		weights = PackedFloat32Array(defaults)
+		total = 1.0
+	var roll := rng.randf() * total
+	var band := 5
+	for i in weights.size():
+		roll -= weights[i]
+		if roll <= 0.0 and weights[i] > 0.0:
+			band = i
+			break
+	var fan := maxf(8.0, num("fan_half_deg", 37.0))
+	if band == 0:
+		if rng.randf() < 0.55:
+			return _pop_foul(0.2, rng)
+		var direction := 1.0 if rng.randf() < 0.5 else -1.0
+		return _swing_flight(direction * rng.randf_range(fan * 0.92, fan * 1.15), rng.randf_range(0.25, 0.55),
+			num("foul_carry_px", 20.0), Swing.NORMAL, rng, true)
+	var range_band: Vector2 = BANDS[band]
+	var frac := clampf(rng.randfn((range_band.x + range_band.y) * 0.5, (range_band.y - range_band.x) * 0.22),
+		range_band.x, range_band.y)
+	var dir := clampf(rng.randfn(0.0, fan * (0.65 - 0.45 * frac) * 0.55), -fan * 0.95, fan * 0.95)
+	return _swing_flight(dir, maxf(0.15, frac), maxf(80.0, num("max_carry_px", 720.0)) * frac,
+		Swing.POWER if band == 5 and frac >= 0.88 else Swing.NORMAL, rng)
+
+static func compare_scores(a: float, b: float) -> int:
+	return 1 if a > b else -1 if b > a else 0
+
+static func batch_winner(first_hr: int, first_m: float, second_hr: int, second_m: float) -> int:
+	return compare_scores(first_hr, second_hr) if first_hr != second_hr else compare_scores(first_m, second_m)
 
 func score(plan: Dictionary, resting_position: Vector2, physical_carry: float) -> Dictionary:
 	if plan["is_foul"]:
