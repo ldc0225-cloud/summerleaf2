@@ -289,6 +289,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		props.remove_child(node)
 		node.queue_free()
 	actor_nodes.clear()
+	appearance_jobs.clear()
 	field_art_watch.clear()
 	actors_by_key.clear()
 	blockers.clear()

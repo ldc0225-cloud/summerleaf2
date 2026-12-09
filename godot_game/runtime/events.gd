@@ -7,7 +7,7 @@ var stack: Array[Dictionary] = []
 var top_id := ""
 var pause := 0.0
 var prompt := ""
-var motion_wait: Node2D
+var motion_wait: Array[Node2D] = []
 var escape_overlay := ""
 var escape_at := -1
 var unsupported: Dictionary = {}
@@ -40,7 +40,7 @@ func _push(event_id: String, item: Dictionary) -> void:
 func _reset_waits() -> void:
 	pause = 0.0
 	prompt = ""
-	motion_wait = null
+	motion_wait.clear()
 	escape_at = -1
 	escape_overlay = ""
 
@@ -177,7 +177,7 @@ func confirm(accept := true) -> void:
 			if is_instance_valid(game.player):
 				game.player.clear_motion()
 			pause = 0.0
-			motion_wait = null
+			motion_wait.clear()
 			escape_at = -1
 			escape_overlay = ""
 		return
@@ -198,9 +198,10 @@ func update(dt: float) -> void:
 			game.clear_prompt()
 	if not prompt.is_empty():
 		return
-	if is_instance_valid(motion_wait) and not motion_wait.path.is_empty():
-		return
-	motion_wait = null
+	for actor in motion_wait:
+		if is_instance_valid(actor) and not actor.path.is_empty():
+			return
+	motion_wait.clear()
 	# Limit immediate work per frame and stack depth so malformed JSON cannot hang.
 	for _i in 32:
 		if stack.is_empty():
@@ -219,7 +220,7 @@ func update(dt: float) -> void:
 		state["cursor"] = index + 1
 		var step: Dictionary = steps[index]
 		perform(step, state)
-		if pause > 0.0 or not prompt.is_empty() or is_instance_valid(motion_wait):
+		if pause > 0.0 or not prompt.is_empty() or not motion_wait.is_empty():
 			return
 
 func unported(kind: String, state: Dictionary, critical: bool) -> void:
@@ -276,20 +277,7 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 			if not game.load_map(str(step.get("target", "")), step.get("pos"), str(step.get("dir", ""))):
 				unported(kind, state, true)
 		"MOVE":
-			var movers: Array = game.actor_list(str(step.get("target", "player")))
-			for actor in movers:
-				var points: PackedVector2Array = game.waypoints(step.get("pos"))
-				actor.set_dir(str(step.get("dir", "")))
-				if points.is_empty():
-					continue
-				if bool(step.get("instant", false)):
-					actor.clear_motion()
-					actor.position = points[-1]
-					actor.previous = actor.position
-				else:
-					actor.motion(points, 96.0 * float(step.get("speed", 1.0)), bool(step.get("loop", false)))
-					if bool(step.get("wait", false)) and not actor.path_loop:
-						motion_wait = actor
+			_move_step(step, state)
 		"PLACE":
 			pause = game.place(step)
 		"CHANGE":
@@ -377,3 +365,50 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 				unported(kind, state, true)
 		_:
 			unported(kind, state, true)
+
+
+func _move_sync_key(step: Dictionary) -> String:
+	var key := str(step.get("move_sync", "")).strip_edges()
+	return key if not key.is_empty() else str(step.get("sync", "")).strip_edges()
+
+func _move_step(step: Dictionary, state: Dictionary) -> void:
+	var parallel: Variant = step.get("parallel", [])
+	if parallel is Array and not parallel.is_empty():
+		var wait: bool = game.on(step.get("wait", true))
+		for part in parallel:
+			if part is Dictionary:
+				var movement := step.duplicate()
+				movement.merge(part, true)
+				_move_actors(movement, wait)
+		return
+
+	var tag := _move_sync_key(step)
+	var bundle: Array[Dictionary] = [step]
+	if not tag.is_empty():
+		var steps: Array = state["steps"]
+		var next := int(state["cursor"])
+		while next < steps.size() and steps[next] is Dictionary:
+			var entry: Dictionary = steps[next]
+			if str(entry.get("type", "")).to_upper() != "MOVE" or _move_sync_key(entry) != tag or (entry.get("parallel") is Array and not entry["parallel"].is_empty()):
+				break
+			bundle.append(entry)
+			next += 1
+		state["cursor"] = next
+	for movement: Dictionary in bundle:
+		_move_actors(movement, bundle.size() > 1 or game.on(movement.get("wait", false)))
+
+func _move_actors(step: Dictionary, wait: bool) -> void:
+	var points: PackedVector2Array = game.waypoints(step.get("pos"))
+	for actor in game.actor_list(str(step.get("target", "player"))):
+		actor.set_dir(str(step.get("dir", "")))
+		if points.is_empty():
+			continue
+		if game.on(step.get("instant", false)):
+			actor.clear_motion()
+			actor.position = points[-1]
+			actor.previous = actor.position
+			continue
+		actor.motion(points, 96.0 * float(step.get("speed", 1.0)), game.on(step.get("loop", false)),
+			str(step.get("move_anim", "")))
+		if wait and not actor.path_loop and not motion_wait.has(actor):
+			motion_wait.append(actor)

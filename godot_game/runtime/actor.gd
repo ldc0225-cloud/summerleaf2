@@ -211,8 +211,11 @@ func draw_frame(index: int) -> void:
 		if sprite_wall:
 			_update_sprite_basis()
 
-func motion(points: PackedVector2Array, speed: float, loop: bool = false) -> void:
+var path_anim := ""
+
+func motion(points: PackedVector2Array, speed: float, loop: bool = false, moving_anim: String = "") -> void:
 	path = points.duplicate()
+	path_anim = moving_anim.strip_edges().to_lower()
 	path_copy = points.duplicate()
 	path_speed = maxf(1.0, speed)
 	path_loop = loop
@@ -221,6 +224,7 @@ func clear_motion() -> void:
 	path.clear()
 	path_copy.clear()
 	path_loop = false
+	path_anim = ""
 
 func _record_trail() -> void:
 	if trail.is_empty() or trail[-1].distance_to(position) > 128.0:
@@ -336,6 +340,7 @@ func update_actor(dt: float) -> void:
 			var diff := following.position - position
 			if diff.length() > follow_distance:
 				position += diff.normalized() * minf(diff.length() - follow_distance, dt * follow_speed)
+	var moving_anim := path_anim if not path.is_empty() else ""
 	if not path.is_empty():
 		position = position.move_toward(path[0], dt * path_speed)
 		if position.is_equal_approx(path[0]):
@@ -351,6 +356,8 @@ func update_actor(dt: float) -> void:
 	if not is_prop:
 		forced_time = maxf(0, forced_time - dt)
 		var next := ("run" if roam_running else "walk") if moved.length_squared() > 0.004 else "idle"
+		if not moving_anim.is_empty():
+			next = moving_anim
 		if ground_jump > 0.0:
 			next = "jump"
 		if (forced_hold or forced_time > 0.0) and not forced_anim.is_empty():

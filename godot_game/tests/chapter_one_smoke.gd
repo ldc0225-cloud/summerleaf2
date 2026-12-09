@@ -15,6 +15,13 @@ var speech_art := false
 var captured_picture := false
 var fading_in := false
 var fading_out := false
+var walked_together := false
+var arrived_together := false
+var child_runs_to_door := false
+var parent_walks_out := false
+var arrival_checked := false
+var arrival_last_child := Vector2(560, 2352)
+var arrival_max_step := 0.0
 var dt := 1.0 / 60.0
 
 func _initialize() -> void:
@@ -29,6 +36,8 @@ func need(ok: bool, label: String) -> bool:
 
 func tick() -> void:
 	game._physics_process(dt)
+	if game.vm.active() and game.vm.top_id == "ev_gl_post_demo_mainprogress_sample":
+		_observe_arrival()
 	for row: Dictionary in game.vm.stack:
 		opened[row["id"]] = true
 	for job: Dictionary in game.appearance_jobs:
@@ -44,6 +53,23 @@ func tick() -> void:
 	if not game.ui.bubble_rows.is_empty():
 		var sprite: Sprite2D = game.ui.bubble_rows[0]["sprite"]
 		speech_art = speech_art or (sprite.texture != null and sprite.texture.resource_path.contains("speechbubble"))
+
+func _observe_arrival() -> void:
+	var family: Array = game.actor_list("player_parent")
+	if family.is_empty():
+		return
+	var mom: Variant = family[0]
+	var child: Variant = game.player
+	if not arrival_checked:
+		arrival_max_step = maxf(arrival_max_step, child.position.distance_to(arrival_last_child))
+		arrival_last_child = child.position
+		if not mom.path.is_empty() and not child.path.is_empty():
+			walked_together = true
+		if game.vm.prompt == "talk":
+			arrival_checked = true
+			arrived_together = mom.position.is_equal_approx(Vector2(560, 2112)) and child.position.is_equal_approx(Vector2(592, 2112)) and mom.path.is_empty() and child.path.is_empty()
+	child_runs_to_door = child_runs_to_door or (child.anim_name == "run" and child.position.y < 2112 and child.position.y > 1922)
+	parent_walks_out = parent_walks_out or (not child.visible and mom.anim_name == "walk" and mom.position.y > 2120 and mom.position.y < 2352)
 
 func settle() -> bool:
 	for _i in 12000:
@@ -141,6 +167,9 @@ func run() -> void:
 		if game.lookup("mainprogress") == "010200":
 			break
 	need(game.lookup("mainprogress") == "010200", "new story plays actual first meeting")
+	need(walked_together and arrived_together and arrival_max_step < 2.0,
+		"both characters walk in parallel with no teleport, then reach their original marks before dialogue")
+	need(child_runs_to_door and parent_walks_out, "child uses authored run to the door, mother still walks away")
 	var flowers: Array = game.actor_list("flower1_")
 	if need(not flowers.is_empty(), "first meeting authored flower exists"):
 		var foot: Vector2 = flowers[0].position
