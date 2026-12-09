@@ -41,6 +41,8 @@ cp "$project/tests/runtime_smoke.gd" "$out/"
 
 `tests/baseball_rules_smoke.gd`는 야구장 마스크·팬스·점수 구역을, `tests/baseball_smoke.gd`는 원본 입장부터 1인 기록, NPC 대결, 2인 번갈아·모아서, 스토리 승패·데모 재시작, 수비·포구·펜스, 난이도 저장과 퇴장을 검증한다.
 
+`tests/race_path_smoke.gd`는 에디터의 기존 세 레이싱 경로에서 곡선의 위치와 방향, 코너 예측을 Pygame과 비교한다. 아직 레이스 화면은 시작하지 않는다.
+
 Android용 프리셋은 별도 패키지 이름의 ARM64 미리보기다. 라이트 APK를 만들 때는 Android SDK·Godot 내보내기 템플릿과 같은 테스트용 서명 키를 사용한다. 이 브랜치는 Pygame APK 워크플로가 자동으로 돌지 않는 작업 브랜치다.
 
 [현재 옮긴 범위와 남은 작업](../docs/godot-migration-status.md)
