@@ -74,9 +74,13 @@ func run_versus(b: Ball, mode: Ball.Mode) -> void:
 	select_entry(0)
 	need(b.menu == Ball.Menu.PICK_SECOND and not b._pick_roster().has(b.first_char), "opponent cannot pick the first batter")
 	select_entry(0)
+	need(b.state == Ball.State.INTRO and b.tour_points.size() == 4, "authored stadium camera tour plays")
+	press(false)
 	need(b.state == Ball.State.AIM and b.mode == mode and b.first_char != b.second_char, "selected characters open first plate appearance")
 	need(str(game.player.actor_id) != "" and not game.player.visual.visible and not b.batter_art.is_empty(), "batter art is separate from saved player")
 	for i in 10:
+		if b.state == Ball.State.TURN_FADE:
+			step(45)
 		need(b.batting_second == (i >= 5 if mode == Ball.Mode.DUO_BATCH else i % 2 == 1), "each side bats in original order")
 		if mode == Ball.Mode.NPC and b.batting_second:
 			need(b.state != Ball.State.AIM and not b.plan.is_empty(), "NPC chooses a shot without input")
@@ -111,6 +115,101 @@ func run_versus(b: Ball, mode: Ball.Mode) -> void:
 	need(b.state == Ball.State.MENU and b.menu == Ball.Menu.MAIN, "result returns to the original main menu")
 
 
+
+func authored_mode(mode: String, at := Vector2(720, 2280)) -> Ball:
+	return game.baseball if game._start_baseball({"map":"bg_baseball1", "mode":mode, "return_map":"bg_jjangpu", "return_pos":[at.x, at.y]}) else null
+
+func play_fast_hits(b: Ball, marker: float) -> void:
+	if b.state == Ball.State.INTRO:
+		press(false)
+	for _i in 5:
+		if not need(b.state == Ball.State.AIM, "single-player timed mode opens batting gauge"):
+			return
+		b.angle = 0.0
+		press(false)
+		b.marker = marker
+		press(true)
+		for _frame in 720:
+			step(1)
+			if b.state == Ball.State.RESULT:
+				break
+		if not need(b.state == Ball.State.RESULT, "single-player shot completes"):
+			return
+		press(false)
+
+func test_fielding(b: Ball) -> void:
+	need(b.fielders.size() == 5 and not b.fielders.has(game.actor_list("dani_k")[0]), "five original outfielders, no followers")
+	var fielder = b.fielders.keys()[0]
+	var home: Vector2 = b.fielders[fielder]
+	b.aim()
+	b.plan = {"kind": Rules.Swing.NORMAL, "is_foul": false, "is_home_run": false, "fence_hit": false, "land_xy": home}
+	b.first_landing = home
+	b.ball_at = home + Vector2(38, 0)
+	b.ball_h = 2.0
+	b.enter(Ball.State.ARC)
+	need(not b._tick_fielders(1.0) and b.chasers.has(fielder), "fielder pursues but cannot catch a ball in its arc")
+	need(not fielder.path.is_empty(), "nearby original fielder actually moves toward the ball")
+	b.enter(Ball.State.BOUNCE)
+	b.ball_at = home
+	b.ball_h = 12.0
+	need(not b._tick_fielders(1.0), "fielder cannot catch a high bounce")
+	b.ball_h = 1.0
+	need(b._tick_fielders(1.0) and b.state == Ball.State.CATCH and b.catcher == fielder, "nearby fielder catches a low ball")
+	step(32)
+	need(b.state == Ball.State.RESULT and b.last.get("meters", 0.0) > 0, "catch does not erase the hit distance")
+	b.aim()
+	need(b.catcher == null and fielder.position == home and fielder.path.is_empty(), "next hit restores fielders and releases ball")
+	b.plan = {"kind": Rules.Swing.NORMAL, "is_foul": false, "is_home_run": false, "fence_hit": false, "land_xy": home}
+	b.ball_at = home
+	b.first_landing = home
+	b.ground_from = home
+	b.ground_rebounded = false
+	b.ground_dir = Vector2.LEFT
+	var outside := Vector2(-10.0, home.y)
+	need(b._try_ground_boundary(outside, home.distance_to(outside)) and b.ground_rebounded and b.ground_dir == Vector2.RIGHT,
+		"ground contact reverses the ball instead of ending the play at first contact")
+
+func test_story_and_demo() -> void:
+	var b := authored_mode("story")
+	if not need(is_instance_valid(b) and b.mode == Ball.Mode.STORY and b.state == Ball.State.INTRO, "authored story starts directly"):
+		return
+	b.rules.field["difficulty_hard_npc_band_weights"] = [1, 0, 0, 0, 0, 0]
+	b.rng.seed = 71
+	play_fast_hits(b, 0.50)
+	need(b.state == Ball.State.NPC_SUMMARY and b.second_carries.size() == 5, "story runs five NPC shots and reveals them")
+	step(190)
+	need(b.state == Ball.State.MATCH_END and b.winner == 1 and game.save_data.get("progress_baseball_story") == 1 and game.save_data.get("progress_baseball_seed") == 1, "story win grants original flags")
+	game.finish_baseball()
+	finish()
+	need(game.map_id == "bg_jjangpu" and game.player.position == Vector2(720, 2280), "explicit story return is preserved")
+	game.save_data.erase("progress_baseball_story")
+	game.save_data.erase("progress_baseball_seed")
+	b = authored_mode("story")
+	if not need(is_instance_valid(b), "story can be played again"):
+		return
+	b.rules.field["difficulty_hard_npc_band_weights"] = [0, 0, 0, 0, 0, 1]
+	b.rng.seed = 71
+	play_fast_hits(b, 0.585)
+	step(190)
+	need(b.state == Ball.State.MATCH_END and b.winner == -1 and not game.save_data.has("progress_baseball_seed"), "story loss does not grant the seed")
+	game.finish_baseball()
+	finish()
+	b = authored_mode("demo", Vector2(715, 2280))
+	if not need(is_instance_valid(b) and b.mode == Ball.Mode.DEMO and b.menu == Ball.Menu.PICK_FIRST, "demo opens character selection"):
+		return
+	select_entry(0)
+	play_fast_hits(b, 0.50)
+	need(b.state == Ball.State.DEMO_END and game.ui.baseball_scores.visible, "demo presents all five hits")
+	press(false)
+	need(b.menu == Ball.Menu.DEMO_REPLAY, "demo asks to replay")
+	select_entry(0)
+	need(b.menu == Ball.Menu.PICK_FIRST, "replay returns to demo character selection")
+	select_entry(b.menu_entries().size() - 1)
+	finish()
+	need(game.baseball == null and game.player.position == Vector2(715, 2280) and game.save_data.get("baseball_records", []).size() == 1,
+		"demo leaves via its own return point and does not save a record")
+
+
 func run() -> void:
 	var save := OS.get_environment("JJANG_GODOT_TEST_SAVE")
 	if save.is_empty() or not save.get_file().begins_with("jjang-smoke-"):
@@ -142,6 +241,7 @@ func run() -> void:
 	need(not game.actor_list("dani_k")[0].visible and not game.write_save(), "party hidden and no stadium coordinates saved")
 	need(not b.bat_idle.is_empty() and not b.bat_swing.is_empty(), "uses original bat overlay art")
 	b.rng.seed = 11
+	press(false)
 	press(false)
 	press(false)
 	press(false)
@@ -210,9 +310,11 @@ func run() -> void:
 	run_versus(b, Ball.Mode.DUO_ALT)
 	run_versus(b, Ball.Mode.DUO_BATCH)
 	need(str(game.player.actor_id) == original_player, "versus games never change the player's story identity")
+	test_fielding(b)
 	game.ui.baseball_exit.pressed.emit()
 	finish()
 	need(game.baseball == null and game.save_data.get("baseball_records", []).size() == 1, "cancel does not add a record")
+	test_story_and_demo()
 	print("BASEBALL_SMOKE checks=", checks, " failures=", failures)
 	game.queue_free()
 	await process_frame

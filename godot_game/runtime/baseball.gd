@@ -1,7 +1,8 @@
 extends Node2D
+const Actor := preload("res://runtime/actor.gd")
 const Rules := preload("res://runtime/baseball_rules.gd")
 const S := Rules.Swing
-enum State { MENU, AIM, POWER, CONFIRM, PAUSE, SWING, ARC, BOUNCE, ROLL, RESULT, RECORD, MATCH_END }
+enum State { MENU, INTRO, TURN_FADE, AIM, POWER, CONFIRM, PAUSE, SWING, ARC, BOUNCE, ROLL, CATCH, RESULT, RECORD, MATCH_END, NPC_SUMMARY, DEMO_END }
 var state := State.MENU
 var rules: Rules
 var game
@@ -36,9 +37,16 @@ var last: Dictionary = {}
 var hidden_props: Dictionary = {}
 var zone_draw: Array[Dictionary] = []
 var finished_record := false
+var fielders: Dictionary = {}
+var chasers: Array[Actor] = []
+var chase_elapsed := 0.0
+var chase_last := Vector2.INF
+var catcher: Actor
+var caught_total := 0
+var ground_rebounded := false
 
-enum Mode { SOLO, NPC, DUO_ALT, DUO_BATCH }
-enum Menu { MAIN, SOLO, DUO, DIFFICULTY, PICK_FIRST, PICK_SECOND, RECORDS }
+enum Mode { SOLO, NPC, DUO_ALT, DUO_BATCH, STORY, DEMO }
+enum Menu { MAIN, SOLO, DUO, DIFFICULTY, PICK_FIRST, PICK_SECOND, RECORDS, DEMO_REPLAY }
 const DIFFICULTIES := ["easy", "normal", "hard"]
 const DIFFICULTY_LABELS := ["짱짱(초급)", "푸들(중급)", "아마(고급)"]
 var mode := Mode.SOLO
@@ -55,6 +63,13 @@ var points := Vector2i.ZERO
 var winner := 0
 var round_message := ""
 var match_lines: Array[String] = []
+var story_reveal := 0
+var tour_points: Array[Vector2] = []
+var tour_index := 0
+var tour_wait := 0.0
+var exit_map := ""
+var exit_at := Vector2.ZERO
+var use_exit_event := true
 
 func name_of(id: String) -> String:
 	var row: Dictionary = game.data.characters.get(id, {})
@@ -93,6 +108,7 @@ func menu_title() -> String:
 		Menu.DIFFICULTY: return "난이도 선택"
 		Menu.PICK_FIRST: return "1P 캐릭터 선택"
 		Menu.PICK_SECOND: return "NPC 캐릭터 선택" if mode == Mode.NPC else "2P 캐릭터 선택"
+		Menu.DEMO_REPLAY: return "다시 할래요?"
 	return ""
 
 func menu_entries() -> Array[String]:
@@ -114,9 +130,11 @@ func menu_entries() -> Array[String]:
 				labels.append(name_of(id))
 			labels.append("뒤로")
 			return labels
+		Menu.DEMO_REPLAY: return ["다시 하기", "나가기"]
 	return []
 
 func _open_menu(page: Menu) -> void:
+	_set_tilt(rules.num("intro_tilt_flat", 1.0))
 	menu = page
 	menu_index = 0
 	if page == Menu.PICK_FIRST:
@@ -142,7 +160,7 @@ func move_menu(delta: int) -> void:
 			_refresh_menu()
 
 func menu_back() -> void:
-	if state != State.MENU or menu == Menu.MAIN:
+	if state != State.MENU or menu == Menu.MAIN or (mode == Mode.DEMO and menu in [Menu.PICK_FIRST, Menu.DEMO_REPLAY]):
 		game.finish_baseball()
 		return
 	match menu:
@@ -186,7 +204,7 @@ func choose(index: int) -> void:
 				menu_back()
 			elif menu == Menu.PICK_FIRST:
 				first_char = choices[index]
-				if mode == Mode.SOLO:
+				if mode in [Mode.SOLO, Mode.DEMO]:
 					start_match()
 				else:
 					_open_menu(Menu.PICK_SECOND)
@@ -194,9 +212,15 @@ func choose(index: int) -> void:
 				second_char = choices[rng.randi_range(0, choices.size() - 1)] if mode == Mode.NPC and index == 0 else choices[index - int(mode == Mode.NPC)]
 				start_match()
 
+		Menu.DEMO_REPLAY:
+			if index == 0:
+				_open_menu(Menu.PICK_FIRST)
+			else:
+				game.finish_baseball()
+
 func _set_batter(id: String) -> void:
 	batter_art = game.data.actor_frames(id, "idle", true)
-	waiting_art = game.data.actor_frames(first_char if batting_second else second_char, "idle", true) if mode != Mode.SOLO and not second_char.is_empty() else {}
+	waiting_art = game.data.actor_frames(first_char if batting_second else second_char, "idle", true) if mode in [Mode.NPC, Mode.DUO_ALT, Mode.DUO_BATCH] and not second_char.is_empty() else {}
 	var overlay := "baseball_a" if id.ends_with("_a") else "baseball_k"
 	bat_idle = game.data.actor_frames(overlay, "idle_baseball", false)["frames"]
 	bat_swing = game.data.actor_frames(overlay, "swing_baseball", false)["frames"]
@@ -214,9 +238,39 @@ func start_match() -> void:
 	match_lines.clear()
 	round_message = ""
 	game.ui.set_baseball_menu("", [], 0)
+	_start_tour()
+
+func _set_tilt(amount: float) -> void:
+	game.tilt_goal = clampf(amount, 0.25, 1.0)
+	game.effect_seconds = 0.36
+
+func _start_tour() -> void:
+	tour_points.clear()
+	for row in rules.field.get("intro_pan_points", []):
+		if row is Array and row.size() >= 2:
+			tour_points.append(Rules.Legacy.vec(row))
+	if not bool(rules.field.get("intro_field_tour_enabled", true)) or tour_points.is_empty():
+		_finish_tour()
+		return
+	tour_index = 0
+	_set_tilt(rules.num("intro_tilt_flat", 1.0))
+	var zoom_time := maxf(0.0, rules.num("intro_zoom_dur_sec", 0.55))
+	game._begin_world_zoom(clampf(rules.num("intro_zoom_wide", 0.75), 0.4, 2.0), zoom_time)
+	_camera(tour_points[0], 0.0)
+	tour_wait = zoom_time + maxf(0.0, rules.num("intro_hold_sec", 1.0))
+	enter(State.INTRO)
+
+func _finish_tour() -> void:
+	game._begin_world_zoom(rules.num("intro_zoom_play", 2.0), maxf(0.0, rules.num("intro_zoom_end_dur_sec", 0.12)))
 	_begin_turn()
 
+func _start_turn_change() -> void:
+	_camera(rules.camera, 0.25)
+	enter(State.TURN_FADE)
+
 func _begin_turn() -> void:
+	game.ui.set_fade(0.0, 0.0)
+	_set_tilt(rules.num("tilt_compressed", 0.68))
 	_set_batter(second_char if batting_second else first_char)
 	aim()
 	if mode == Mode.NPC and batting_second:
@@ -272,6 +326,11 @@ func _finish_match() -> void:
 func setup(host, configured: Rules, requested: Dictionary) -> void:
 	game = host
 	rules = configured
+	var requested_map := str(requested.get("return_map", "")).strip_edges()
+	exit_map = requested_map if game.data.maps.has(requested_map) else str(rules.field.get("exit_map", "bg_jjangpu"))
+	var safe_anchor := Rules.Legacy.vec(rules.field.get("exit_pos"), Vector2(853, 2304))
+	exit_at = Rules.Legacy.vec(requested.get("return_pos"), safe_anchor) if game.data.maps.has(requested_map) else safe_anchor
+	use_exit_event = requested_map.is_empty() and exit_map == "bg_jjangpu"
 	font = game.ui.ui_font
 	var images: Array[Texture2D] = game.data.object_frames(game.data.objects.get("ball1", {}))
 	ball = images[0] if not images.is_empty() else null
@@ -284,6 +343,9 @@ func setup(host, configured: Rules, requested: Dictionary) -> void:
 		if actor.actor_id in ["ball1", "baseballbat1"] or str(actor.actor_id).begins_with("bbzone_"):
 			hidden_props[actor] = actor.visible
 			actor.hide()
+		elif actor != game.player and not actor.is_prop and actor.visible and not is_instance_valid(actor.following):
+			fielders[actor] = actor.position
+			actor.clear_motion()
 	game.player.clear_motion()
 	game.player.position = rules.plate
 	game.player.set_dir(str(rules.field.get("batter_face", "right")))
@@ -302,7 +364,13 @@ func setup(host, configured: Rules, requested: Dictionary) -> void:
 		var dim := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14) if not label.is_empty() else Vector2.ZERO
 		zone_draw.append({"vertices": vertices, "color": zone["color"], "label": label, "at": zone["center"] + Vector2(-dim.x * 0.5, 5)})
 
-	match str(requested.get("mode", "")).to_lower():
+	match str(requested.get("mode", "")).strip_edges().to_lower():
+		"story":
+			mode = Mode.STORY
+			start_match()
+		"demo":
+			mode = Mode.DEMO
+			_open_menu(Menu.PICK_FIRST)
 		"record_1p":
 			mode = Mode.SOLO
 			_open_menu(Menu.PICK_FIRST)
@@ -316,6 +384,7 @@ func setup(host, configured: Rules, requested: Dictionary) -> void:
 			_open_menu(Menu.MAIN)
 
 func close() -> void:
+	_reset_fielders()
 	for actor in hidden_props:
 		if is_instance_valid(actor):
 			actor.visible = hidden_props[actor]
@@ -335,6 +404,7 @@ func enter(next: State) -> void:
 	elapsed = 0.0
 
 func aim() -> void:
+	_reset_fielders()
 	ball_at = rules.tee
 	ball_h = rules.num("tee_height", 16)
 	_camera(rules.camera, 0.25)
@@ -345,6 +415,8 @@ func input() -> void:
 	match state:
 		State.MENU:
 			choose(menu_index)
+		State.INTRO:
+			_finish_tour()
 		State.AIM:
 			locked_dir = angle
 			phase = rng.randf_range(0.0, TAU)
@@ -357,6 +429,8 @@ func input() -> void:
 			next_turn()
 		State.RECORD, State.MATCH_END:
 			_open_menu(Menu.MAIN)
+		State.DEMO_END:
+			_open_menu(Menu.DEMO_REPLAY)
 
 func next_turn() -> void:
 	round_message = ""
@@ -366,28 +440,74 @@ func next_turn() -> void:
 			game.store_baseball_record()
 			enter(State.RECORD)
 			return
+	elif mode == Mode.DEMO:
+		if carries.size() >= _swings():
+			var hits: Array[String] = []
+			for hit in carries:
+				hits.append("파울" if hit <= 0.0 else ("%dm" % Rules.nearest_even(hit / maxf(0.1, rules.num("px_per_meter", 7.2)))))
+			game.ui.show_baseball_lines(["타격 기록: " + ", ".join(hits), "거리 합: %dm" % Rules.nearest_even(rules.top_three_meters(carries))])
+			_camera(rules.camera, 0.25)
+			enter(State.DEMO_END)
+			return
+	elif mode == Mode.STORY:
+		if carries.size() >= _swings():
+			_begin_story_npc()
+			return
 	elif _alternate():
 		if batting_second and second_carries.size() >= _swings():
 			_finish_match()
 			return
 		batting_second = not batting_second
+		_start_turn_change()
+		return
 	elif not batting_second and carries.size() >= _swings():
 		batting_second = true
+		_start_turn_change()
+		return
 	elif batting_second and second_carries.size() >= _swings():
 		_finish_match()
 		return
 	_begin_turn()
 
+func _begin_story_npc() -> void:
+	for _i in _swings():
+		var shot := rules.npc_swing(rng)
+		second_carries.append(0.0 if shot["is_foul"] else rules.plate.distance_to(shot["land_xy"]))
+	story_reveal = 0
+	_camera(rules.camera, 0.25)
+	enter(State.NPC_SUMMARY)
+
+func _finish_story() -> void:
+	var total := rules.top_three_meters(carries)
+	var opponent := rules.top_three_meters(second_carries)
+	var won := total > opponent or (total == opponent and total > 0.0)
+	winner = 1 if won else -1
+	game.ui.show_baseball_lines(["플레이어 홈런 %d / %dm" % [homers, Rules.nearest_even(total)],
+		"%s %dm" % [str(rules.field.get("npc_name", "NPC")), Rules.nearest_even(opponent)],
+		"승리!" if won else "패배…"])
+	if won:
+		var win_flag := str(rules.field.get("story_win_flag", "progress_baseball_story"))
+		var seed_flag := str(rules.field.get("story_seed_flag", "progress_baseball_seed"))
+		if not bool(game.save_data.get(win_flag, 0)):
+			game.save_data[win_flag] = 1
+			game.save_data[seed_flag] = 1
+			game.persist_baseball()
+	enter(State.MATCH_END)
+
 func _ground_setup() -> void:
 	first_landing = plan["land_xy"]
 	ground_from = first_landing
 	ground_dir = Vector2.from_angle(deg_to_rad(float(plan["ground_angle_deg"])))
-	var carry: float = plan["carry_px"]
+	ground_rebounded = false
+	chase_elapsed = maxf(0.02, rules.num("fielder_chase_repath_sec", 0.28))
+	_ground_motion(float(plan["carry_px"]), plan["fence_hit"])
+
+func _ground_motion(carry: float, fence_hit: bool) -> void:
 	var roll_ratio := rules.num("roll_travel_carry_ratio", 0.062)
 	var bounce_h_ratio := rules.num("bounce_height_carry_ratio", 0.028)
 	var max_c := maxf(80.0, rules.num("max_carry_px", 720.0))
 	var cnt := int(rules.num("bounce_count", 3))
-	if plan["fence_hit"]:
+	if fence_hit:
 		bounce_dist = maxf(20.0, carry * rules.num("fence_bounce_carry_ratio", 0.14))
 		roll_dist = maxf(8.0, carry * roll_ratio * 0.22)
 		bounce_count = maxi(1, mini(int(rules.num("fence_bounce_count_max", 2)), cnt))
@@ -400,6 +520,105 @@ func _ground_setup() -> void:
 	bounce_sec = clampf(clampf(0.26 + carry / max_c * 0.11, 0.30, 0.46) *
 		rules.num("bounce_duration_mul", 1.3), 0.24, 0.72) / clampf(rules.num("ball_motion_speed_mul", 0.9), 0.05, 4.0)
 	roll_done = 0.0
+
+func _reset_fielders() -> void:
+	for actor: Actor in fielders:
+		if is_instance_valid(actor):
+			actor.clear_motion()
+			actor.position = fielders[actor]
+			actor.previous = actor.position
+	chasers.clear()
+	catcher = null
+	chase_last = Vector2.INF
+	chase_elapsed = 0.0
+
+func _reachable(goal: Vector2, from: Vector2) -> Vector2:
+	if rules.classify(goal) == Rules.Terrain.INFIELD:
+		return goal
+	var count := maxi(2, int(goal.distance_to(from) / 3.0))
+	for i in range(count - 1, 0, -1):
+		var sample := from.lerp(goal, float(i) / float(count))
+		if rules.classify(sample) == Rules.Terrain.INFIELD:
+			return sample
+	return from
+
+func _chase_ball() -> void:
+	if not chasers.is_empty() and chase_last.distance_squared_to(ball_at) < pow(rules.num("fielder_chase_repath_ball_move_px", 20.0), 2):
+		return
+	chase_last = ball_at
+	var radius := maxf(40.0, rules.num("fielder_chase_radius_px", 220.0))
+	var candidates: Array[Actor] = []
+	for actor: Actor in fielders:
+		if is_instance_valid(actor) and (chasers.has(actor) or actor.position.distance_squared_to(ball_at) <= radius * radius):
+			candidates.append(actor)
+	candidates.sort_custom(func(a: Actor, b: Actor) -> bool:
+		if chasers.has(a) != chasers.has(b):
+			return chasers.has(a)
+		return a.position.distance_squared_to(ball_at) < b.position.distance_squared_to(ball_at))
+	chasers.assign(candidates.slice(0, clampi(int(rules.num("fielder_chase_max", 3)), 1, 12)))
+	for actor in chasers:
+		var target := _reachable(ball_at, actor.position)
+		if not actor.position.is_equal_approx(target):
+			var speed := float(actor.authored.get("move_speed", actor.authored.get("speed", 100.0)))
+			actor.motion(PackedVector2Array([target]), maxf(5.0, speed * rules.num("fielder_chase_speed_mul", 0.7)))
+
+func _tick_fielders(dt: float) -> bool:
+	if plan["kind"] == S.POP_FOUL or fielders.is_empty():
+		return false
+	chase_elapsed -= dt
+	if chase_elapsed <= 0.0:
+		_chase_ball()
+		chase_elapsed = maxf(0.02, rules.num("fielder_chase_repath_sec", 0.28))
+	if state == State.ARC or ball_h > maxf(0.0, rules.num("fielder_catch_max_height_px", 6.0)):
+		return false
+	var radius := maxf(8.0, rules.num("fielder_catch_radius_px", 28.0))
+	var closest := radius * radius
+	var raised := ball_at - Vector2(0, ball_h)
+	for actor in chasers:
+		var dist := actor.position.distance_squared_to(raised)
+		if dist <= closest:
+			closest = dist
+			catcher = actor
+	if catcher == null:
+		return false
+	catcher.clear_motion()
+	caught_total += 1
+	for actor in chasers:
+		if actor != catcher:
+			actor.motion(PackedVector2Array([fielders[actor]]), maxf(10.0, actor.path_speed * 0.65))
+	enter(State.CATCH)
+	return true
+
+func _try_ground_boundary(pos: Vector2, distance: float) -> bool:
+	if distance <= 0.001:
+		return false
+	var terrain := rules.classify(pos)
+	var blocked: bool = terrain == Rules.Terrain.FOUL or (terrain == Rules.Terrain.FENCE and
+		(not plan["fence_hit"] or distance > maxf(20.0, bounce_dist * 0.95)))
+	if not blocked:
+		return false
+	if ground_rebounded:
+		tally()
+		return true
+	var stride := maxf(2.0, rules.num("fence_trace_step_px", 4.0))
+	var previous_dist := maxf(0.0, distance - stride)
+	var contact := pos
+	while previous_dist > 0.001:
+		var sample := ground_from + ground_dir * previous_dist
+		if rules.classify(sample) == Rules.Terrain.INFIELD:
+			contact = sample
+			break
+		previous_dist -= stride
+	first_landing = contact
+	ground_from = contact
+	ball_at = contact
+	plan["land_xy"] = contact
+	ground_dir = -ground_dir
+	ground_rebounded = true
+	plan["fence_hit"] = true
+	_ground_motion(maxf(8.0, distance), true)
+	enter(State.BOUNCE)
+	return true
 
 func tally() -> void:
 	ball_h = 0.0
@@ -416,7 +635,36 @@ func tally() -> void:
 
 func tick(dt: float) -> void:
 	elapsed += dt
+	if state in [State.ARC, State.BOUNCE, State.ROLL] and _tick_fielders(dt):
+		queue_redraw()
+		return
 	match state:
+		State.INTRO:
+			if elapsed >= tour_wait:
+				tour_index += 1
+				if tour_index == tour_points.size():
+					_finish_tour()
+				else:
+					var pan := maxf(0.0, rules.num("intro_pan_dur_sec", 0.9))
+					_camera(tour_points[tour_index], pan)
+					tour_wait = pan + maxf(0.05, rules.num("intro_hold_sec", 1.0))
+					elapsed = 0.0
+		State.TURN_FADE:
+			var fade_out := maxf(0.01, rules.num("p2_switch_fade_out_sec", 0.25))
+			var hold := maxf(0.0, rules.num("p2_switch_fade_hold_sec", 0.08))
+			var fade_in := maxf(0.01, rules.num("p2_switch_fade_in_sec", 0.25))
+			if elapsed < fade_out:
+				game.ui.set_fade(elapsed / fade_out, 0.0)
+			else:
+				if elapsed - dt < fade_out:
+					_reset_fielders()
+					_set_batter(second_char if batting_second else first_char)
+					ball_at = rules.tee
+					ball_h = rules.num("tee_height", 16)
+				var visible_fraction := clampf((elapsed - fade_out - hold) / fade_in, 0.0, 1.0)
+				game.ui.set_fade(1.0 - visible_fraction, 0.0)
+				if visible_fraction >= 1.0:
+					_begin_turn()
 		State.AIM, State.POWER:
 			var limit := maxf(0.0, rules.num("gauge_time_limit_sec", 5.0))
 			var timer := clampf(elapsed / limit, 0.0, 1.0) if limit > 0.0 else 0.0
@@ -444,6 +692,9 @@ func tick(dt: float) -> void:
 			if elapsed >= rules.num(pause_key, 0.5):
 				enter(State.SWING)
 		State.SWING:
+			if plan["kind"] == S.POWER and elapsed <= rules.num("power_swing_shake_sec", 0.2):
+				var shake := sin(elapsed * rules.num("power_swing_shake_freq_hz", 16.0) * TAU)
+				_camera(rules.camera + Vector2(shake, 0) * rules.num("power_swing_shake_amp_px", 16.0), 0.0)
 			var dur := 0.38 if plan["kind"] == S.POP_FOUL else maxf(0.05, rules.num("swing_anim_base_sec", 0.45)) / maxf(0.01, rules.num("swing_speed_mul", 3.0))
 			if elapsed >= dur:
 				game.set_zoom({"val": rules.num("intro_zoom_play", 2.0), "duration_sec": rules.num("power_swing_zoom_restore_sec", 0.12)})
@@ -461,9 +712,7 @@ func tick(dt: float) -> void:
 		State.BOUNCE:
 			var fraction := clampf(elapsed / (bounce_sec * bounce_count), 0.0, 1.0)
 			var pos := ground_from + ground_dir * bounce_dist * fraction
-			if rules.classify(pos) == Rules.Terrain.FENCE and not plan["is_home_run"] and fraction > 0.0:
-				tally()
-			else:
+			if not _try_ground_boundary(pos, bounce_dist * fraction):
 				ball_at = pos
 				ball_h = bounce_height * maxf(0.1, 1.0 - fraction * 0.88) * absf(sin(PI * fraction * bounce_count))
 				if fraction >= 1.0:
@@ -474,26 +723,46 @@ func tick(dt: float) -> void:
 				pow(left, rules.num("roll_speed_exp", 0.55))) * clampf(rules.num("ball_motion_speed_mul", 0.9), 0.05, 4.0)
 			roll_done = minf(roll_dist, roll_done + dt * speed)
 			var pos := ground_from + ground_dir * (bounce_dist + roll_done)
-			if rules.classify(pos) == Rules.Terrain.FENCE and not plan["is_home_run"]:
-				tally()
-			else:
+			if not _try_ground_boundary(pos, bounce_dist + roll_done):
 				ball_at = pos
 				ball_h = 1.2 + 0.8 * absf(sin(elapsed * 12.0)) * left
 				if roll_done >= roll_dist:
 					tally()
+		State.NPC_SUMMARY:
+			if elapsed >= maxf(0.05, rules.num("npc_flash_sec", 0.55)):
+				elapsed = 0.0
+				story_reveal += 1
+				if story_reveal >= second_carries.size():
+					_finish_story()
+		State.CATCH:
+			var decel := maxf(0.05, rules.num("fielder_stop_decay_sec", 0.2))
+			for actor in chasers:
+				if actor != catcher:
+					actor.path_speed = maxf(0.0, actor.path_speed - 80.0 * dt / decel)
+			if is_instance_valid(catcher):
+				ball_at = catcher.position + Vector2(8.0 if catcher.right else -8.0, 0)
+				ball_h = 9.0
+			if elapsed >= maxf(0.05, rules.num("fielder_catch_hold_sec", 0.4)):
+				tally()
 		State.RESULT:
 			if elapsed >= rules.num("result_hold_sec", 2.5):
 				next_turn()
-	if state in [State.ARC, State.BOUNCE, State.ROLL]:
+	if state in [State.ARC, State.BOUNCE, State.ROLL, State.CATCH]:
 		_camera(ball_at - Vector2(0, ball_h * 0.35), 0.2)
 	queue_redraw()
 
 func caption() -> String:
 	match state:
 		State.MENU: return ""
+		State.INTRO: return "야구 경기장 · A로 시작"
+		State.TURN_FADE: return _turn_label() + " 차례!"
 		State.AIM: return "%s %d/%d · 방향 맞추기" % [_turn_label(), (second_carries.size() if batting_second else carries.size()) + 1, _swings()]
 		State.POWER: return "파워를 맞춰 누르기"
 		State.CONFIRM, State.PAUSE: return _turn_label() + (" · 초강력 타격!" if plan.get("kind") == S.POWER else " · 스윙!")
+		State.CATCH: return "공을 잡았어요!"
+		State.DEMO_END: return "결과 · A로 계속"
+		State.NPC_SUMMARY: return "%s %d/%d · %dm" % [str(rules.field.get("npc_name", "NPC")), story_reveal + 1,
+			_swings(), Rules.nearest_even(second_carries[story_reveal] / maxf(0.1, rules.num("px_per_meter", 7.2)))]
 		State.RESULT:
 			var outcome := "파울" if last["is_foul"] else "홈런!" if last["is_home_run"] else "%dm" % roundi(float(last["meters"]))
 			return outcome + (" · " + last["label"] if not str(last["label"]).is_empty() else "") + (" · " + round_message if not round_message.is_empty() else "")
@@ -502,11 +771,16 @@ func caption() -> String:
 	return ""
 
 func scoreboard() -> String:
-	if mode == Mode.SOLO or state in [State.MENU, State.MATCH_END]:
+	if mode not in [Mode.NPC, Mode.DUO_ALT, Mode.DUO_BATCH] or state in [State.MENU, State.MATCH_END]:
 		return ""
 	if _alternate():
 		return "1P %d : %d %s" % [points.x, points.y, "NPC" if mode == Mode.NPC else "2P"]
 	return "홈런  %d : %d" % [homers, second_homers]
+
+func _draw_upright(sprite: Texture2D, at: Vector2, flip: bool, anchor: Vector2) -> void:
+	draw_set_transform(at.round(), 0.0, Vector2(-1.0 if flip else 1.0, 1.0 / maxf(0.25, game.tilt)))
+	draw_texture(sprite, -anchor)
+	draw_set_transform(Vector2.ZERO)
 
 func _draw_actor_at(art: Dictionary, foot: Vector2) -> void:
 	var frames: Array = art.get("frames", [])
@@ -514,13 +788,7 @@ func _draw_actor_at(art: Dictionary, foot: Vector2) -> void:
 		return
 	var sprite: Texture2D = frames[0]
 	var dim := sprite.get_size()
-	var pos := (foot - Vector2(dim.x * 0.5, dim.y)).round()
-	if art.get("flip", false):
-		draw_set_transform(pos + Vector2(dim.x, 0), 0.0, Vector2(-1, 1))
-		draw_texture(sprite, Vector2.ZERO)
-		draw_set_transform(Vector2.ZERO)
-	else:
-		draw_texture(sprite, pos)
+	_draw_upright(sprite, foot, art.get("flip", false), Vector2(dim.x * 0.5, dim.y))
 
 func _draw() -> void:
 	if rules == null:
@@ -546,10 +814,10 @@ func _draw() -> void:
 		texture = bat_idle[0]
 	if texture != null:
 		var dim := texture.get_size()
-		draw_texture(texture, (rules.plate - Vector2(dim.x * 0.5, dim.y)).round())
+		_draw_upright(texture, rules.plate, false, Vector2(dim.x * 0.5, dim.y))
 	draw_circle(ball_at, 2.0, Color(0.1, 0.1, 0.1, 0.45))
 	var visible_at := (ball_at - Vector2(0, ball_h)).round()
 	if ball != null:
-		draw_texture(ball, visible_at - ball.get_size() * 0.5)
+		_draw_upright(ball, visible_at, false, ball.get_size() * 0.5)
 	else:
 		draw_circle(visible_at, 2.5, Color.WHITE)

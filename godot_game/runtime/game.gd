@@ -840,9 +840,8 @@ func store_baseball_record() -> void:
 
 func persist_baseball() -> void:
 	if is_instance_valid(baseball) and not preview_mode:
-		var rules := baseball.rules
-		var at := Legacy.vec(rules.field.get("exit_pos"), Vector2(853, 2304))
-		save_data["current_map"] = str(rules.field.get("exit_map", "bg_jjangpu"))
+		var at := baseball.exit_at
+		save_data["current_map"] = baseball.exit_map
 		save_data["player_pos"] = [roundi(at.x), roundi(at.y)]
 		if not _write_save_data(save_data):
 			push_warning("Could not immediately save baseball progress.")
@@ -857,12 +856,13 @@ func _close_baseball() -> void:
 func finish_baseball() -> void:
 	if not is_instance_valid(baseball) or vm.active():
 		return
-	var rules := baseball.rules
-	var at := Legacy.vec(rules.field.get("exit_pos"), Vector2(853, 2304))
-	var next := str(rules.field.get("exit_map", "bg_jjangpu"))
+	var at := baseball.exit_at
+	var next := baseball.exit_map
+	if baseball.state == Baseball.State.TURN_FADE:
+		ui.set_fade(0.0, 0.0)
 	_begin_world_zoom(FIELD_ZOOM, 0.0)
 	ui.set_baseball(false, "", false, 0.5, 0.0, 0.0, 0.0)
-	if vm.start("ev_baseball_exit"):
+	if baseball.use_exit_event and vm.start("ev_baseball_exit"):
 		if not vm.checkpoint.is_empty():
 			vm.checkpoint["map"] = next
 			vm.checkpoint["position"] = at
