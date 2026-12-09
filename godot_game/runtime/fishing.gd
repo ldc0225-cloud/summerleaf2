@@ -18,9 +18,9 @@ class Fish:
 	var phase := 0.0
 
 const INSTRUCTIONS := [
-	"화면이나 A를 눌러 낚시 시작", "짧게: 가까이 · 길게: 멀리", "찌를 던지는 중…", "찌를 던지는 중…",
-	"물고기를 기다려… (누르면 찌 회수)", "입질! 빠르게 눌러!", "찌를 걷는 중…",
-	"걸었다! 빠르게 연타!", "몸부림! 멈춰!", "낚시 성공!", "물고기가 도망갔다…",
+	"화면을 눌러 낚시를 시작", "짧게: 가까이 · 길게: 멀리", "찌를 던지는 중…", "찌를 던지는 중…",
+	"물고기를 기다려… (탭: 찌 회수)", "입질! 빠르게 탭!", "찌를 걷는 중…",
+	"걸었다! 빠르게 연타!", "몸부림! 멈춰!", "잡았다!", "물고기가 도망갔다…",
 ]
 
 var phase: Phase
@@ -50,7 +50,13 @@ var overlay := Sprite2D.new()
 var overlay_sets: Dictionary = {}
 var current_set: Array[Texture2D] = []
 var adult := false
-var ring := PackedVector2Array()
+var overlay_pose := "idle"
+var overlay_frame := 0
+const ROD_OFFSETS := {
+	"idle2": [Vector2(21, 30)],
+	"pull": [Vector2(15, 40), Vector2(2, 44)],
+	"tension": [Vector2(26, 19), Vector2(22, 20)],
+}
 
 func setup(data, player, config: Dictionary, flag: String, await_tap: bool) -> void:
 	cfg = config
@@ -65,10 +71,8 @@ func setup(data, player, config: Dictionary, flag: String, await_tap: bool) -> v
 		var fish := Fish.new()
 		fish.delay = rng.randf_range(0.3, 2.5) + i * 0.8
 		fish_pool.append(fish)
-	for i in 16:
-		ring.append(Vector2.from_angle(TAU * i / 16.0))
 	var def: Dictionary = data.characters.get(player.actor_id, {})
-	var body := str(def.get("body_type", "kid" if str(player.actor_id).ends_with("_k") else "adult"))
+	var body := str(def.get("body_type", def.get("type", "kid" if str(player.actor_id).ends_with("_k") else "adult")))
 	adult = body in ["adult", "parent"]
 	if body not in ["animal", "pet"]:
 		var folder := "images/character/fishing_a/" if adult else "images/character/fishing_k/"
@@ -98,13 +102,14 @@ func _f(key: String, fallback: float) -> float:
 func _enter(next: Phase) -> void:
 	phase = next
 	timer = 0.0
-	var name := "idle"
+	overlay_pose = "idle"
 	match phase:
-		Phase.WINDUP: name = "draw"
-		Phase.CAST, Phase.WAIT: name = "idle2"
-		Phase.BITE, Phase.STRUGGLE: name = "tension"
-		Phase.RETRIEVE, Phase.REEL: name = "pull"
-	current_set.assign(overlay_sets.get(name, []))
+		Phase.WINDUP: overlay_pose = "draw"
+		Phase.CAST, Phase.WAIT: overlay_pose = "idle2"
+		Phase.BITE, Phase.STRUGGLE: overlay_pose = "tension"
+		Phase.RETRIEVE, Phase.REEL: overlay_pose = "pull"
+	overlay_frame = 0
+	current_set.assign(overlay_sets.get(overlay_pose, []))
 	_update_overlay()
 
 func _update_overlay() -> void:
@@ -113,8 +118,8 @@ func _update_overlay() -> void:
 		return
 	var fps := 6.0 if phase in [Phase.ARMED, Phase.CHARGE, Phase.CAST, Phase.WAIT] else 8.0
 	var frame := floori(timer * fps)
-	frame = mini(frame, current_set.size() - 1) if phase == Phase.WINDUP else frame % current_set.size()
-	var tex := current_set[frame]
+	overlay_frame = mini(frame, current_set.size() - 1) if phase == Phase.WINDUP else frame % current_set.size()
+	var tex := current_set[overlay_frame]
 	if tex != overlay.texture:
 		overlay.texture = tex
 		overlay.offset.y = -tex.get_height() * 0.5
@@ -171,16 +176,17 @@ func _clamp_water(at: Vector2, margin: float) -> Vector2:
 	var inset := Vector2.ONE * margin
 	return at.clamp(water.position + inset, water.end - inset)
 
-func _rod_tip() -> Vector2:
+func rod_offset() -> Vector2:
 	if is_zero_approx(cast_dir.x):
-		return stand + Vector2(6, -16.0 * cast_dir.y)
-	var offset := Vector2(16, 6)
-	var frame := floori(timer * 8.0) % 2
-	match phase:
-		Phase.CAST, Phase.WAIT: offset = Vector2(21, 30)
-		Phase.BITE, Phase.STRUGGLE: offset = Vector2(26, 19) if frame == 0 else Vector2(22, 20)
-		Phase.RETRIEVE, Phase.REEL: offset = Vector2(15, 40) if frame == 0 else Vector2(2, 44)
-	return stand + Vector2(offset.x * cast_dir.x, -offset.y - (5.0 if adult and offset.y > 6.0 else 0.0))
+		return Vector2(6.0, -16.0 * cast_dir.y)
+	var offsets: Array = ROD_OFFSETS.get(overlay_pose, [])
+	if offsets.is_empty():
+		return Vector2(16.0 * cast_dir.x, -6.0)
+	var offset: Vector2 = offsets[mini(overlay_frame, offsets.size() - 1)]
+	return Vector2(offset.x * cast_dir.x, -offset.y - (5.0 if adult else 0.0))
+
+func _rod_tip() -> Vector2:
+	return stand + rod_offset()
 
 func _pick_species() -> Dictionary:
 	var table: Array = cfg.get("fish_types", [])
@@ -315,9 +321,8 @@ func tick(dt: float) -> void:
 		Phase.WON, Phase.LOST:
 			complete = timer >= (1.4 if phase == Phase.WON else 1.1)
 	_update_overlay()
-	queue_redraw()
 
-func _shake() -> Vector2:
+func presentation_shake() -> Vector2:
 	if phase == Phase.BITE:
 		return Vector2(sin(timer * 22.0) * 7.0, 0.0)
 	if phase == Phase.STRUGGLE:
@@ -325,32 +330,7 @@ func _shake() -> Vector2:
 			sin(timer * 37.0) * 4.0 + cos(timer * 49.0) * 2.0)
 	return Vector2.ZERO
 
-func _ellipse(at: Vector2, radius: Vector2, color: Color) -> void:
-	var polygon := PackedVector2Array()
-	for point in ring:
-		polygon.append(at + point * radius)
-	draw_colored_polygon(polygon, color)
-
-func _draw() -> void:
-	var shake := _shake()
-	for fish in fish_pool:
-		if fish.alpha <= 0.02:
-			continue
-		var tone := Color("#465f82") if fish.species.get("rarity") == "rare" else Color("#32485c")
-		if fish == hooked:
-			tone = tone.lightened(0.12)
-		tone.a = fish.alpha
-		var at := fish.pos + Vector2(0.0, sin(fish.phase * 2.2) * 2.0)
-		_ellipse(at + (shake if fish == hooked else Vector2.ZERO), Vector2(7.0, 2.5) * fish.size, tone)
-	if phase not in [Phase.ARMED, Phase.CHARGE, Phase.WINDUP]:
-		var line_color := Color("#c8cdd7")
-		if phase in [Phase.REEL, Phase.STRUGGLE]:
-			var drag := clampf(1.0 - stand.distance_to(fish_point) / original_distance, 0.0, 1.0)
-			if phase == Phase.STRUGGLE:
-				drag = maxf(drag, 0.55 + 0.35 * absf(sin(timer * 12.0)))
-			line_color = Color("#589ee4").lerp(Color("#da3a34"), drag)
-		draw_line(_rod_tip(), bobber + shake, line_color, 2.0 if phase in [Phase.REEL, Phase.STRUGGLE] else 1.0)
-		var biting := phase in [Phase.BITE, Phase.REEL, Phase.STRUGGLE]
-		draw_circle(bobber + shake, 4.0 if not biting else 5.0, Color("#f05046") if biting else Color.WHITE)
-	if phase in [Phase.REEL, Phase.STRUGGLE, Phase.WON]:
-		_ellipse(fish_point + shake, Vector2(11, 5), Color("#ff825a") if phase == Phase.STRUGGLE else Color("#64aae6"))
+func rod_point_in_view() -> Vector2:
+	# Same transform as the visible rod sprite, including the field's
+	# upright-sprite compensation when the water plane is sheared or tilted.
+	return overlay.global_transform * rod_offset()

@@ -57,7 +57,8 @@ var bullfrog_exit: Button
 var bullfrog_caption: Label
 var fishing_exit: Button
 var fishing_tip: Label
-var fishing_gauge: ProgressBar
+var fishing_success := Label.new()
+var fishing_art := preload("res://runtime/fishing_presentation.gd").new()
 
 
 func setup(target: Node, font: Font) -> void:
@@ -255,41 +256,44 @@ func _setup_fishing() -> void:
 	fishing_exit.z_index = 17
 	fishing_exit.pressed.connect(func() -> void: game.finish_fishing(false))
 	add_child(fishing_exit)
+	fishing_art.z_index = 8
+	add_child(fishing_art)
+	fishing_art.setup(game)
 	fishing_tip = Label.new()
-	fishing_tip.position = Vector2(8, 215)
-	fishing_tip.add_theme_color_override("font_outline_color", Color("#253148"))
-	fishing_tip.add_theme_constant_override("outline_size", 4)
+	fishing_tip.position = Vector2(8, 224)
+	fishing_tip.add_theme_color_override("font_color", Color8(248, 252, 255))
+	fishing_tip.add_theme_font_size_override("font_size", 11)
 	fishing_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fishing_tip.z_index = 17
 	add_child(fishing_tip)
-	fishing_gauge = ProgressBar.new()
-	fishing_gauge.position = Vector2(295, 76)
-	fishing_gauge.size = Vector2(12, 88)
-	fishing_gauge.fill_mode = ProgressBar.FILL_BOTTOM_TO_TOP
-	fishing_gauge.max_value = 1.0
-	fishing_gauge.step = 0.0
-	fishing_gauge.show_percentage = false
-	fishing_gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fishing_gauge.z_index = 17
-	add_child(fishing_gauge)
+	fishing_success.text = "낚시 성공!"
+	fishing_success.position = Vector2(0, 9)
+	fishing_success.size.x = 320.0
+	fishing_success.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fishing_success.add_theme_color_override("font_color", Color8(140, 255, 170))
+	fishing_success.add_theme_font_size_override("font_size", 16)
+	fishing_success.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fishing_success.z_index = 17
+	add_child(fishing_success)
 	hide_fishing()
 
-func show_fishing(message: String) -> void:
+func show_fishing(current) -> void:
 	fishing_exit.show()
 	fishing_tip.show()
-	update_fishing(message, 0.0, false)
+	update_fishing(current)
 
-func update_fishing(message: String, power: float, show_power: bool) -> void:
+func update_fishing(current) -> void:
+	var message: String = "던질 힘…" if current.charging else current.INSTRUCTIONS[current.phase]
 	if fishing_tip.text != message:
 		fishing_tip.text = message
-	fishing_gauge.visible = show_power
-	if show_power:
-		fishing_gauge.value = power
+	fishing_success.visible = current.phase == current.Phase.WON
+	fishing_art.update_for(current)
 
 func hide_fishing() -> void:
 	fishing_exit.hide()
 	fishing_tip.hide()
-	fishing_gauge.hide()
+	fishing_success.hide()
+	fishing_art.update_for(null)
 
 func _button(text: String) -> Button:
 	var b := Button.new()

@@ -1621,7 +1621,7 @@ func _start_fishing(step: Dictionary) -> bool:
 	fishing.z_index = 1
 	world.add_child(fishing)
 	fishing.setup(data, player, pond, flag if not flag.is_empty() else "progress_fishing_win", on(step.get("await_tap", true)))
-	ui.show_fishing(fishing.INSTRUCTIONS[fishing.phase])
+	ui.show_fishing(fishing)
 	return true
 
 func _close_fishing() -> void:
@@ -1775,7 +1775,7 @@ func _physics_process(dt: float) -> void:
 				finish_bullfrog()
 		if is_instance_valid(fishing):
 			fishing.tick(dt)
-			ui.update_fishing(fishing.INSTRUCTIONS[fishing.phase], fishing.power_now(), fishing.phase == Fishing.Phase.CHARGE)
+			ui.update_fishing(fishing)
 			if fishing.complete and not vm.active():
 				finish_fishing(fishing.phase == Fishing.Phase.WON)
 		if is_instance_valid(carried):

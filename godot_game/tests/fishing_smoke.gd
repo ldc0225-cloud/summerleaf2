@@ -48,9 +48,27 @@ func zone_entry(accept: bool) -> void:
 		if not game.vm.active():
 			break
 
+func screen_has(tint: Color, area: Rect2) -> bool:
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	if not is_instance_valid(image):
+		return false
+	var scale := Vector2(image.get_size()) / Vector2(320, 240)
+	for y in range(floori(area.position.y * scale.y), ceili(area.end.y * scale.y)):
+		for x in range(floori(area.position.x * scale.x), ceili(area.end.x * scale.x)):
+			var pixel := image.get_pixel(x, y)
+			if absf(pixel.r - tint.r) < 0.025 and absf(pixel.g - tint.g) < 0.025 and absf(pixel.b - tint.b) < 0.025:
+				return true
+	return false
+
 func cast(held_frames: int, pointer: bool) -> void:
 	press(true, pointer)
 	await ticks(held_frames)
+	if held_frames == 60:
+		need(game.fishing.charging and game.ui.fishing_tip.text == "던질 힘…", "cast charging shows the original hint")
+		need(game.ui.fishing_art.gauge_fill(game.fishing.power_now()) == Rect2(297, 76, 7, 88), "full cast gauge fills upward in the original bounds")
+		if not OS.get_environment("JJANG_FISHING_SCREENSHOT").is_empty():
+			need(await screen_has(Color8(118, 188, 238), Rect2(297, 87, 7, 70)), "rendered blue fill occupies the original gauge column")
 	press(false, pointer)
 	for _i in 115:
 		await physics_frame
@@ -100,6 +118,7 @@ func run() -> void:
 	need(game.ui.fishing_exit.visible and not game.options_button.visible, "only the activity exit affordance is shown")
 	need(party.size() == 1 and not party[0].visible and game.save_data["event_followers"].size() == 1, "fishing suppresses the follower without deleting it")
 	need(game.fishing.overlay.texture != null and game.fishing.stand.is_equal_approx(Vector2(459, 1094)), "original rod art and pond data load")
+	need(game.ui.fishing_art.visible and not game.ui.fishing_success.visible, "entry shows the fishing art and no result yet")
 	need(not game.write_save(), "cannot save at the activity-only position")
 	Input.action_press("go_right")
 	await ticks(18)
@@ -137,10 +156,16 @@ func run() -> void:
 		put_fish_at_bobber()
 		await ticks(3)
 	need(game.fishing.phase == Fishing.Phase.BITE, "a nearby fish causes a real bite")
+	need(game.ui.fishing_art.line_color() == Color8(200, 120, 100) and game.ui.fishing_art.bobber_radius() >= 5.0,
+		"bite turns the line warm and visibly enlarges the bobber")
+	need(game.fishing.rod_offset() == (Vector2(26, -19) if game.fishing.overlay_frame == 0 else Vector2(22, -20)),
+		"rod offset tracks the current tension asset frame")
 	press(true)
 	press(false)
 	await ticks(4)
 	need(game.fishing.phase == Fishing.Phase.REEL, "tapping during bite hooks the fish")
+	need(game.fishing.rod_offset() == (Vector2(15, -40) if game.fishing.overlay_frame == 0 else Vector2(2, -44)),
+		"rod offset tracks the current pull asset frame")
 	var visual_check := OS.get_environment("JJANG_FISHING_SCREENSHOT")
 	if not visual_check.is_empty():
 		await RenderingServer.frame_post_draw
@@ -154,6 +179,11 @@ func run() -> void:
 			press(false)
 		await physics_frame
 	need(is_instance_valid(game.fishing) and game.fishing.phase == Fishing.Phase.WON, "reel only when the fish is not struggling")
+	await ticks(2)
+	need(game.ui.fishing_success.visible and game.ui.fishing_success.text == "낚시 성공!" and game.ui.fishing_tip.text == "잡았다!",
+		"success briefly shows the original green header and bottom caption")
+	if not visual_check.is_empty():
+		need(await screen_has(Color8(140, 255, 170), Rect2(107, 9, 106, 25)), "rendered success banner has the original green")
 	await ticks(260)
 	need(not is_instance_valid(game.fishing) and game.player.position.distance_to(Vector2(780, 2304)) < 2.0, "win uses actual authored field exit")
 	need(game.save_data.get("progress_fishing_win") == 1, "win records the authored progress flag")
@@ -166,7 +196,8 @@ func run() -> void:
 		return
 	game.ui.fishing_exit.pressed.emit()
 	await ticks(145)
-	need(not is_instance_valid(game.fishing) and not game.ui.fishing_exit.visible and game.camera_target == "player", "manual exit removes HUD and returns camera")
+	need(not is_instance_valid(game.fishing) and not game.ui.fishing_exit.visible and not game.ui.fishing_art.visible
+		and not game.ui.fishing_success.visible and game.camera_target == "player", "manual exit removes the whole HUD and returns camera")
 	need(game.save_data.get("progress_fishing_win") == 1, "leaving does not erase the earlier catch")
 
 	game.save_data.erase("progress_fishing_win")
