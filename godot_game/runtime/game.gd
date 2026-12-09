@@ -65,6 +65,7 @@ var lotus: LotusCross
 var lotus_options_were_visible := false
 var bullfrog: Bullfrog
 var bullfrog_return: Dictionary = {}
+var bullfrog_exit_outcome := -1
 var fishing: Fishing
 var hidden_party: Dictionary = {}
 var fishing_options_were_visible := false
@@ -1461,6 +1462,7 @@ func finish_bullfrog() -> void:
 		return
 	bullfrog_return = {"map": bullfrog.return_map, "position": bullfrog.return_pos}
 	var outcome := bullfrog.battle.result
+	bullfrog_exit_outcome = outcome
 	var key := bullfrog.battle.arena.win_flag
 	if outcome != 0:
 		save_data[key] = outcome
@@ -1470,6 +1472,10 @@ func finish_bullfrog() -> void:
 			var at: Vector2 = bullfrog.return_pos
 			save_data["current_map"] = bullfrog.return_map
 			save_data["player_pos"] = [roundi(at.x), roundi(at.y)]
+			# Keep an unresolved exit on the safe shore, never inside the arena.
+			# Reopening during the results scene resumes its authored choices.
+			save_data["bullfrog_pending_return"] = {"map": bullfrog.return_map,
+				"position": save_data["player_pos"], "outcome": outcome}
 			if not _write_save_data(save_data):
 				push_warning("Could not save completed bullfrog battle.")
 	ui.set_bullfrog(false, "")
@@ -1482,6 +1488,18 @@ func finish_bullfrog() -> void:
 		options_button.show()
 		ui.set_fade(0.0, 0.4)
 
+func _resume_bullfrog_exit() -> bool:
+	var pending: Variant = save_data.get("bullfrog_pending_return")
+	if preview_mode or not pending is Dictionary:
+		return false
+	var id := str(pending.get("map", ""))
+	var outcome := int(pending.get("outcome", 0))
+	if not data.maps.has(id) or id == "bg_pond01" or outcome not in [1, 2] or not vm.start("ev_bullfrog_exit"):
+		return false
+	bullfrog_exit_outcome = outcome
+	bullfrog_return = {"map": id, "position": Legacy.vec(pending.get("position"), player.position)}
+	return true
+
 func _return_bullfrog() -> bool:
 	if bullfrog_return.is_empty():
 		return false
@@ -1489,7 +1507,7 @@ func _return_bullfrog() -> bool:
 	bullfrog_return.clear()
 	_begin_world_zoom(FIELD_ZOOM, 0.0)
 	var ok := load_map(anchor["map"], anchor["position"], "left")
-	if ok and int(save_data.get("progress_bullfrog_win", 0)) == 0:
+	if ok and bullfrog_exit_outcome == 0:
 		ui.set_fade(0.0, 0.4)
 	return ok
 
@@ -1894,6 +1912,14 @@ func _event_ended(id: String, ok: bool) -> void:
 	music_event_touched = false
 	music_event_persist = false
 	music_map_pending = false
+	if id == "ev_bullfrog_exit":
+		if ok:
+			save_data.erase("bullfrog_pending_return")
+			if bullfrog_exit_outcome == 1 and session.get("progress_flower1_1") == 1007:
+				# 1007 is an authored session-only state. Restore only this
+				# handoff until the return-to-village story commits 1008.
+				save_data["bullfrog_unplanted_seed"] = true
+		bullfrog_exit_outcome = -1
 	if id == "ev_intro_scene" and startup_phase == 0:
 		startup_phase = 1
 		session["gamestart"] = 1
@@ -1906,6 +1932,8 @@ func _event_ended(id: String, ok: bool) -> void:
 			ui.choose_character(KIDS)
 		else:
 			enter_field(str(saved_disk.get("player_char", KIDS[0])))
+	elif id == "ev_gl_field_boot" and ok and _resume_bullfrog_exit():
+		pass
 	elif ok and startup_phase == 2 and not smoke_mode and not field_activity_active():
 		write_save()
 
@@ -1913,6 +1941,8 @@ func enter_field(id: String) -> void:
 	startup_phase = 2
 	session.clear()
 	session["gamestart"] = 2
+	if on(save_data.get("bullfrog_unplanted_seed", false)):
+		session["progress_flower1_1"] = 1007
 	save_data["field_boot_ready"] = 0
 	save_data["player_char"] = id
 	save_data["parent_char"] = PARENTS.get(id, "carrot_a")
@@ -1976,6 +2006,10 @@ func _write_save_data(values: Dictionary) -> bool:
 	return true
 
 func lookup(key: String, fallback: Variant = null) -> Variant:
+	# The exit JSON branches on the outcome. A cancelled replay must not
+	# re-run the old victory or defeat scene, or overwrite the saved result.
+	if key == "progress_bullfrog_win" and bullfrog_exit_outcome >= 0 and vm.active() and vm.top_id == "ev_bullfrog_exit":
+		return bullfrog_exit_outcome
 	return session.get(key, save_data.get(key, fallback))
 
 func apply_result(values: Dictionary, local: bool) -> void:
@@ -2000,7 +2034,12 @@ func apply_result(values: Dictionary, local: bool) -> void:
 		dest[key] = value
 		if not local:
 			session.erase(key)
+			if key == "progress_flower1_1":
+				save_data.erase("bullfrog_unplanted_seed")
 		changed = true
+	# The complete chosen route is saved atomically when the exit ends.
+	if vm.active() and vm.top_id == "ev_bullfrog_exit" and save_data.has("bullfrog_pending_return"):
+		return
 	if (persistent or (changed and not local)) and startup_phase == 2 and not preview_mode:
 		# The last committed progress survives closing the game while dialogue is open.
 		# Use the event entry position unless an authored MAP step set a new one.
