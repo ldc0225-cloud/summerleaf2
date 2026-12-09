@@ -35,6 +35,7 @@ var carries: Array[float] = []
 var homers := 0
 var last: Dictionary = {}
 var hidden_props: Dictionary = {}
+var scoreboards: Array[Dictionary] = []
 var zone_draw: Array[Dictionary] = []
 var finished_record := false
 var fielders: Dictionary = {}
@@ -340,7 +341,13 @@ func setup(host, configured: Rules, requested: Dictionary) -> void:
 	_set_batter(first_char)
 	rng.randomize()
 	for actor in game.actor_nodes:
-		if actor.actor_id in ["ball1", "baseballbat1"] or str(actor.actor_id).begins_with("bbzone_"):
+		if str(actor.actor_id).begins_with("bbscoreboard") or game.on(actor.authored.get("baseball_scoreboard", false)):
+			var base: Dictionary = game.data.objects.get(actor.actor_id, {})
+			var style: Dictionary = base.get("scoreboard_style", {}).duplicate()
+			style.merge(actor.authored.get("scoreboard_style", {}), true)
+			scoreboards.append({"actor": actor, "style": style, "visible": actor.visual.visible})
+			actor.visual.hide() # Canvas scoreboard owns the image; collision parent remains active.
+		elif actor.actor_id in ["ball1", "baseballbat1"] or str(actor.actor_id).begins_with("bbzone_"):
 			hidden_props[actor] = actor.visible
 			actor.hide()
 		elif actor != game.player and not actor.is_prop and actor.visible and not is_instance_valid(actor.following):
@@ -385,6 +392,11 @@ func setup(host, configured: Rules, requested: Dictionary) -> void:
 
 func close() -> void:
 	_reset_fielders()
+	for entry: Dictionary in scoreboards:
+		var actor: Variant = entry["actor"]
+		if is_instance_valid(actor):
+			actor.visual.visible = entry["visible"]
+	scoreboards.clear()
 	for actor in hidden_props:
 		if is_instance_valid(actor):
 			actor.visible = hidden_props[actor]
@@ -770,7 +782,26 @@ func caption() -> String:
 		State.MATCH_END: return "경기 종료 · 터치해서 계속"
 	return ""
 
+func scoreboard_lines() -> Array[String]:
+	if state == State.MENU:
+		return []
+	var p1 := Rules.nearest_even(rules.top_three_meters(carries))
+	var p2 := Rules.nearest_even(rules.top_three_meters(second_carries))
+	var active := state not in [State.RECORD, State.MATCH_END, State.DEMO_END, State.NPC_SUMMARY]
+	var live_first := " 경기중" if active and not batting_second else ""
+	var live_second := " 경기중" if active and batting_second else ""
+	var attempts := second_carries.size() if batting_second else carries.size()
+	if _alternate():
+		return ["라운드 %d/%d" % [mini(attempts + 1, _swings()), _swings()],
+			"1P %d점 합계%dm%s" % [points.x, p1, live_first],
+			"%s %d점 합계%dm%s" % ["NPC" if mode == Mode.NPC else "2P", points.y, p2, live_second]]
+	return ["세트 %d/%d" % [mini(attempts, _swings()), _swings()],
+		"1P 홈런 %d 합계%dm%s" % [homers, p1, live_first],
+		"2P 홈런 %d 합계%dm%s" % [second_homers, p2, live_second]]
+
 func scoreboard() -> String:
+	if not scoreboards.is_empty():
+		return "" # Retain a compact fallback for maps that omit a scoreboard.
 	if mode not in [Mode.NPC, Mode.DUO_ALT, Mode.DUO_BATCH] or state in [State.MENU, State.MATCH_END]:
 		return ""
 	if _alternate():

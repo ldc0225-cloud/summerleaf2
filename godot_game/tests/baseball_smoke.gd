@@ -238,6 +238,11 @@ func run() -> void:
 		return
 	var b: Ball = game.baseball
 	need(b.state == Ball.State.MENU and game.ui.baseball_exit.visible, "original stadium offers solo record")
+	need(b.scoreboards.size() == 1 and not game.ui.baseball_world_board.visible, "the original stadium board is located and stays hidden in the menu")
+	var board_model: Dictionary = b.scoreboards[0]
+	var board_actor: Variant = board_model["actor"]
+	need(board_actor.position == Vector2(320, 176) and game.ui.baseball_world_board.metrics(board_actor.authored, board_model["style"], board_actor.visual.texture) == Vector2(128, 72),
+		"scoreboard uses the authored foot location, eightfold size, and fallback plate")
 	need(not game.actor_list("dani_k")[0].visible and not game.write_save(), "party hidden and no stadium coordinates saved")
 	need(not b.bat_idle.is_empty() and not b.bat_swing.is_empty(), "uses original bat overlay art")
 	b.rng.seed = 11
@@ -247,6 +252,25 @@ func run() -> void:
 	press(false)
 	step(8)
 	need(b.state == Ball.State.AIM and absf(b.angle) <= 22.0, "D-pad A starts moving direction gauge")
+	need(game.ui.baseball_world_board.visible and not game.ui.baseball_board.visible and b.scoreboard_lines()[0] == "세트 0/5",
+		"actual stadium board replaces the detached HUD and shows the original set count")
+	var board_shot := OS.get_environment("JJANG_BASEBALL_BOARD_SCREENSHOT")
+	if not board_shot.is_empty():
+		var pivot: Vector2 = game.camera_fixed
+		var damping: float = game.camera_damping
+		game.camera_fixed = board_actor.position + Vector2(0, -42)
+		game.camera_damping = 0.0
+		game._update_camera(1.0 / 60.0)
+		game.ui.render_state(1.0 / 60.0)
+		game.ui.set_fade(0.0, 0.0)
+		for _i in 8:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		var picture := root.get_texture().get_image()
+		need(picture != null and picture.save_png(board_shot) == OK, "original green scoreboard draws at its stadium location")
+		game.camera_fixed = pivot
+		game.camera_damping = damping
+		game._update_camera(1.0 / 60.0)
 	var kinds := [0.61, 0.50, 0.56, 0.22, 0.50]
 	var record := []
 	var traveled := false

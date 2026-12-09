@@ -46,6 +46,7 @@ var baseball_exit: Button
 var baseball_caption: Label
 var baseball_scores := Label.new()
 var baseball_board := Label.new()
+var baseball_world_board := preload("res://runtime/baseball_scoreboard.gd").new()
 var baseball_bar: ColorRect
 var baseball_menu := PanelContainer.new()
 var baseball_menu_title := Label.new()
@@ -146,6 +147,11 @@ func _setup_baseball() -> void:
 	baseball_board.add_theme_color_override("font_outline_color", Color("#253148"))
 	baseball_board.add_theme_constant_override("outline_size", 4)
 	add_child(baseball_board)
+	baseball_world_board.game = game
+	baseball_world_board.ui_font = ui_font
+	baseball_world_board.z_index = 8
+	add_child(baseball_world_board)
+	baseball_world_board.hide()
 	baseball_bar = ColorRect.new()
 	baseball_bar.position = Vector2(55, 192)
 	baseball_bar.size = Vector2(210, 12)
@@ -755,6 +761,7 @@ func notify(text: String) -> void:
 
 func render_state(dt: float = 0.0) -> void:
 	_update_say_bubbles(dt)
+	baseball_world_board.update_for(game.baseball)
 	if game.startup_phase < 2:
 		options_button.visible = true
 	elif game.startup_phase == 15:
