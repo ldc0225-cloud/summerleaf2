@@ -4854,8 +4854,8 @@ class StudioWindow(QMainWindow):
         QMessageBox.information(self, "스튜디오 사용 도움말",
             "장면 만들기: 지도나 목록에서 이벤트 선택 → 오른쪽 입력칸에서 대사·동작 수정 → 저장. "
             "이벤트 박스의 위치와 실행 방식은 맵 에디터(F6)에서 바꿉니다.\n\n"
-            "장면 검수: Shift+F5는 Godot, F5는 원본 Pygame. 선택한 이벤트가 바로 시작되므로 "
-            "이벤트 박스나 접근 조건까지 확인하려면 실제 게임에서 해당 장소를 방문하세요. "
+            "장면 검수: Shift+F5는 Godot, F5는 원본 Pygame. ‘바로 재생’은 장면을 즉시 열고, "
+            "‘이벤트 박스 발동 검수’는 맵에 진입해 발동 조건과 터치 안내를 그대로 확인합니다. "
             "검수는 본편 저장과 기록을 바꾸지 않지만, ‘저장 후 재생’을 선택하면 편집한 원본 데이터는 저장됩니다.\n\n"
             "원본 JSON은 고급 편집칸입니다. 직접 입력했다면 다른 장면으로 이동하기 전에 ‘JSON 적용’을 누르세요.\n\n"
             "문제 찾기: ‘검증’을 누르고 항목을 두 번 클릭하면 해당 이벤트로 이동합니다. "
@@ -4928,7 +4928,7 @@ class StudioWindow(QMainWindow):
             QMessageBox.warning(self, "재생", str(e))
 
     def _godot_preview_dialog(self, eid, mid, pos, stage):
-        from tools.godot_preview import stage_assignments
+        from tools.godot_preview import AUTO_BOX, preview_box, stage_assignments
         dialog = QDialog(self)
         dialog.setWindowTitle("Godot 장면 검수")
         dialog.setMinimumWidth(480)
@@ -4937,8 +4937,7 @@ class StudioWindow(QMainWindow):
         caption = QLabel(f"{(event or {}).get('title') or eid}  ({eid})")
         caption.setWordWrap(True)
         layout.addWidget(caption)
-        explanation = QLabel("선택한 이벤트만 바로 시작합니다. 본편 저장과 미니게임 기록에는 영향이 없습니다. "
-                             "이벤트 박스에 접근하는 과정까지 확인하려면 실제 게임에서 방문하세요.")
+        explanation = QLabel("본편 저장과 미니게임 기록에는 영향이 없습니다.")
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
         form = QFormLayout()
@@ -4947,19 +4946,67 @@ class StudioWindow(QMainWindow):
         for key in sorted(self.world_data):
             rooms.addItem(key, key)
         rooms.setCurrentIndex(max(0, rooms.findData(mid)))
-        xy = QLineEdit(f"{round(pos[0])}, {round(pos[1])}" if pos else "")
-        xy.setPlaceholderText("비워 두면 해당 맵의 기본 위치")
-        rooms.currentIndexChanged.connect(lambda _i: xy.clear())
+        initial_room = rooms.currentIndex()
+        initial_xy = f"{round(pos[0])}, {round(pos[1])}" if pos else ""
+        xy = QLineEdit(initial_xy)
+        mode = QComboBox()
+        mode.setObjectName("godotPreviewMode")
+        mode.addItem("장면 바로 재생", False)
         flags = QPlainTextEdit(stage)
         flags.setMaximumHeight(72)
         flags.setPlaceholderText("선택 사항: 한 줄에 변수=값 (예: progress_bullfrog_win=2)")
         form.addRow("시작 맵", rooms)
+        form.addRow("검수 방식", mode)
         form.addRow("시작 좌표 X, Y", xy)
         form.addRow("테스트 진행 조건", flags)
         layout.addLayout(form)
-        note = QLabel("조건은 이 미리보기 한 번에만 적용됩니다. 같은 장면의 다른 대사·선택지를 확인할 때 쓰세요.")
+        note = QLabel()
         note.setWordWrap(True)
         layout.addWidget(note)
+
+        def current_box():
+            entry = event or {}
+            default_map = str(entry.get("work_map", entry.get("map_id", "bg_jjangpu")))
+            selected = str(rooms.currentData() or default_map)
+            return preview_box(self.world_data, eid, selected if selected in self.world_data else "bg_jjangpu")
+
+        def mode_note():
+            box = current_box()
+            if mode.currentData() and box:
+                how = ("박스에 들어가면 자동으로 발동합니다." if box in AUTO_BOX else
+                       "박스 안에서 안내 아이콘이나 박스를 한 번 누르면 발동합니다.")
+                note.setText(how + " 실제 조건을 못 맞추면 발동하지 않습니다. 박스 밖에서 접근해 보려면 시작 좌표를 바꾸세요.")
+                xy.setPlaceholderText("비워 두면 박스 안의 걸을 수 있는 위치")
+            else:
+                tip = ("이 맵에 연결된 이벤트 박스가 없어 장면만 바로 재생할 수 있습니다." if not box else
+                       "‘바로 재생’은 발동 조건을 건너뛰고 선택한 장면을 즉시 엽니다.")
+                note.setText(tip + " 테스트 진행 조건은 이번 검수에만 적용됩니다.")
+                xy.setPlaceholderText("비워 두면 해당 맵의 기본 위치")
+
+        def change_map(_index=-1, reset_xy=True):
+            if reset_xy:
+                xy.clear()
+            was_box = bool(mode.currentData())
+            mode.blockSignals(True)
+            if mode.count() > 1:
+                mode.removeItem(1)
+            if current_box():
+                mode.addItem("이벤트 박스 발동 검수", True)
+                mode.setCurrentIndex(1 if was_box else 0)
+            mode.blockSignals(False)
+            mode_note()
+
+        rooms.currentIndexChanged.connect(change_map)
+        def change_mode(_index):
+            if not xy.isModified():
+                if bool(mode.currentData()):
+                    xy.clear()
+                elif rooms.currentIndex() == initial_room and not xy.text():
+                    xy.setText(initial_xy)
+            mode_note()
+
+        mode.currentIndexChanged.connect(change_mode)
+        change_map(reset_xy=False)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("저장 후 재생" if self.dirty else "Godot에서 재생")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
@@ -4977,7 +5024,7 @@ class StudioWindow(QMainWindow):
             except ValueError as e:
                 QMessageBox.warning(dialog, "검수 입력 확인", str(e))
                 return
-            result.append((str(rooms.currentData() or ""), point, flags.toPlainText()))
+            result.append((str(rooms.currentData() or ""), point, flags.toPlainText(), bool(mode.currentData())))
             dialog.accept()
 
         buttons.accepted.connect(accept)

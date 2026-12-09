@@ -1,6 +1,7 @@
 """Bridge from the existing Studio to the native Godot preview."""
 from __future__ import annotations
 
+import math
 import os
 import re
 from pathlib import Path
@@ -31,13 +32,37 @@ def stage_assignments(raw: str) -> list[str]:
     return entries
 
 
-def preview_args(binary: str, event: str, room: str = "", position: Sequence[int | float] | None = None, stage: str = "") -> list[str]:
+AUTO_BOX = {"auto", "contact", "contact_player"}
+TAP_BOX = {"confirm", "contact_confirm", "press_z"}
+
+
+def preview_box(world: dict, event: str, room: str) -> str | None:
+    """Find the same first eligible authored box that Godot's preview will use."""
+    for zone in world.get(room, {}).get("event_zones", []):
+        if not isinstance(zone, dict) or str(zone.get("event_id", "")).strip() != event:
+            continue
+        trigger = str(zone.get("trigger", "contact")).strip()
+        if trigger not in AUTO_BOX | TAP_BOX:
+            continue
+        rect = zone.get("rect")
+        if not isinstance(rect, list) or len(rect) != 4:
+            continue
+        if not all(type(n) in (int, float) and math.isfinite(n) for n in rect):
+            continue
+        if rect[2] and rect[3]:
+            return trigger
+    return None
+
+
+def preview_args(binary: str, event: str, room: str = "", position: Sequence[int | float] | None = None, stage: str = "", trigger: bool = False) -> list[str]:
     if not event:
         raise ValueError("미리 볼 이벤트가 없습니다.")
     args = [
         binary, "--path", str(ROOT / "godot_game"), "--",
         "--source-tree", "--preview", f"--event={event}",
     ]
+    if trigger:
+        args.append("--preview-trigger")
     if room:
         args.append(f"--map={room}")
     if position is not None and len(position) >= 2:
@@ -46,8 +71,8 @@ def preview_args(binary: str, event: str, room: str = "", position: Sequence[int
     return args
 
 
-def launch_preview(event: str, room: str = "", position: Sequence[int | float] | None = None, stage: str = "") -> subprocess.Popen:
+def launch_preview(event: str, room: str = "", position: Sequence[int | float] | None = None, stage: str = "", trigger: bool = False) -> subprocess.Popen:
     binary = os.environ.get("JJANG_GODOT_BIN") or shutil.which("godot") or shutil.which("godot4")
     if not binary:
         raise FileNotFoundError("Godot 4를 먼저 설치하세요. 이미 설치했다면 JJANG_GODOT_BIN에 Godot 실행 파일의 전체 경로를 지정한 뒤 스튜디오를 다시 여세요.")
-    return subprocess.Popen(preview_args(binary, event, room, position, stage), cwd=ROOT)
+    return subprocess.Popen(preview_args(binary, event, room, position, stage, trigger), cwd=ROOT)

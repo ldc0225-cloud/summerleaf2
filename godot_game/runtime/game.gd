@@ -162,6 +162,7 @@ func _ready() -> void:
 		save_path = smoke_path
 	_load_save()
 	var launch_event := ""
+	var trigger_preview := preview_mode and "--preview-trigger" in args
 	var target_map := ""
 	var target_pos: Variant = null
 	var stages := PackedStringArray()
@@ -186,17 +187,40 @@ func _ready() -> void:
 			var key := assignment[0].strip_edges()
 			if not key.is_empty() and key not in ["gamestart", "field_boot_ready", "player_char", "parent_char"]:
 				session[key] = vm.literal(assignment[1])
+	if trigger_preview and launch_event.is_empty():
+		push_error("Event box preview needs an event ID.")
+		get_tree().quit(3)
+		return
 	if not launch_event.is_empty():
 		startup_phase = 2
 		session["gamestart"] = 2
 		var ev: Dictionary = data.event(launch_event)
 		var work_map := target_map if not target_map.is_empty() else str(ev.get("work_map", ev.get("map_id", "bg_jjangpu")))
 		if not data.maps.has(work_map):
+			if trigger_preview and not target_map.is_empty():
+				push_error("Unknown event box preview map: " + work_map)
+				get_tree().quit(3)
+				return
 			work_map = "bg_jjangpu"
+		var used_map_start := false
+		if trigger_preview:
+			var box := _preview_event_box(work_map, launch_event)
+			if ev.is_empty() or not box.has_area():
+				push_error("No linked event box for %s in %s" % [launch_event, work_map])
+				get_tree().quit(3)
+				return
+			# Do not force-start the scene. Use the ordinary field contact,
+			# hint and input rules and the preview-only save and session.
+			session["field_boot_ready"] = 1
+			if target_pos == null:
+				target_pos = _preview_walkable_in_box(work_map, box)
+				used_map_start = target_pos == null
 		if not load_map(work_map, target_pos):
 			get_tree().quit(3)
 			return
-		if not vm.start(launch_event):
+		if used_map_start:
+			notify("박스 안에서 걸을 수 있는 위치를 찾지 못해 맵의 기본 위치에서 시작했어요.")
+		if not trigger_preview and not vm.start(launch_event):
 			push_error("Event not found: " + launch_event)
 			get_tree().quit(3)
 	elif not load_map("bg_title"):
@@ -205,6 +229,46 @@ func _ready() -> void:
 		fade_to(1.0, 0.0)
 		ui.update_startup_buttons()
 		vm.start("ev_intro_scene")
+
+func _preview_event_box(room: String, id: String) -> Rect2:
+	var spec: Dictionary = data.maps.get(room, {})
+	for zone: Variant in spec.get("event_zones", []):
+		if not zone is Dictionary or str(zone.get("event_id", "")).strip_edges() != id:
+			continue
+		var trigger := str(zone.get("trigger", "contact")).strip_edges()
+		if trigger not in ["auto", "contact", "contact_player", "confirm", "contact_confirm", "press_z"]:
+			continue
+		var raw: Variant = zone.get("rect")
+		if not raw is Array or raw.size() != 4:
+			continue
+		if not raw.all(func(n: Variant) -> bool: return (n is int or n is float) and is_finite(float(n))):
+			continue
+		var box := _zone_rect(zone)
+		if box.has_area():
+			return box
+	return Rect2()
+
+func _preview_walkable_in_box(room: String, box: Rect2) -> Variant:
+	var mask_image := data.mask("images/bg/" + str(data.maps[room].get("mask_img", "")))
+	if mask_image == null:
+		return null
+	var middle := box.get_center()
+	if Legacy.terrain_layer(mask_image, middle) >= 0:
+		return middle
+	# Some touch boxes cover a prop or building and straddle the walk mask.
+	# Start on the actual mask inside the box, not inside that obstacle.
+	var bounded := box.intersection(Rect2(Vector2.ZERO, Vector2(mask_image.get_size())))
+	bounded = bounded.intersection(Rect2(middle - Vector2(64, 64), Vector2(128, 128)))
+	var best: Variant = null
+	var distance := INF
+	for y in range(ceili(bounded.position.y), ceili(bounded.end.y)):
+		for x in range(ceili(bounded.position.x), ceili(bounded.end.x)):
+			var point := Vector2(x, y)
+			var d := middle.distance_squared_to(point)
+			if d < distance and Legacy.terrain_layer(mask_image, point) >= 0:
+				best = point
+				distance = d
+	return best
 
 func _exit_tree() -> void:
 	if music_fx != null:
