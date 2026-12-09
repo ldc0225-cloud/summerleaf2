@@ -33,6 +33,9 @@ def stage(repo: Path, target: Path, music: bool) -> tuple[int, int]:
         incoming.mkdir()
         for name in DATA_FILES:
             shutil.copy2(repo / name, incoming / name)
+        ui_profiles = repo / "ui.state.json"
+        if ui_profiles.is_file():
+            shutil.copy2(ui_profiles, incoming / ui_profiles.name)
         # Masks are data, not color textures. The default Godot importer fills transparent
         # pixels with neighboring RGB, which changes the original collision/landing codes.
         maps = json.loads((repo / "world_data.json").read_text(encoding="utf-8-sig"))

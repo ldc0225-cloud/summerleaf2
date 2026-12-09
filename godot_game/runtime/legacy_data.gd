@@ -12,6 +12,7 @@ var lotus_cross_defaults: Dictionary
 var swing_defaults: Dictionary
 var baseball_defaults: Dictionary
 var racing_settings: Dictionary
+var overlay_profiles: Dictionary
 var manifest: Dictionary
 var music_alias: Dictionary
 var images: Dictionary
@@ -26,6 +27,7 @@ func boot(use_source := false) -> bool:
 		root = "res://content"
 	else:
 		root = ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+	overlay_profiles = json("ui.state.json")
 	maps = json("world_data.json")
 	objects = json("object_defs.json")
 	characters = json("char_defs.json")

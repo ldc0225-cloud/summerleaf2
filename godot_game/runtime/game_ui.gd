@@ -3,6 +3,8 @@ extends Control
 var game
 var ui_font: Font
 var overlays: Dictionary = {}
+var overlay_fonts: Dictionary = {}
+const OverlayText := preload("res://runtime/overlay_text.gd")
 var options_button: Button
 var fade := ColorRect.new()
 var fade_tween: Tween
@@ -610,84 +612,79 @@ func _update_say_bubbles(dt: float) -> void:
 		sprite.position = anchor.round()
 		sprite.show()
 
-func _remove_overlay(id: String, fade_sec: float) -> void:
+func _remove_overlay(id: String, seconds: float) -> void:
 	if not overlays.has(id):
 		return
-	var data: Dictionary = overlays[id]
-	var node: Label = data["node"]
-	var tween: Tween = data["tween"]
-	overlays.erase(id)
-	if tween.is_valid():
-		tween.kill()
-	if fade_sec > 0.0:
-		var out := create_tween()
-		out.tween_property(node, "modulate:a", 0.0, fade_sec)
-		out.tween_callback(node.queue_free)
-	else:
+	var row: Dictionary = overlays[id]
+	var node: Node2D = row["node"]
+	var prior: Tween = row["tween"]
+	if prior != null and prior.is_valid():
+		prior.kill()
+	if seconds <= 0.0:
+		overlays.erase(id)
+		node.hide()
 		node.queue_free()
+		return
+	var out := create_tween()
+	row["tween"] = out
+	var offset: Vector2 = row["offset"]
+	if offset != Vector2.ZERO:
+		node.modulate.a = 1.0
+		node.position = row["rest"]
+	_tween_overlay_exit(out, id, node, row["rest"], offset, seconds)
+
+func _tween_overlay_exit(tween: Tween, id: String, node: Node2D, rest: Vector2, offset: Vector2, seconds: float) -> void:
+	if offset == Vector2.ZERO:
+		tween.tween_property(node, "modulate:a", 0.0, seconds)
+	else:
+		tween.tween_property(node, "position", rest - offset, seconds)
+	tween.tween_callback(func() -> void:
+		if overlays.has(id) and overlays[id]["node"] == node:
+			overlays.erase(id)
+		node.hide()
+		node.queue_free()
+	)
 
 func overlay_active(id: String) -> bool:
 	return overlays.has(id)
 
 func overlay(step: Dictionary) -> void:
-	var id := str(step.get("overlay_id", "overlay"))
-	if str(step.get("action", "show")) == "remove":
-		_remove_overlay(id, float(step.get("disappear", 0.0)))
+	var id := str(step.get("overlay_id", step.get("id", ""))).strip_edges()
+	if str(step.get("action", "show")).to_lower() == "remove":
+		if id.is_empty():
+			clear_overlays()
+		else:
+			_remove_overlay(id, float(step.get("disappear", step.get("disappear_sec", 0.0))))
 		return
+	var text: String = game.line_text(str(step.get("text", step.get("label", ""))))
+	if text.strip_edges().is_empty():
+		return
+	if id.is_empty():
+		id = "ov_" + str(Time.get_ticks_usec())
 	_remove_overlay(id, 0.0)
-	var text: String = game.line_text(str(step.get("text", "")))
-	if text.is_empty():
-		return
-	var label := Label.new()
-	label.text = text
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.size = Vector2(300, 65)
-	label.z_index = 11
-	var font_size := clampi(int(step.get("size", 16)), 8, 50)
-	label.add_theme_font_size_override("font_size", font_size)
-	var rgb := str(step.get("color", "255,255,255")).split(",")
-	if rgb.size() == 3:
-		label.add_theme_color_override("font_color", Color8(int(rgb[0]), int(rgb[1]), int(rgb[2])))
-	label.add_theme_constant_override("outline_size", 3)
-	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	var anchor := str(step.get("anchor", "center"))
-	var target := Vector2(10.0 + float(step.get("margin_x", 0)), 86.0 + float(step.get("margin_y", 0)))
-	match anchor:
-		"top", "top_left", "top_right":
-			target.y = float(step.get("margin_y", 0)) - 15.0
-		"bottom", "bottom_left", "bottom_right":
-			target.y = 171.0 - float(step.get("margin_y", 0))
-	if anchor.ends_with("right"):
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		target.x = 10.0 - float(step.get("margin_x", 0))
-	elif anchor.ends_with("left"):
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	label.position = target
-	add_child(label)
-	var appear := maxf(0.0, float(step.get("appear", 0.2)))
+	var node := OverlayText.new()
+	node.setup(text, step, game.data, overlay_fonts, size)
+	var rest := node.position
+	var scroll := str(step.get("mode", "fade")).to_lower() == "scroll"
+	var offset := node.scroll_offset(str(step.get("scroll_enter", step.get("from", "left"))), size) if scroll else Vector2.ZERO
+	var appear := maxf(0.0, float(step.get("appear", step.get("appear_sec", 0.5))))
 	var delay := maxf(0.0, float(step.get("delay", 0.0)))
+	node.position = rest + offset
+	node.modulate.a = 1.0 if scroll or (appear == 0.0 and delay == 0.0) else 0.0
+	add_child(node)
 	var anim := create_tween()
-	overlays[id] = {"node": label, "tween": anim, "persist": step.get("persist", false)}
-	label.modulate.a = 0.0
+	overlays[id] = {"node": node, "tween": anim, "persist": step.get("persist", false),
+		"offset": offset, "rest": rest}
 	if delay > 0.0:
 		anim.tween_interval(delay)
-	if str(step.get("mode", "")) == "scroll":
-		label.position.x += -320.0 if step.get("scroll_enter", "left") == "left" else 320.0
-		anim.tween_property(label, "position", target, appear)
-		anim.parallel().tween_property(label, "modulate:a", 1.0, appear)
+	if scroll:
+		anim.tween_property(node, "position", rest, appear)
 	else:
-		anim.tween_property(label, "modulate:a", 1.0, appear)
-	if not bool(step.get("hold_forever", false)):
-		anim.tween_interval(maxf(0.0, float(step.get("hold", 2.0))))
-		anim.tween_property(label, "modulate:a", 0.0, maxf(0.0, float(step.get("disappear", 0.25))))
-		anim.tween_callback(func() -> void:
-			if overlays.has(id) and overlays[id]["node"] == label:
-				overlays.erase(id)
-			label.queue_free()
-		)
+		anim.tween_property(node, "modulate:a", 1.0, appear)
+	if not (bool(step.get("hold_forever", false)) or bool(step.get("infinite_hold", false))):
+		anim.tween_interval(maxf(0.0, float(step.get("hold", step.get("hold_sec", 2.0)))))
+		var disappear := maxf(0.0, float(step.get("disappear", step.get("disappear_sec", 0.5))))
+		_tween_overlay_exit(anim, id, node, rest, offset, disappear)
 
 func clear_overlays() -> void:
 	for id in overlays.keys():
