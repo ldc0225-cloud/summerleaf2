@@ -22,6 +22,7 @@ var toast_timer: Timer
 var touch: Node2D
 var touch_enabled := false
 var ready_for_input := false
+var lotus_exit: Button
 var bullfrog_exit: Button
 var bullfrog_caption: Label
 var fishing_exit: Button
@@ -80,6 +81,12 @@ func setup(target: Node, font: Font) -> void:
 	_setup_options()
 	_setup_touch()
 	_setup_fishing()
+	lotus_exit = _button("징검다리 그만두기")
+	lotus_exit.position = Vector2(8, 8)
+	lotus_exit.z_index = 17
+	lotus_exit.pressed.connect(func() -> void: game.cancel_lotus())
+	add_child(lotus_exit)
+	lotus_exit.hide()
 	_setup_bullfrog()
 	ready_for_input = true
 

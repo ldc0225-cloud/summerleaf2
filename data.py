@@ -2119,64 +2119,8 @@ with open(os.path.join(os.path.dirname(__file__), "bullfrog_defaults.json"), enc
 #       착지 직후 ST_QUIT 동안에도 연꽃잎은 계속 그림 (idle 장식과 빈 프레임이 안 생기게)
 #       타일 위에서는 A·B 양쪽 모두 나갈 수 있음 (순간이동 없음)
 # ---------------------------------------------------------------------------
-LOTUS_CROSS_DEFAULTS = {
-    # 기본 맵 (맵 전환 없이 그 자리에서 플레이)
-    "default_map_id": "bg_pond02",
-    # --- 그리드 (황소개구리 BULLFROG_DEFAULTS 와 같은 키) ---
-    # tile_size: 한 칸 크기(px)
-    "tile_size": 32,
-    # grid_origin_x/y: 좌상단 타일의 왼쪽·위 모서리 (중심이 아님)
-    "grid_origin_x": 590.5,
-    "grid_origin_y": 46.5,
-    # grid_cols / grid_rows: 가로·세로 칸 수. 전부 연꽃잎
-    "grid_cols": 5,
-    "grid_rows": 1,
-    # 진입 시 시작 칸 (col, row). A=왼쪽, B=오른쪽
-    "start_a": [0, 0],
-    "start_b": [4, 0],
-    # 이 열에서 그리드 밖으로 점프하면 해당 강가로 퇴장
-    # exit_a_col: 더 왼쪽(←) → exit_pos_a / exit_b_col: 더 오른쪽(→) → exit_pos_b
-    "exit_a_col": 0,
-    "exit_b_col": 4,
-    # 퇴장 착지 좌표 (이벤트박스 밖·걸어갈 수 있는 길)
-    "exit_pos_a": [516.0, 78.0],
-    "exit_pos_b": [824.0, 140.0],
-    # 끝 열에서 exit_pos 를 직접 터치할 때 인정 반경 = tile_size * 이 값
-    "exit_click_radius_ratio": 1.25,
-    # --- 연꽃잎 ---
-    # 타일마다 lotusleaf1~3 고정 순환 (col+row*cols). 필드 장식과 활동 중 동일
-    "lotus_leaf_sets": ["lotusleaf1", "lotusleaf2", "lotusleaf3"],
-    # pond02 는 tilt/shear 없음 → 1.0(세움). 황소개구리 아레나는 0.0(눕힘)
-    "lotus_sprite_tilt": 1.0,
-    # hit 애니 길이(초). 0이면 프레임수/anim_fps 자동
-    "leaf_hit_sec": 0.0,
-    "anim_fps": 10.0,
-    # --- 점프 (황소개구리와 같은 값) ---
-    "player_jump_sec": 0.4,
-    "player_jump_height": 25.0,
-    # 점프 중 물방울 피격: 출발 칸으로 남는 시간 비율 (1.0=착지 전까지, 0.5=전반부만)
-    "jump_hit_origin_frac": 0.5,
-    "player_land_cooldown_sec": 0.05,
-    "player_land_bob_y": [3, 1, 0, 0, -3, -1],
-    # 이벤트박스→시작타일 거리가 이 값(px) 이하면 점프 없이 스냅 (이미 칸 위)
-    "enter_snap_px": 6.0,
-    # follow NPC: 이벤트박스 진입 시 fadeout → exit_pos 착지 후 플레이어 근처 fadein (초). 0이면 즉시
-    # 미니게임(activities/*) 시작 시에도 activities.follow_suppress 가 동행 숨김·follow 틱 중지.
-    "follow_fade_sec": 0.5,
-    # --- 튜토리얼 물방울 (황소개구리 축약, BULLFROG_DEFAULTS 의 drop/falldown 에셋 재사용) ---
-    # drops_enabled: true 면 ST_PLAY 중 그림자→낙하 반복 (목숨·점수 없음)
-    "drops_enabled": True,
-    # drop_first_delay_sec: ST_PLAY 진입 후 첫 그림자까지 대기(초)
-    "drop_first_delay_sec": 2.0,
-    # drop_interval_sec: 한 번 낙하·착지 연출이 끝난 뒤 다음 그림자까지 대기(초)
-    "drop_interval_sec": 4.0,
-    # drop_shadow_sec: 그림자만 보이는 예고 시간(초)
-    "drop_shadow_sec": 1.0,
-    # drops_per_wave: 한 번에 떨어질 랜덤 칸 수
-    "drops_per_wave": 1,
-    # drop_exclude_player_tile: true 면 플레이어가 서 있는 칸은 후보에서 제외
-    "drop_exclude_player_tile": False,
-}
+with open(os.path.join(os.path.dirname(__file__), "lotus_cross_defaults.json"), encoding="utf-8") as _lotus_file:
+    LOTUS_CROSS_DEFAULTS = json.load(_lotus_file)
 
 # 시크릿 상자·소환 시 실제로 나올 수 있는 효과 풀
 RACING_MYSTERY_EFFECT_POOL = ("speed", "slow", "swap")

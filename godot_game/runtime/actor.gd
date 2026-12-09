@@ -210,8 +210,13 @@ func update_actor(dt: float) -> void:
 		if forced_time > 0.0 and not forced_anim.is_empty():
 			next = forced_anim
 		select_animation(next)
-		shadow.scale = Vector2.ONE * clampf(1.0 - ground_jump / 100.0, 0.5, 1.0)
-	visual.position.y = -height_offset - ground_jump
+	refresh_height()
 	anim_elapsed += dt
 	if frames.size() > 1:
 		draw_frame(int(anim_elapsed / anim_interval))
+
+
+func refresh_height() -> void:
+	if is_instance_valid(shadow):
+		shadow.scale = Vector2.ONE * clampf(1.0 - ground_jump / 100.0, 0.5, 1.0)
+	visual.position.y = -height_offset - ground_jump

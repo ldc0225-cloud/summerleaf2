@@ -100,6 +100,7 @@ func _present_player() -> void:
 		anim = "falldown"
 	game.player.position = at
 	game.player.ground_jump = height
+	game.player.refresh_height()
 	game.player.z_index = 7 if phase in [P.ASCENT, P.TICKLE, P.RETURN] else 0
 	game.player.select_animation(anim)
 	if not game.player.frames.is_empty():

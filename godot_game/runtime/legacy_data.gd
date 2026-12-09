@@ -8,6 +8,7 @@ var characters: Dictionary
 var events: Dictionary
 var fishing_ponds: Dictionary
 var bullfrog_defaults: Dictionary
+var lotus_cross_defaults: Dictionary
 var manifest: Dictionary
 var music_alias: Dictionary
 var images: Dictionary
@@ -27,6 +28,7 @@ func boot(use_source := false) -> bool:
 	events = json("events.json")
 	fishing_ponds = json("fishing_ponds.json")
 	bullfrog_defaults = json("bullfrog_defaults.json")
+	lotus_cross_defaults = json("lotus_cross_defaults.json")
 	manifest = json("asset_manifest.json") if FileAccess.file_exists(root.path_join("asset_manifest.json")) else {}
 	music_alias = json("music_alias.json") if FileAccess.file_exists(root.path_join("music_alias.json")) else {"cheongyo_08_mr": "김희동 청요 08 달님에게 MR.mp3"}
 	return not maps.is_empty() and not events.is_empty() and not characters.is_empty()

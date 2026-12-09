@@ -8,6 +8,7 @@ const Perf := preload("res://runtime/perf_log.gd")
 const Fishing := preload("res://runtime/fishing.gd")
 const Bullfrog := preload("res://runtime/bullfrog.gd")
 const BullfrogArena := preload("res://runtime/bullfrog_arena.gd")
+const LotusCross := preload("res://runtime/lotus_cross.gd")
 # Authored ZOOM values describe a 640×480 camera; the HUD uses 320×240.
 const HUD_SIZE := Vector2i(320, 240)
 const CAMERA_REFERENCE := Vector2i(640, 480)
@@ -39,6 +40,8 @@ var actor_nodes: Array[Actor] = []
 var actors_by_key: Dictionary = {}
 var player: Actor
 var carried: Actor
+var lotus: LotusCross
+var lotus_options_were_visible := false
 var bullfrog: Bullfrog
 var bullfrog_return: Dictionary = {}
 var fishing: Fishing
@@ -232,6 +235,14 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		_close_fishing()
 	if is_instance_valid(bullfrog):
 		_close_bullfrog()
+	if is_instance_valid(lotus):
+		if lotus.active():
+			lotus.end()
+			_restore_activity_party()
+			ui.lotus_exit.hide()
+		lotus.hide()
+		lotus.queue_free()
+		lotus = null
 	var player_skin := str(save_data.get("player_char", "summer_k"))
 	if is_instance_valid(player):
 		player_skin = player.actor_id
@@ -265,6 +276,14 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	camera_pos = pos
 	_restore_props(id)
 	_restore_followers(startup_phase == 2)
+	if spec.get("lotus_cross") is Dictionary:
+		var bridge := LotusCross.new()
+		if bridge.setup(data, spec["lotus_cross"]):
+			bridge.z_index = -1
+			world.add_child(bridge)
+			lotus = bridge
+		else:
+			bridge.free()
 	var field: Dictionary = spec.get("field", {})
 	shear_goal = 24.0 if field.get("shear_on", false) else 0.0
 	tilt_goal = 0.76 if field.get("tilt_on", false) else 1.0
@@ -708,6 +727,11 @@ func _auto_event() -> void:
 # ----------------------------------------------------- Authored field activities
 func development_command(step: Dictionary) -> bool:
 	match str(step.get("cmd", "")):
+		"start_lotus_cross":
+			return _start_lotus(step)
+		"stop_lotus_cross":
+			cancel_lotus()
+			return true
 		"start_bullfrog":
 			return _start_bullfrog(step)
 		"return_from_bullfrog":
@@ -724,7 +748,7 @@ func development_command(step: Dictionary) -> bool:
 	return false
 
 func field_activity_active() -> bool:
-	return is_instance_valid(fishing) or is_instance_valid(bullfrog)
+	return is_instance_valid(fishing) or is_instance_valid(bullfrog) or _lotus_active()
 
 func _suspend_activity_field() -> void:
 	options_button.hide()
@@ -743,6 +767,59 @@ func _restore_activity_party() -> void:
 		if is_instance_valid(actor):
 			actor.visible = hidden_party[actor]
 	hidden_party.clear()
+
+func _lotus_active() -> bool:
+	return is_instance_valid(lotus) and lotus.active()
+
+func _start_lotus(step: Dictionary) -> bool:
+	if not is_instance_valid(lotus) or field_activity_active():
+		return false
+	lotus_options_were_visible = options_button.visible
+	_suspend_activity_field()
+	camera_target = "player"
+	camera_damping = 0.2
+	lotus.begin(player, str(step.get("from_side", "")))
+	ui.lotus_exit.show()
+	return true
+
+func cancel_lotus() -> void:
+	if _lotus_active() and not vm.active():
+		lotus.cancel()
+		_finish_lotus(true)
+
+func _finish_lotus(instant: bool) -> void:
+	lotus.end()
+	player.previous = player.position
+	player.trail.clear()
+	_restore_activity_party()
+	for actor: Actor in actor_nodes:
+		actor.trail.clear()
+	_restore_followers(true)
+	var fade := 0.0 if instant else lotus.time("follow_fade_sec")
+	if fade > 0.0:
+		for actor: Actor in actor_nodes:
+			if is_instance_valid(actor.following) and actor.visible:
+				var target := actor.modulate.a
+				actor.modulate.a = 0.0
+				actor.create_tween().tween_property(actor, "modulate:a", target, fade)
+	ui.lotus_exit.hide()
+	options_button.visible = lotus_options_were_visible
+	camera_damping = 0.25
+	if not smoke_mode and not preview_mode:
+		write_save()
+
+func _lotus_input(event: InputEvent) -> void:
+	if vm.active():
+		return
+	if event.is_action_pressed("menu", false):
+		cancel_lotus()
+		return
+	for entry: Array in [["go_left", Vector2i.LEFT], ["go_right", Vector2i.RIGHT], ["go_up", Vector2i.UP], ["go_down", Vector2i.DOWN]]:
+		if event.is_action_pressed(entry[0], false):
+			lotus.step_to(lotus.tile + entry[1])
+			return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		lotus.pointer(screen_to_world(event.position))
 
 func _start_bullfrog(step: Dictionary) -> bool:
 	if field_activity_active():
@@ -906,6 +983,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _lotus_active():
+		_lotus_input(event)
+		get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(bullfrog):
 		_bullfrog_input(event)
 		get_viewport().set_input_as_handled()
@@ -941,8 +1022,12 @@ func _physics_process(dt: float) -> void:
 			_field_move(dt)
 		vm.update(dt)
 		for actor: Actor in actor_nodes:
-			if not hidden_party.has(actor) and (actor != player or not is_instance_valid(bullfrog)):
+			if not hidden_party.has(actor) and (actor != player or (not is_instance_valid(bullfrog) and not _lotus_active())):
 				actor.update_actor(dt)
+		if is_instance_valid(lotus):
+			lotus.tick(dt)
+			if lotus.state == LotusCross.State.FINISHED and not vm.active():
+				_finish_lotus(false)
 		if is_instance_valid(bullfrog) and not vm.active():
 			bullfrog.tick(dt)
 			ui.set_bullfrog(true, bullfrog.caption())
