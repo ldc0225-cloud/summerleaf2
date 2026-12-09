@@ -4,6 +4,8 @@ const FieldArt := preload("res://runtime/field_art.gd")
 const Pace := preload("res://runtime/field_pace.gd")
 var visual := Sprite2D.new()
 var shadow: Sprite2D
+var hide_feet_shadow := false
+var activity_hides_feet_shadow := false
 var data: RefCounted
 var actor_id := ""
 var instance_key := ""
@@ -95,6 +97,7 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 	right = str(entry.get("dir", "left")).to_lower() == "right"
 	z_index = clampi(int(entry.get("layer", 0)), -100, 100)
 	sprite_upright = FieldArt.sprite_tilt(entry)
+	hide_feet_shadow = FieldArt.on(entry.get("hide_feet_shadow", false))
 	sprite_wall = prop and FieldArt.is_wall(entry)
 	sprite_wall_angle = FieldArt.wall_angle(entry)
 	sprite_hide_player = prop and FieldArt.on(entry.get("can_hide_player", false))
@@ -104,6 +107,7 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 		shadow.texture = shade
 		shadow.modulate = Color(0, 0, 0, 0.52)
 		add_child(shadow)
+		_refresh_feet_shadow()
 	add_child(visual)
 	set_sort_mode(entry.get("ysort", "ground"))
 	update_art_visibility(null, false)
@@ -163,14 +167,28 @@ func _tick_entity_tint(dt: float) -> void:
 	var factor := (sin(TAU * fx_phase / fx_cycle) + 1.0) * 0.5 if fx_pulse else 1.0
 	tint_material.set_shader_parameter("strength", fx_peak * factor)
 
+func set_feet_shadow_hidden(hidden: bool) -> void:
+	hide_feet_shadow = hidden
+	_refresh_feet_shadow()
+
+func set_activity_shadow_hidden(hidden: bool) -> void:
+	activity_hides_feet_shadow = hidden
+	_refresh_feet_shadow()
+
+func _refresh_feet_shadow() -> void:
+	if is_instance_valid(shadow):
+		shadow.visible = not (is_prop or hide_feet_shadow or activity_hides_feet_shadow)
+
+func set_sprite_tilt(upright: float) -> void:
+	sprite_upright = clampf(upright, 0.0, 1.0)
+	_update_sprite_basis()
+
 func retarget(id: String, definition: Dictionary, prop: bool, shade: Texture2D) -> void:
 	if authored.get("_port_persist", false):
 		definition["_port_persist"] = true
 	authored = definition
 	is_prop = prop
 	if prop:
-		if is_instance_valid(shadow):
-			shadow.hide()
 		actor_id = id
 		frames = data.object_frames(definition)
 		anim_interval = Pace.object_anim_seconds(definition)
@@ -187,8 +205,8 @@ func retarget(id: String, definition: Dictionary, prop: bool, shade: Texture2D) 
 			parent.move_child(shadow, 0)
 			if is_instance_valid(sort_pivot):
 				shadow.position = -sort_pivot.position
-		shadow.show()
 		change_skin(id)
+	_refresh_feet_shadow()
 
 func set_dir(direction: String) -> void:
 	if direction == "right" or direction == "left":

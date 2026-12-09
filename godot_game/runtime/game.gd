@@ -593,6 +593,7 @@ func place(step: Dictionary) -> float:
 		if step.has("height"):
 			actor.height_offset = float(step["height"])
 			actor.refresh_height()
+		_apply_actor_art(actor, step)
 		if step.has("ysort"):
 			actor.set_sort_mode(step["ysort"])
 		if step.has("layer"):
@@ -603,6 +604,12 @@ func place(step: Dictionary) -> float:
 	_restore_followers(false)
 	return fade_time if used_fade else 0.0
 
+func _apply_actor_art(actor: Actor, step: Dictionary) -> void:
+	if step.has("hide_feet_shadow"):
+		actor.set_feet_shadow_hidden(FieldArt.on(step["hide_feet_shadow"]))
+	if step.has("sprite_tilt") and step["sprite_tilt"] != null:
+		actor.set_sprite_tilt(FieldArt.sprite_tilt(step))
+
 func _track_prop(actor: Actor, removed: bool) -> void:
 	var maps_saved: Dictionary = save_data.get("placed_by_map", {})
 	if not maps_saved.has(map_id):
@@ -611,7 +618,8 @@ func _track_prop(actor: Actor, removed: bool) -> void:
 	scene_save[actor.instance_key] = {"id": actor.actor_id, "pos": [actor.position.x, actor.position.y],
 		"prop": actor.is_prop, "removed": removed, "layer": actor.z_index,
 		"height": actor.height_offset, "zoom": actor.base_zoom, "dir": "right" if actor.right else "left",
-		"ysort": "visual" if actor.y_sort_enabled else "ground", "entity_fx": actor.persisted_fx.duplicate(), "renamed_key": actor.authored.get("_renamed_key", "")}
+		"ysort": "visual" if actor.y_sort_enabled else "ground",
+		"hide_feet_shadow": actor.hide_feet_shadow, "sprite_tilt": actor.sprite_upright, "entity_fx": actor.persisted_fx.duplicate(), "renamed_key": actor.authored.get("_renamed_key", "")}
 	save_data["placed_by_map"] = maps_saved
 
 func _restore_props(id: String) -> void:
@@ -641,6 +649,7 @@ func _restore_props(id: String) -> void:
 		actor.position = restored_pos
 		actor.previous = restored_pos
 		actor.height_offset = float(entry.get("height", 0))
+		_apply_actor_art(actor, entry)
 		if entry.has("ysort"):
 			actor.set_sort_mode(entry["ysort"])
 		actor.set_base_zoom(float(entry.get("zoom", actor.base_zoom)))
@@ -755,6 +764,7 @@ func tune(step: Dictionary) -> void:
 		if step.has("height"):
 			actor.height_offset = float(step["height"])
 			actor.refresh_height()
+		_apply_actor_art(actor, step)
 		if step.has("ysort"):
 			actor.set_sort_mode(step["ysort"])
 		if step.has("layer"):

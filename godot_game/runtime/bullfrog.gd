@@ -18,8 +18,7 @@ var counter_splash_art: Array[Texture2D]
 var wave_art: Array[Texture2D]
 var splashes: Array[Dictionary] = []
 var splash_screen: ColorRect
-var player_shadow: Sprite2D
-var player_shadow_was_visible := false
+var field_player: Node2D
 var counter_zoom := false
 var tilted := false
 var game
@@ -59,8 +58,8 @@ func setup(host, arena: Arena, params: Dictionary) -> void:
 	visibility_changed.connect(func() -> void:
 		if not visible and is_instance_valid(splash_screen):
 			splash_screen.hide()
-		if not visible and is_instance_valid(player_shadow):
-			player_shadow.visible = player_shadow_was_visible
+		if is_instance_valid(field_player):
+			field_player.set_activity_shadow_hidden(visible)
 	)
 	game.camera_target = ""
 	game.camera_damping = 0.0
@@ -68,12 +67,12 @@ func setup(host, arena: Arena, params: Dictionary) -> void:
 	if arena.config.get("world_zoom_auto", true):
 		game.set_zoom({"val": arena.config["arena_world_zoom"], "duration_sec": 0.0})
 	game.player.hide()
-	if is_instance_valid(game.player.shadow):
-		player_shadow = game.player.shadow
-		player_shadow_was_visible = player_shadow.visible
-		player_shadow.hide()
+	field_player = game.player
+	field_player.set_activity_shadow_hidden(visible)
 
 func _exit_tree() -> void:
+	if is_instance_valid(field_player):
+		field_player.set_activity_shadow_hidden(false)
 	if is_instance_valid(splash_screen):
 		splash_screen.queue_free()
 
