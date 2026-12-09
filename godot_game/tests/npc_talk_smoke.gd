@@ -45,6 +45,33 @@ func hint_for(source: Variant) -> Dictionary:
 			return hint
 	return {}
 
+func body(actor: Variant) -> Vector2:
+	return (actor.visual.get_global_transform() * actor.visual.get_rect().get_center()) * Vector2(game.HUD_SIZE) / Vector2(game.view.size)
+
+func pose_outside(actor: Variant) -> Vector2:
+	var spec: Dictionary = actor.authored["interact"]
+	var anchor: Vector2 = game._interaction_anchor(actor, spec)
+	var radius: float = game._interaction_range(actor, spec)
+	for axis in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN,
+			Vector2(-1, -1).normalized(), Vector2(1, 1).normalized()]:
+		var at: Vector2 = anchor + axis * (radius + 40.0)
+		if not game._walkable(at):
+			continue
+		pose(at)
+		var hud := body(actor)
+		if Rect2(Vector2(10, 10), Vector2(620, 460)).has_point(hud):
+			need(hint_for(actor).is_empty(), "distant fixture cannot show a nearby prompt")
+			return at
+	need(false, "find a visible, walkable start outside the real NPC's range")
+	return game.player.position
+
+func walk_until_talk(max_frames := 240) -> void:
+	for _i in max_frames:
+		tick()
+		if game.vm.active():
+			tick(2)
+			return
+
 func run() -> void:
 	var save := OS.get_environment("JJANG_GODOT_TEST_SAVE")
 	if not save.get_file().begins_with("jjang-smoke-"):
@@ -146,6 +173,103 @@ func run() -> void:
 		confirm()
 		tick()
 		need(not game.vm.active(), "pond talk has no extra branch for outcome %s" % outcome)
+
+	# A distant touch goes through the field input path, the authored walking
+	# mask and movement updates, rather than manually placing the player.
+	frog.roam_mode = ""
+	frog.clear_motion()
+	game.save_data["progress_bullfrog_win"] = 0
+	var initial := pose_outside(frog)
+	click(body(frog))
+	need(game.approach_actor == frog and not game.vm.active() and game.player.position == initial,
+		"one distant body tap queues the approached frog, without opening or teleporting")
+	walk_until_talk()
+	need(game.vm.top_id == "ev_char_frog01_1" and game.vm.prompt == "talk" and "이 길을 따라" in game.ui.copy.text,
+		"walking into range starts the real dialogue without a second tap")
+	need(game.player.position.distance_to(initial) >= 37.0 and game._walkable(game.player.position),
+		"player actually crosses the map along walkable terrain")
+	need(game.approach_actor == null and game.walk_target == null, "dialogue clears the queued action and movement")
+	confirm()
+	tick()
+
+	var live_spec: Dictionary = frog.authored["interact"]
+	var original: Dictionary = live_spec.duplicate(true)
+	live_spec.clear()
+	live_spec.merge({"enabled": true, "range": original["range"],
+		"bindings": [{"event_id": "ev_char_frog01_1", "condition": "progress_bullfrog_win==0"},
+		{"event_id": "ev_char_nachos_a", "condition": "progress_bullfrog_win==1"}]})
+	pose_outside(frog)
+	click(body(frog))
+	need(game.approach_actor == frog, "queues a target before a binding changes")
+	game.save_data["progress_bullfrog_win"] = 1
+	walk_until_talk()
+	need(game.vm.top_id == "ev_char_nachos_a" and game.vm.prompt == "talk", "reselects the currently eligible binding at arrival")
+	confirm()
+	tick()
+
+	game.save_data["progress_bullfrog_win"] = 0
+	pose_outside(frog)
+	click(body(frog))
+	game.save_data["progress_bullfrog_win"] = 2
+	walk_until_talk()
+	need(not game.vm.active() and game.approach_actor == null, "a condition that becomes false cannot fire")
+	live_spec.clear()
+	live_spec.merge(original)
+
+	initial = pose_outside(frog)
+	click(body(frog))
+	tick(5)
+	click(game._world_to_hud(initial))
+	walk_until_talk()
+	need(not game.vm.active() and game.approach_actor == null, "a second ground tap cancels the old target")
+
+	pose_outside(frog)
+	click(body(frog))
+	frog.visible = false
+	tick()
+	need(not game.vm.active() and game.approach_actor == null and game.walk_target == null,
+		"a hidden target cancels both the action and its route")
+	frog.visible = true
+
+	pose_outside(frog)
+	click(body(frog))
+	Input.action_press("go_right")
+	tick()
+	Input.action_release("go_right")
+	need(game.approach_actor == null and game.walk_target == null, "directional input clears the original target")
+
+	pose_outside(frog)
+	var old_mask: Image = game.walk_mask
+	game.walk_mask = Image.create(old_mask.get_width(), old_mask.get_height(), false, Image.FORMAT_RGB8)
+	game.walk_mask.fill(Color.BLACK)
+	click(body(frog))
+	need(game.approach_actor == null and not game.vm.active(), "an entirely blocked mask cannot start an approach")
+	game.walk_mask = old_mask
+
+	# No change to the one-touch input path when the world projection changes.
+	game.tilt = 0.64
+	game.tilt_goal = 0.64
+	game.shear = 17.0
+	game.shear_goal = 17.0
+	pose_outside(frog)
+	click(body(frog))
+	need(game.approach_actor == frog, "projected sprite hit uses its actual tilted and sheared position")
+	walk_until_talk()
+	need(game.vm.top_id == "ev_char_frog01_1", "distant tilted sprite opens the same authored dialogue")
+	confirm()
+	tick()
+
+	game.tilt = 1.0
+	game.tilt_goal = 1.0
+	game.shear = 0.0
+	game.shear_goal = 0.0
+	pose_outside(frog)
+	click(body(frog))
+	need(game.approach_actor == frog, "queues the actor on the original map")
+	need(game.load_map("bg_jjangpu", Vector2(880, 2270)), "switches map during approach")
+	tick()
+	need(game.approach_actor == null and game.walk_target == null and not game.vm.active(),
+		"map changes never fire the old target")
 
 	print("NPC_TALK_SMOKE checks=", count, " failures=", failures)
 	game.queue_free()

@@ -86,6 +86,9 @@ var map_id := ""
 var blockers: Array[Actor] = []
 var blocked_zones: Array[Dictionary] = []
 var interaction_speaker: Actor
+var approach_actor: Actor
+var approach_anchor := Vector2.ZERO
+var approach_refreshes := 0
 var prior_zones: Dictionary = {}
 var save_data: Dictionary = {}
 var session: Dictionary = {}
@@ -433,6 +436,8 @@ func _update_zoom_detail() -> void:
 			actor.set_detail_alpha(opacity)
 
 func _remove_actor(actor: Actor) -> void:
+	if approach_actor == actor:
+		_clear_walk_route()
 	if interaction_speaker == actor:
 		interaction_speaker = null
 	if carried == actor:
@@ -925,7 +930,10 @@ func _walk_delta(delta: Vector2) -> void:
 	var y := player.position + Vector2(0, delta.y)
 	if delta.y != 0.0 and _walkable(y): player.position.y = y.y
 
-func _clear_walk_route() -> void:
+func _clear_walk_route(keep_approach := false) -> void:
+	if not keep_approach:
+		approach_actor = null
+		approach_refreshes = 0
 	walk_target = null
 	walk_route = null
 	walk_points.clear()
@@ -959,7 +967,7 @@ func _follow_walk_route(dt: float) -> void:
 		walk_grid = walk_route.step_size
 		walk_route = null
 	if walk_index >= walk_points.size():
-		_clear_walk_route()
+		_clear_walk_route(true)
 		return
 	var remaining_time := dt
 	while remaining_time > 0.000001 and walk_index < walk_points.size():
@@ -988,7 +996,7 @@ func _follow_walk_route(dt: float) -> void:
 		if player.position.distance_to(waypoint) < 0.05:
 			walk_index += 1
 	if walk_index >= walk_points.size():
-		_clear_walk_route()
+		_clear_walk_route(true)
 
 func _field_move(dt: float) -> void:
 	var axis := Input.get_vector("go_left", "go_right", "go_up", "go_down")
@@ -1072,55 +1080,131 @@ func _trigger_in_range(confirm: bool, pointer: Variant = null) -> bool:
 			return true
 	return false
 
+func _interaction_spec(actor: Actor) -> Dictionary:
+	if not is_instance_valid(actor) or actor == player or actor == carried or hidden_party.has(actor):
+		return {}
+	var spec: Variant = actor.authored.get("interact")
+	if not spec is Dictionary or not on(spec.get("enabled", false)):
+		return {}
+	if not actor.is_visible_in_tree() or not actor.visual.visible or actor.modulate.a <= 0.0 or actor.visual.self_modulate.a <= 0.0:
+		return {}
+	return spec
+
+func _interaction_anchor(actor: Actor, spec: Dictionary) -> Vector2:
+	var offset := Legacy.vec(spec.get("offset"), Vector2(float(spec.get("offset_x", 0.0)), float(spec.get("offset_y", 0.0))))
+	return actor.position + offset
+
+func _interaction_range(actor: Actor, spec: Dictionary) -> float:
+	return float(spec.get("range", 16 if actor.is_prop else 48))
+
+func _interaction_event(spec: Dictionary) -> String:
+	var bindings: Array = spec.get("bindings", []) if spec.get("bindings", []) is Array else []
+	if bindings.is_empty() and spec.has("event_id"):
+		var condition: Variant = spec.get("condition", "")
+		if str(condition).strip_edges().is_empty():
+			condition = spec.get("when", "")
+		bindings = [{"event_id": spec["event_id"], "condition": condition, "priority": spec.get("priority", 100)}]
+	var selected := ""
+	var priority := INF
+	for binding in bindings:
+		if not binding is Dictionary:
+			continue
+		var id := str(binding.get("event_id", "")).strip_edges()
+		var rank := float(binding.get("priority", 100))
+		if not selected.is_empty() and (rank > priority or (rank == priority and id >= selected)):
+			continue
+		if _valid_event(id) and vm.test_condition(binding.get("condition", "")):
+			selected = id
+			priority = rank
+	return selected
+
 func _actor_interactions(icon_only := false) -> Array[Dictionary]:
 	var choices: Array[Dictionary] = []
 	for actor: Actor in actor_nodes:
-		if actor == player or actor == carried or not actor.visible or actor.modulate.a <= 0.0 or actor.visual.self_modulate.a <= 0.0:
+		var spec := _interaction_spec(actor)
+		if spec.is_empty() or (icon_only and not on(spec.get("prompt_enabled", true))):
 			continue
-		var interact: Variant = actor.authored.get("interact", {})
-		if not interact is Dictionary or not on(interact.get("enabled", false)) or (icon_only and not on(interact.get("prompt_enabled", true))):
+		var distance := player.position.distance_to(_interaction_anchor(actor, spec))
+		if distance > _interaction_range(actor, spec):
 			continue
-		var offset := Legacy.vec(interact.get("offset"), Vector2(float(interact.get("offset_x", 0.0)), float(interact.get("offset_y", 0.0))))
-		var distance := player.position.distance_to(actor.position + offset)
-		if distance > float(interact.get("range", 16 if actor.is_prop else 48)):
-			continue
-		var bindings: Array = interact.get("bindings", []) if interact.get("bindings", []) is Array else []
-		if bindings.is_empty() and interact.has("event_id"):
-			var condition: Variant = interact.get("condition", "")
-			if str(condition).strip_edges().is_empty():
-				condition = interact.get("when", "")
-			bindings = [{"event_id": interact["event_id"], "condition": condition, "priority": interact.get("priority", 100)}]
-		var selected := ""
-		var priority := INF
-		for binding in bindings:
-			if not binding is Dictionary:
-				continue
-			var id := str(binding.get("event_id", "")).strip_edges()
-			var rank := float(binding.get("priority", 100))
-			if not selected.is_empty() and (rank > priority or (rank == priority and id >= selected)):
-				continue
-			if _valid_event(id) and vm.test_condition(binding.get("condition", "")):
-				selected = id
-				priority = rank
-		if not selected.is_empty():
-			var anchor := actor.position + Vector2(float(interact.get("prompt_offset_x", 0.0)), float(interact.get("prompt_offset_y", -28.0)))
-			choices.append({"event": selected, "distance": distance,
-				"actor": actor, "anchor": anchor, "set": str(interact.get("prompt_set", "pushbutton01"))})
+		var id := _interaction_event(spec)
+		if not id.is_empty():
+			var anchor := actor.position + Vector2(float(spec.get("prompt_offset_x", 0.0)), float(spec.get("prompt_offset_y", -28.0)))
+			choices.append({"event": id, "distance": distance, "actor": actor,
+				"anchor": anchor, "set": str(spec.get("prompt_set", "pushbutton01"))})
 	choices.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["distance"] < b["distance"])
 	return choices
+
+func _actor_body_hit(actor: Actor, at: Vector2) -> bool:
+	var sprite := actor.visual
+	if sprite.texture == null:
+		return false
+	# Hit the drawn image, not the unprojected feet rectangle (tilt/shear/height).
+	var viewport_point := at * Vector2(view.size) / Vector2(HUD_SIZE)
+	var local := sprite.get_global_transform().affine_inverse() * viewport_point
+	return sprite.get_rect().grow(4.0).has_point(local)
 
 func _interact_actor(pointer: Variant = null) -> bool:
 	for option in _actor_interactions():
 		var actor: Actor = option["actor"]
-		if pointer is Vector2:
-			var tex := actor.visual.texture
-			var dim := (tex.get_size() if tex != null else Vector2(20, 24)) * actor.base_zoom
-			var foot := actor.position - Vector2(0.0, actor.height_offset)
-			if not Rect2(foot - Vector2(dim.x * 0.5, dim.y), dim).grow(4.0).has_point(pointer):
-				continue
+		if pointer is Vector2 and not _actor_body_hit(actor, pointer):
+			continue
 		if _start_field_interaction(option["event"], actor):
 			return true
 	return false
+
+func _plan_npc_approach(actor: Actor, spec: Dictionary, retry := false) -> bool:
+	var anchor := _interaction_anchor(actor, spec)
+	var radius := _interaction_range(actor, spec)
+	if radius <= 0.0:
+		return false
+	# Prefer stopping on the player's side of the NPC. If that is outside the
+	# mask or blocked, search inside the interaction circle, not the sprite.
+	var valid := func(p: Vector2) -> bool: return p.distance_to(anchor) < radius and _walkable(p)
+	var near := anchor + (player.position - anchor).normalized() * radius * 0.75
+	var goal: Variant = near if valid.call(near) else FieldRoute.snap(anchor, valid)
+	if not goal is Vector2:
+		return false
+	_set_walk_target(goal, retry)
+	if walk_target == null:
+		return false
+	approach_actor = actor
+	approach_anchor = anchor
+	return true
+
+func _tap_npc_body(at: Vector2, point: Vector2) -> bool:
+	var selected: Actor
+	var closest := INF
+	for actor: Actor in actor_nodes:
+		if actor.is_prop or _interaction_spec(actor).is_empty() or not _actor_body_hit(actor, at):
+			continue
+		var distance := actor.position.distance_squared_to(point)
+		if distance < closest:
+			selected = actor
+			closest = distance
+	return is_instance_valid(selected) and _plan_npc_approach(selected, _interaction_spec(selected))
+
+func _tick_npc_approach() -> void:
+	if not is_instance_valid(approach_actor):
+		return
+	var actor := approach_actor
+	var spec := _interaction_spec(actor)
+	if spec.is_empty():
+		_clear_walk_route()
+		return
+	var anchor := _interaction_anchor(actor, spec)
+	if player.position.distance_to(anchor) <= _interaction_range(actor, spec):
+		var id := _interaction_event(spec)
+		if not id.is_empty() and _start_field_interaction(id, actor):
+			return
+		_clear_walk_route()
+	elif walk_target == null:
+		# A moving NPC may have left the range of the original destination.
+		if approach_refreshes < 2 and anchor.distance_squared_to(approach_anchor) > 9.0:
+			approach_refreshes += 1
+			if _plan_npc_approach(actor, spec, true):
+				return
+		_clear_walk_route()
 
 func _world_to_hud(at: Vector2) -> Vector2:
 	return (world.transform * at) * Vector2(HUD_SIZE) / Vector2(view.size)
@@ -1148,6 +1232,7 @@ func _sync_field_hints() -> void:
 func tap_field(at: Vector2) -> void:
 	if paused or vm.active() or startup_phase != 2 or field_activity_active():
 		return
+	_clear_walk_route()
 	var point := screen_to_world(at)
 	if _trigger_in_range(true, point):
 		return
@@ -1161,8 +1246,10 @@ func tap_field(at: Vector2) -> void:
 				if Rect2(candidate["at"] - Vector2(13, 13), Vector2(26, 26)).has_point(at):
 					if _start_field_interaction(candidate["event"], candidate.get("actor")):
 						return
-			break
-	if not _interact_actor(point):
+			# A stale icon is not a fresh tap on an NPC body.
+			_set_walk_target(point)
+			return
+	if not _interact_actor(at) and not _tap_npc_body(at, point):
 		_set_walk_target(point)
 
 func _auto_event() -> void:
@@ -1191,6 +1278,7 @@ func _auto_event() -> void:
 				rank = score
 				selected = id
 	if not selected.is_empty() and vm.start(selected):
+		_clear_walk_route()
 		auto_seen["%s:%s" % [map_id, selected]] = true
 
 # ----------------------------------------------------- Authored field activities
@@ -1783,6 +1871,8 @@ func _physics_process(dt: float) -> void:
 			carried.height_offset = 10.0 + player.ground_jump
 		if not vm.active() and startup_phase == 2 and not field_activity_active():
 			_trigger_in_range(false)
+			if not vm.active():
+				_tick_npc_approach()
 			auto_timer += dt
 			if auto_timer >= 0.2 and not vm.active():
 				auto_timer = 0.0
