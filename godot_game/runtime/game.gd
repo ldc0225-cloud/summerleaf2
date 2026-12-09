@@ -1102,6 +1102,8 @@ func _clear_walk_route(keep_approach := false) -> void:
 func _set_walk_target(at: Vector2, retry := false) -> void:
 	if not retry:
 		_clear_walk_route()
+		if player.scripted_path and not vm.active():
+			player.clear_motion()
 	else:
 		walk_points.clear()
 		walk_index = 0
@@ -1162,6 +1164,8 @@ func _field_move(dt: float) -> void:
 	var axis := Input.get_vector("go_left", "go_right", "go_up", "go_down")
 	if axis.length_squared() > 0.01:
 		_clear_walk_route()
+		if player.scripted_path:
+			player.clear_motion()
 		last_dir = axis.normalized()
 		var distance := Pace.grid_speed(axis) * dt
 		if field_npcs.is_empty() or not _leave_npc_overlap(distance):
@@ -1205,6 +1209,8 @@ func _valid_event(id: String) -> bool:
 
 func _start_field_interaction(id: String, source: Actor = null) -> bool:
 	if vm.start(id):
+		if player.scripted_path:
+			player.clear_motion()
 		if is_instance_valid(source) and not source.is_prop:
 			interaction_speaker = source
 			var spec: Dictionary = source.authored.get("interact", {})

@@ -343,9 +343,18 @@ func motion_scripted(points: PackedVector2Array, speed: float, loop: bool, movin
 		var first := 1 if path[-1].distance_to(points[0]) < 8.0 else 0
 		path.append_array(points.slice(first))
 		return
+	# A new scripted route replaces a held action (such as the bench seat).
+	# Do this before assigning the path: release:stop can clear old motion.
+	clear_forced_animation()
+	cancel_event_hop()
 	motion(points, speed, loop, moving_anim, Pace.COARSE_GRID if walk.is_valid() else 0)
 	scripted_path = true
 	script_walk = walk
+
+func set_instant_move_pose(name: String) -> void:
+	path_anim = name.strip_edges().to_lower()
+	scripted_path = not path_anim.is_empty()
+	select_animation(path_anim if scripted_path else "idle")
 
 func _reset_script_leg() -> void:
 	script_plan = null
@@ -582,7 +591,6 @@ func update_actor(dt: float, advance_motion := true) -> void:
 			var diff := following.position - position
 			if diff.length() > follow_distance:
 				position += diff.normalized() * minf(diff.length() - follow_distance, dt * follow_speed)
-	var moving_anim := path_anim if advance_motion and not path.is_empty() else ""
 	if advance_motion and not path.is_empty():
 		if script_walk.is_valid():
 			_tick_script_walk(dt)
@@ -603,10 +611,12 @@ func update_actor(dt: float, advance_motion := true) -> void:
 			if forced_time <= 0.000001:
 				clear_forced_animation()
 		var next := ("run" if roam_running else "walk") if moved.length_squared() > 0.004 else "idle"
-		if not moving_anim.is_empty():
-			next = moving_anim
 		if ground_jump > 0.0:
 			next = "jump"
+		# An authored move_anim is a pose, not a jump command. The original
+		# retains it after arriving until the next action/route replaces it.
+		if not path_anim.is_empty() and (scripted_path or (advance_motion and not path.is_empty())):
+			next = path_anim
 		if (forced_hold or forced_time > 0.0) and not forced_anim.is_empty():
 			next = forced_anim
 		select_animation(next)

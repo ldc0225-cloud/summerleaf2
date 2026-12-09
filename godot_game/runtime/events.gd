@@ -449,6 +449,9 @@ func _apply_move_facing(actor, step: Dictionary) -> bool:
 func _move_actors(step: Dictionary, wait: bool) -> void:
 	var points: PackedVector2Array = game.waypoints(step.get("pos"))
 	var actors: Array = game.actor_list(step.get("target", "player"))
+	var pose := str(step.get("move_anim", "") if step.get("move_anim") != null else "").strip_edges()
+	if pose.is_empty():
+		pose = str(step.get("path_anim", "") if step.get("path_anim") != null else "").strip_edges()
 	for index in actors.size():
 		var actor = actors[index]
 		if points.is_empty():
@@ -469,7 +472,7 @@ func _move_actors(step: Dictionary, wait: bool) -> void:
 			actor.previous = actor.position
 			actor.origin = actor.position
 			_apply_move_facing(actor, step)
-			actor.select_animation("idle")
+			actor.set_instant_move_pose(pose)
 			continue
 		_apply_move_facing(actor, step)
 		var settings: Dictionary = game.data.characters.get(actor.actor_id, {})
@@ -480,6 +483,6 @@ func _move_actors(step: Dictionary, wait: bool) -> void:
 		var force: bool = raw == null or str(raw).strip_edges().is_empty() or FieldArt.on(raw)
 		var walk: Callable = game._field_walkable.bind(actor) if mask_nav and not force else Callable()
 		actor.motion_scripted(actor_points, Pace.DIRECT_SPEED * float(step.get("speed", 1.0)),
-			game.on(step.get("loop", false)), str(step.get("move_anim", step.get("path_anim", ""))), walk)
+			game.on(step.get("loop", false)), pose, walk)
 		if wait and not actor.path_loop and not motion_wait.has(actor):
 			motion_wait.append(actor)
