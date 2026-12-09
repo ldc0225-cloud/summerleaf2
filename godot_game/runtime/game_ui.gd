@@ -22,6 +22,11 @@ var toast_timer: Timer
 var touch: Node2D
 var touch_enabled := false
 var ready_for_input := false
+var baseball_exit: Button
+var baseball_caption: Label
+var baseball_scores := Label.new()
+var baseball_bar: ColorRect
+var baseball_parts: Array[ColorRect] = []
 var swing_exit: Button
 var swing_caption: Label
 var lotus_exit: Button
@@ -91,7 +96,73 @@ func setup(target: Node, font: Font) -> void:
 	lotus_exit.hide()
 	_setup_bullfrog()
 	_setup_swing()
+	_setup_baseball()
 	ready_for_input = true
+
+func _setup_baseball() -> void:
+	baseball_exit = _button("야구 그만두기")
+	baseball_exit.position = Vector2(8, 8)
+	baseball_exit.z_index = 17
+	baseball_exit.pressed.connect(func() -> void: game.finish_baseball())
+	add_child(baseball_exit)
+	baseball_caption = Label.new()
+	baseball_caption.position = Vector2(0, 213)
+	baseball_caption.size = Vector2(320, 20)
+	baseball_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	baseball_caption.add_theme_color_override("font_outline_color", Color("#253148"))
+	baseball_caption.add_theme_constant_override("outline_size", 4)
+	baseball_caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	baseball_caption.z_index = 17
+	add_child(baseball_caption)
+	baseball_bar = ColorRect.new()
+	baseball_bar.position = Vector2(55, 192)
+	baseball_bar.size = Vector2(210, 12)
+	baseball_bar.color = Color("#273145")
+	baseball_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	baseball_bar.z_index = 17
+	add_child(baseball_bar)
+	for tint: Color in [Color("#ed665f"), Color("#ed665f"), Color("#53bb61"), Color("#f4c64c"), Color.WHITE]:
+		var band := ColorRect.new()
+		band.color = tint
+		band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		baseball_bar.add_child(band)
+		baseball_parts.append(band)
+	baseball_scores.position = Vector2(8, 57)
+	baseball_scores.size = Vector2(304, 142)
+	baseball_scores.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	baseball_scores.add_theme_color_override("font_outline_color", Color("#253148"))
+	baseball_scores.add_theme_constant_override("outline_size", 5)
+	baseball_scores.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	baseball_scores.z_index = 17
+	add_child(baseball_scores)
+	baseball_scores.hide()
+	set_baseball(false, "", false, 0.5, 0.0, 0.0, 0.0)
+
+func set_baseball(on_screen: bool, caption: String, gauge: bool, marker: float, sweet: float, power: float, trap: float) -> void:
+	if not on_screen:
+		baseball_scores.hide()
+	baseball_exit.visible = on_screen
+	baseball_caption.visible = on_screen
+	if baseball_caption.text != caption:
+		baseball_caption.text = caption
+	baseball_bar.visible = on_screen and gauge
+	if baseball_bar.visible:
+		var starts := [0.5 - sweet - trap, 0.5 + sweet, 0.5 - sweet, 0.5 - power, marker]
+		var widths := [trap, trap, sweet * 2, power * 2, 0.015]
+		for i in baseball_parts.size():
+			baseball_parts[i].position = Vector2(210 * starts[i], -2 if i == 4 else 0)
+			baseball_parts[i].size = Vector2(210 * widths[i], 16 if i == 4 else 12)
+
+func show_baseball_scores(table: Array) -> void:
+	var lines := PackedStringArray(["야구 기록"])
+	for i in mini(5, table.size()):
+		var entry: Dictionary = table[i]
+		var id := str(entry.get("char", ""))
+		var spec: Dictionary = game.data.characters.get(id, {})
+		var name := str(spec.get("display_name", spec.get("name_ko", id)))
+		lines.append("%d. %s  %dm" % [i + 1, name, int(entry.get("score", 0))])
+	baseball_scores.text = "\n".join(lines)
+	baseball_scores.show()
 
 func _setup_swing() -> void:
 	swing_exit = _button("그네 그만두기")

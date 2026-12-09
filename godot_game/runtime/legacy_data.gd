@@ -10,6 +10,7 @@ var fishing_ponds: Dictionary
 var bullfrog_defaults: Dictionary
 var lotus_cross_defaults: Dictionary
 var swing_defaults: Dictionary
+var baseball_defaults: Dictionary
 var manifest: Dictionary
 var music_alias: Dictionary
 var images: Dictionary
@@ -31,6 +32,7 @@ func boot(use_source := false) -> bool:
 	bullfrog_defaults = json("bullfrog_defaults.json")
 	lotus_cross_defaults = json("lotus_cross_defaults.json")
 	swing_defaults = json("swing_defaults.json")
+	baseball_defaults = json("baseball_defaults.json")
 	manifest = json("asset_manifest.json") if FileAccess.file_exists(root.path_join("asset_manifest.json")) else {}
 	music_alias = json("music_alias.json") if FileAccess.file_exists(root.path_join("music_alias.json")) else {"cheongyo_08_mr": "김희동 청요 08 달님에게 MR.mp3"}
 	return not maps.is_empty() and not events.is_empty() and not characters.is_empty()
@@ -91,7 +93,12 @@ func mask(relative: String) -> Image:
 		return images[relative]
 	var path := asset(relative)
 	var img: Image
-	if ResourceLoader.exists(path, "Texture2D"):
+	var raw := root.path_join("masks").path_join(relative + ".maskbytes")
+	if FileAccess.file_exists(raw):
+		var original := Image.new()
+		if original.load_png_from_buffer(FileAccess.get_file_as_bytes(raw)) == OK:
+			img = original
+	elif ResourceLoader.exists(path, "Texture2D"):
 		var tex: Texture2D = load(path)
 		if tex != null:
 			img = tex.get_image()

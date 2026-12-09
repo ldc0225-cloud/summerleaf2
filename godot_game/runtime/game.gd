@@ -5,6 +5,8 @@ const Actor := preload("res://runtime/actor.gd")
 const Events := preload("res://runtime/events.gd")
 const Ui := preload("res://runtime/game_ui.gd")
 const Perf := preload("res://runtime/perf_log.gd")
+const Baseball := preload("res://runtime/baseball.gd")
+const BaseballRules := preload("res://runtime/baseball_rules.gd")
 const Fishing := preload("res://runtime/fishing.gd")
 const Bullfrog := preload("res://runtime/bullfrog.gd")
 const BullfrogArena := preload("res://runtime/bullfrog_arena.gd")
@@ -41,6 +43,8 @@ var actor_nodes: Array[Actor] = []
 var actors_by_key: Dictionary = {}
 var player: Actor
 var carried: Actor
+var baseball: Baseball
+var baseball_options_were_visible := false
 var swing: SwingRide
 var swing_source := ""
 var swing_options_were_visible := false
@@ -247,6 +251,8 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		lotus.hide()
 		lotus.queue_free()
 		lotus = null
+	if is_instance_valid(baseball):
+		_close_baseball()
 	if is_instance_valid(swing):
 		if swing.active():
 			swing.end()
@@ -748,6 +754,12 @@ func _auto_event() -> void:
 # ----------------------------------------------------- Authored field activities
 func development_command(step: Dictionary) -> bool:
 	match str(step.get("cmd", "")):
+		"start_baseball":
+			return _start_baseball(step)
+		"return_from_baseball":
+			camera_target = "player"
+			options_button.show()
+			return true
 		"start_swing_ride":
 			return _start_swing()
 		"start_lotus_cross":
@@ -771,7 +783,7 @@ func development_command(step: Dictionary) -> bool:
 	return false
 
 func field_activity_active() -> bool:
-	return is_instance_valid(fishing) or is_instance_valid(bullfrog) or _lotus_active() or _swing_active()
+	return is_instance_valid(baseball) or is_instance_valid(fishing) or is_instance_valid(bullfrog) or _lotus_active() or _swing_active()
 
 func _suspend_activity_field() -> void:
 	options_button.hide()
@@ -790,6 +802,76 @@ func _restore_activity_party() -> void:
 		if is_instance_valid(actor):
 			actor.visible = hidden_party[actor]
 	hidden_party.clear()
+
+func _start_baseball(step: Dictionary) -> bool:
+	if field_activity_active():
+		return false
+	var rules := BaseballRules.new()
+	var target_map := str(step.get("map", "bg_baseball1"))
+	if not rules.configure(data, target_map, str(save_data.get("baseball_difficulty", "normal"))):
+		return false
+	if target_map != map_id and not load_map(target_map, rules.plate):
+		return false
+	baseball_options_were_visible = options_button.visible
+	_suspend_activity_field()
+	baseball = Baseball.new()
+	baseball.z_index = 2
+	world.add_child(baseball)
+	baseball.setup(self, rules)
+	ui.set_baseball(true, baseball.caption(), false, 0.5, 0.0, 0.0, 0.0)
+	return true
+
+func store_baseball_record() -> void:
+	if not is_instance_valid(baseball):
+		return
+	var rules := baseball.rules
+	var total := BaseballRules.nearest_even(rules.top_three_meters(baseball.carries))
+	var distances: Array[int] = []
+	for d in baseball.carries:
+		if d > 0.0:
+			distances.append(BaseballRules.nearest_even(d / maxf(0.1, rules.num("px_per_meter", 7.2))))
+	var table: Array = save_data.get("baseball_records", [])
+	table.append({"mode": "record_1p", "char": player.actor_id, "score": total, "player": total, "distances": distances, "home_runs": baseball.homers})
+	table.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("score", 0)) > int(b.get("score", 0)))
+	table = table.slice(0, 10)
+	save_data["baseball_records"] = table
+	ui.show_baseball_scores(table)
+	if not preview_mode:
+		var at := Legacy.vec(rules.field.get("exit_pos"), Vector2(853, 2304))
+		save_data["current_map"] = str(rules.field.get("exit_map", "bg_jjangpu"))
+		save_data["player_pos"] = [roundi(at.x), roundi(at.y)]
+		if not _write_save_data(save_data):
+			push_warning("Could not immediately save baseball record.")
+
+func _close_baseball() -> void:
+	baseball.close()
+	baseball = null
+	_restore_activity_party()
+	options_button.visible = baseball_options_were_visible
+	ui.set_baseball(false, "", false, 0.5, 0.0, 0.0, 0.0)
+
+func finish_baseball() -> void:
+	if not is_instance_valid(baseball) or vm.active():
+		return
+	var rules := baseball.rules
+	var at := Legacy.vec(rules.field.get("exit_pos"), Vector2(853, 2304))
+	var next := str(rules.field.get("exit_map", "bg_jjangpu"))
+	_begin_world_zoom(FIELD_ZOOM, 0.0)
+	ui.set_baseball(false, "", false, 0.5, 0.0, 0.0, 0.0)
+	if vm.start("ev_baseball_exit"):
+		if not vm.checkpoint.is_empty():
+			vm.checkpoint["map"] = next
+			vm.checkpoint["position"] = at
+	else:
+		load_map(next, at, "left")
+
+func _baseball_input(event: InputEvent) -> void:
+	if vm.active():
+		return
+	if event.is_action_pressed("menu", false):
+		finish_baseball()
+	elif event.is_action_pressed("confirm", false) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+		baseball.input()
 
 func _swing_active() -> bool:
 	return is_instance_valid(swing) and swing.active()
@@ -1067,6 +1149,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(baseball):
+		_baseball_input(event)
+		get_viewport().set_input_as_handled()
+		return
 	if _swing_active():
 		_swing_input(event)
 		get_viewport().set_input_as_handled()
@@ -1110,8 +1196,13 @@ func _physics_process(dt: float) -> void:
 			_field_move(dt)
 		vm.update(dt)
 		for actor: Actor in actor_nodes:
-			if not hidden_party.has(actor) and (actor != player or (not is_instance_valid(bullfrog) and not _lotus_active() and not _swing_active())):
+			if not hidden_party.has(actor) and (actor != player or (not is_instance_valid(bullfrog) and not _lotus_active() and not _swing_active() and not is_instance_valid(baseball))):
 				actor.update_actor(dt)
+		if is_instance_valid(baseball) and not vm.active():
+			baseball.tick(dt)
+			var b := baseball
+			var gauge := b.state in [Baseball.State.POWER, Baseball.State.CONFIRM]
+			ui.set_baseball(true, b.caption(), gauge, b.marker, b.rules.sweet_width(), b.rules.power_width(), b.rules.trap_width())
 		if is_instance_valid(swing) and (swing.active() or camera_pos.distance_squared_to(swing.anchor) < 520.0 * 520.0):
 			swing.tick(dt)
 			if swing.active() and not vm.active():
@@ -1354,6 +1445,12 @@ func _load_save() -> void:
 func write_save() -> bool:
 	if player == null or startup_phase != 2 or preview_mode or field_activity_active():
 		return false
+	if map_id == "bg_baseball1":
+		var stadium: Dictionary = world_map.get("baseball", {})
+		var bank := Legacy.vec(stadium.get("exit_pos"), Vector2(853, 2304))
+		save_data["current_map"] = str(stadium.get("exit_map", "bg_jjangpu"))
+		save_data["player_pos"] = [roundi(bank.x), roundi(bank.y)]
+		return _write_save_data(save_data)
 	save_data["current_map"] = map_id
 	save_data["player_pos"] = [roundi(player.position.x), roundi(player.position.y)]
 	return _write_save_data(save_data)

@@ -11,7 +11,7 @@ import tempfile
 
 PROJECT = Path(__file__).resolve().parents[1]
 REPO = PROJECT.parent
-DATA_FILES = ("world_data.json", "object_defs.json", "char_defs.json", "events.json", "fishing_ponds.json", "bullfrog_defaults.json", "lotus_cross_defaults.json", "swing_defaults.json")
+DATA_FILES = ("world_data.json", "object_defs.json", "char_defs.json", "events.json", "fishing_ponds.json", "bullfrog_defaults.json", "lotus_cross_defaults.json", "swing_defaults.json", "baseball_defaults.json")
 BASE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".ttf", ".otf", ".wav"}
 STAGE_MARKER = "asset_manifest.json"
 
@@ -33,6 +33,13 @@ def stage(repo: Path, target: Path, music: bool) -> tuple[int, int]:
         incoming.mkdir()
         for name in DATA_FILES:
             shutil.copy2(repo / name, incoming / name)
+        # Masks are data, not color textures. The default Godot importer fills transparent
+        # pixels with neighboring RGB, which changes the original collision/landing codes.
+        maps = json.loads((repo / "world_data.json").read_text(encoding="utf-8-sig"))
+        mask_names = {row.get("mask_img") for row in maps.values() if isinstance(row, dict)}
+        mask_names.update(row["baseball"].get("mask_img") for row in maps.values()
+                          if isinstance(row, dict) and isinstance(row.get("baseball"), dict))
+        raw_masks = {f"images/bg/{name}" for name in mask_names if name}
         extensions = BASE_EXTS | ({".mp3", ".ogg"} if music else set())
         manifest: dict[str, list[str]] = collections.defaultdict(list)
         total = 0
@@ -41,6 +48,12 @@ def stage(repo: Path, target: Path, music: bool) -> tuple[int, int]:
             if not source.is_file() or source.suffix.lower() not in extensions:
                 continue
             relative = source.relative_to(assets)
+            if relative.as_posix() in raw_masks:
+                dest = incoming / "masks" / (relative.as_posix() + ".maskbytes")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, dest)
+                total += source.stat().st_size
+                continue
             dest = incoming / "assets" / relative
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dest)
