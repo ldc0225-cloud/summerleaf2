@@ -1,5 +1,6 @@
 extends Node2D
 const Legacy := preload("res://runtime/legacy_data.gd")
+const FieldArt := preload("res://runtime/field_art.gd")
 enum State { IDLE, APPROACH, MOUNT, RIDE, JUMP, DONE }
 var state := State.IDLE
 var game
@@ -25,6 +26,8 @@ var jump_height := 0.0
 var base_height := 0.0
 var jump_length := 0.0
 var jump_level := 0
+var projection_skew := 0.0
+var projection_tilt := 1.0
 
 func setup(host) -> bool:
 	game = host
@@ -189,18 +192,36 @@ func caption() -> String:
 		return "지금 눌러서 유지!"
 	return "빠르게 눌러 그네 흔들기"
 
+func set_projection(skew: float, tilt: float) -> void:
+	if not is_equal_approx(projection_skew, skew) or not is_equal_approx(projection_tilt, tilt):
+		projection_skew = skew
+		projection_tilt = tilt
+		queue_redraw()
+
+# Like the original renderer, project the ground point first, then lift
+# vertically on screen. At rest both endpoints project from the same ground
+# point, so only real forward/back depth can change their horizontal offset.
+func lifted_point(ground: Vector2, height: float) -> Vector2:
+	return ground + FieldArt.visual_lift(height, projection_tilt, projection_skew)
+
 func _draw() -> void:
 	if cfg.is_empty():
 		return
-	var seat_top := seat - Vector2(0, seat_height)
-	var pole_top := anchor - Vector2(0, val("SWING_A_HEIGHT"))
-	for x: float in [-10.0, 10.0]:
+	var seat_top := lifted_point(seat, seat_height)
+	var pole_top := lifted_point(anchor, val("SWING_A_HEIGHT"))
+	var rope_gap := clampf(float(cfg.get("SWING_ROPE_HALF_GAP_PX", 10.0)), 2.0, 40.0)
+	for x: float in [-rope_gap, rope_gap]:
 		var dx := Vector2(x, 0)
 		draw_line(pole_top + dx, seat_top + dx, Color.RED, 2.0)
 	var pose := 1 if depth_unit >= val("SWING_POSE_THRESH_FORWARD") else 2 if depth_unit <= -val("SWING_POSE_THRESH_BACK") else 0
 	var size := Legacy.vec(cfg["SWING_SPRITE_SIZE"], Vector2(36, 25))
 	if poses[pose] != null:
-		draw_texture_rect(poses[pose], Rect2((seat_top - size * 0.5).round(), size), false)
+		# Keep the rigid seat art upright, pinned to the same endpoint as its ropes.
+		var basis := FieldArt.sprite_basis(projection_tilt, projection_skew, size.x, 1.0, 1.0)
+		basis.origin = seat_top
+		draw_set_transform_matrix(basis)
+		draw_texture_rect(poses[pose], Rect2(-size * 0.5, size), false)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
 	if state == State.RIDE and power >= val("SWING_JUMP_POWER_THRESH") and (absf(depth_ratio) >= val("SWING_JUMP_ARROW_SHOW_PEAK_FRAC") or press_at >= 0.0):
 		var p := anchor + Vector2(val("SWING_JUMP_ARROW_OFFSET_X_PX"), -40)
 		if not arrows.is_empty():

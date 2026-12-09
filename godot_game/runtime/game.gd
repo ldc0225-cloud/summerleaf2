@@ -1928,6 +1928,8 @@ func _project_world() -> void:
 		# Physics and foot Y-sort stay in the original world coordinates.
 		for actor: Actor in actor_nodes:
 			actor.set_projection(last_skew, last_tilt)
+	if is_instance_valid(swing):
+		swing.set_projection(last_skew, last_tilt)
 	var tilted := tilt < 0.99
 	for actor in field_art_watch:
 		if is_instance_valid(actor):

@@ -44,6 +44,78 @@ func enter_ride() -> bool:
 	step(18)
 	return need(game.swing.state == Ride.State.RIDE and game.ui.swing_exit.visible, "original swing zone reaches mounted ride")
 
+func swing_points() -> PackedVector2Array:
+	var ride: Ride = game.swing
+	return PackedVector2Array([
+		game.world.transform * ride.lifted_point(ride.anchor, ride.val("SWING_A_HEIGHT")),
+		game.world.transform * ride.lifted_point(ride.seat, ride.seat_height),
+	])
+
+func check_projection() -> void:
+	var ride: Ride = game.swing
+	var saved_clock := ride.clock
+	ride.clock = ride.val("SWING_DAMP_TAU_SEC") * 20.0
+	ride.update_seat()
+	var flat_points := swing_points()
+	var ground: Vector2 = game.world.transform * ride.anchor
+	var xf: Transform2D = game.world.transform
+	var old_top := xf * (ride.anchor - Vector2(0, ride.val("SWING_A_HEIGHT")))
+	var old_bottom := xf * (ride.seat - Vector2(0, ride.seat_height))
+	need(absf(old_top.x - old_bottom.x) > 6.0, "authored field shear reproduces original slanted Godot ropes")
+	need(is_equal_approx(flat_points[0].x, ground.x) and is_equal_approx(flat_points[1].x, ground.x),
+		"at rest both ropes are upright while the map stays sheared")
+	need(is_equal_approx(flat_points[1].y - flat_points[0].y, 50.0 * xf.x.x), "at rest uses original 50 world-pixel rope drop")
+
+	var original_tilt: float = game.tilt
+	var original_reverse: bool = game.shear_reverse
+	var original_zoom: float = game.zoom
+	game.tilt = 0.4
+	game.shear_reverse = true
+	game.zoom = 1.0
+	game._project_world()
+	var tilted_points := swing_points()
+	xf = game.world.transform
+	need(xf.y.x > 0.0 and is_equal_approx(tilted_points[0].x, tilted_points[1].x),
+		"changing shear direction, compression and zoom refreshes a stationary swing")
+	need(is_equal_approx(tilted_points[1].y - tilted_points[0].y, 50.0 * xf.x.x), "compression does not squash rope drop")
+
+	for front in [true, false]:
+		ride.clock = 0.0 if front else 0.5 / ride.val("SWING_HZ")
+		ride.update_seat()
+		var points := swing_points()
+		var ground_delta := xf.basis_xform(ride.seat - ride.anchor)
+		need(absf(ground_delta.x) > 1.0 and absf((points[1].x - points[0].x) - ground_delta.x) < 0.001,
+			"horizontal displacement is only projected physical depth (front=%s)" % front)
+		var rider_visual := xf * ride.lifted_point(ride.seat, ride.seat_height + ride.val("SWING_RIDE_SEAT_HEIGHT_OFFSET_PX"))
+		need(is_equal_approx(rider_visual.x, points[1].x), "seat and rider share a horizontal center (front=%s)" % front)
+
+	game.tilt = original_tilt
+	game.shear_reverse = original_reverse
+	game.zoom = original_zoom
+	game._project_world()
+	ride.clock = saved_clock
+	ride.update_seat()
+
+func rendered_rope_is_vertical(frame: Image) -> bool:
+	var samples := swing_points()
+	var gap: float = 10.0 * game.world.transform.x.x
+	for side: float in [-1.0, 1.0]:
+		var x := roundi(samples[0].x + side * gap)
+		var rows := 0
+		var y0 := roundi(samples[0].y) + 6
+		var y1 := roundi(samples[1].y) - 15
+		if y0 < 0 or y1 >= frame.get_height() or y0 >= y1 or x < 2 or x >= frame.get_width() - 2:
+			return false
+		for y in range(y0, y1):
+			for dx in range(-1, 2):
+				var pixel := frame.get_pixel(x + dx, y)
+				if pixel.r > 0.98 and pixel.g < 0.02 and pixel.b < 0.02:
+					rows += 1
+					break
+		if rows < 0.82 * (y1 - y0):
+			return false
+	return true
+
 func run() -> void:
 	var save := OS.get_environment("JJANG_GODOT_TEST_SAVE")
 	if save.is_empty() or not save.get_file().begins_with("jjang-smoke-"):
@@ -61,6 +133,7 @@ func run() -> void:
 	game.save_data["progress_flower1_1"] = 1009
 	game.load_map("bg_jjangpu", Vector2(810,1908))
 	need(is_instance_valid(game.swing) and game.swing.poses[0] != null and not game.swing.active(), "original seat art is visible when idle")
+	check_projection()
 	game.place({"target":"dani_k","pos":[810,1895]})
 	game.follow({"follower":"dani_k","leader":"player"},true)
 	if not enter_ride():
@@ -114,6 +187,8 @@ func run() -> void:
 	var shot := OS.get_environment("JJANG_SWING_SCREENSHOT")
 	if not shot.is_empty():
 		await RenderingServer.frame_post_draw
+		var world_frame: Image = game.view.get_texture().get_image()
+		need(world_frame != null and rendered_rope_is_vertical(world_frame), "both rendered red ropes stay in straight vertical columns")
 		var frame := root.get_texture().get_image()
 		need(frame != null and frame.save_png(shot) == OK, "rendered original swing and HUD")
 	game.ui.swing_exit.pressed.emit()
