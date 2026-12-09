@@ -1,6 +1,7 @@
 extends Node2D
 ## Scene nodes stay at their feet for stable Y-sorting. Jump only offsets the art.
 const FieldArt := preload("res://runtime/field_art.gd")
+const Pace := preload("res://runtime/field_pace.gd")
 var visual := Sprite2D.new()
 var shadow: Sprite2D
 var data: RefCounted
@@ -16,7 +17,7 @@ var anim_name := ""
 var anim_data: Dictionary = {}
 var frames: Array[Texture2D] = []
 var anim_elapsed := 0.0
-var anim_interval := 0.12
+var anim_interval := Pace.ANIM_MS / 1000.0
 var animation_state := ""
 var cached_frames: Dictionary = {}
 var forced_anim := ""
@@ -25,7 +26,8 @@ var forced_loop := true
 var forced_time := 0.0
 var path := PackedVector2Array()
 var path_copy := PackedVector2Array()
-var path_speed := 96.0
+var path_speed := Pace.DIRECT_SPEED
+var path_grid := 0
 var path_loop := false
 var following: Node2D
 var record_trail := false
@@ -33,7 +35,7 @@ var trail := PackedVector2Array()
 const TRAIL_STEP := 4.0
 const TRAIL_CAP := 160
 var follow_distance := 28.0
-var follow_speed := 96.0
+var follow_speed := Pace.DIRECT_SPEED
 var base_zoom := 1.0
 var event_zoom := 1.0
 var event_zoom_origin := 1.0
@@ -106,7 +108,7 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 		var spec: Dictionary = data.objects.get(id, {}).duplicate(true)
 		spec.merge(entry, true)
 		frames = data.object_frames(spec)
-		anim_interval = maxf(0.016, float(spec.get("anim_delay", 120.0)) / 1000.0)
+		anim_interval = Pace.object_anim_seconds(spec)
 		draw_frame(0)
 	else:
 		select_animation("idle")
@@ -167,7 +169,7 @@ func retarget(id: String, definition: Dictionary, prop: bool, shade: Texture2D) 
 			shadow.hide()
 		actor_id = id
 		frames = data.object_frames(definition)
-		anim_interval = maxf(0.016, float(definition.get("anim_delay", 120.0)) / 1000.0)
+		anim_interval = Pace.object_anim_seconds(definition)
 		anim_elapsed = 0.0
 		visual.flip_h = false
 		draw_frame(0)
@@ -192,6 +194,7 @@ func select_animation(next: String) -> void:
 	if state != animation_state:
 		animation_state = state
 		anim_name = next
+		anim_interval = (Pace.JUMP_ANIM_MS if next == "jump" else Pace.ANIM_MS) / 1000.0
 		if not cached_frames.has(state):
 			cached_frames[state] = data.actor_frames(actor_id, next, right)
 		anim_data = cached_frames[state]
@@ -213,17 +216,19 @@ func draw_frame(index: int) -> void:
 
 var path_anim := ""
 
-func motion(points: PackedVector2Array, speed: float, loop: bool = false, moving_anim: String = "") -> void:
+func motion(points: PackedVector2Array, speed: float, loop: bool = false, moving_anim: String = "", grid: int = 0) -> void:
 	path = points.duplicate()
 	path_anim = moving_anim.strip_edges().to_lower()
 	path_copy = points.duplicate()
 	path_speed = maxf(1.0, speed)
+	path_grid = grid
 	path_loop = loop
 
 func clear_motion() -> void:
 	path.clear()
 	path_copy.clear()
 	path_loop = false
+	path_grid = 0
 	path_anim = ""
 
 func _record_trail() -> void:
@@ -342,7 +347,8 @@ func update_actor(dt: float) -> void:
 				position += diff.normalized() * minf(diff.length() - follow_distance, dt * follow_speed)
 	var moving_anim := path_anim if not path.is_empty() else ""
 	if not path.is_empty():
-		position = position.move_toward(path[0], dt * path_speed)
+		var speed := Pace.grid_speed(path[0] - position, path_grid, path_speed / Pace.REFERENCE_HZ) if path_grid > 0 else path_speed
+		position = position.move_toward(path[0], dt * speed)
 		if position.is_equal_approx(path[0]):
 			path.remove_at(0)
 			if path_loop and path.is_empty():

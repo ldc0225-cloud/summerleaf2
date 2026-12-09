@@ -271,6 +271,17 @@ func run() -> void:
 		game.camera_fixed = pivot
 		game.camera_damping = damping
 		game._update_camera(1.0 / 60.0)
+	need(b.ball_at == Vector2(166, 422) and is_equal_approx(b.ball_h, 16.0),
+		"rendered ball starts on the placed ball1 tee")
+	var flight_shots := OS.get_environment("JJANG_BASEBALL_FLIGHT_SHOTS")
+	step(15)
+	need(is_equal_approx(game.tilt, b.rules.num("tilt_compressed", 0.68)) and game.tilt < 0.4,
+		"stadium compresses to the authored 0.30 at aim")
+	if not flight_shots.is_empty():
+		for _i in 100:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		need(root.get_texture().get_image().save_png(flight_shots.path_join("baseball-aim.png")) == OK, "captures the tilted stadium")
 	var kinds := [0.61, 0.50, 0.56, 0.22, 0.50]
 	var record := []
 	var traveled := false
@@ -291,12 +302,41 @@ func run() -> void:
 				need(frame != null and frame.save_png(shot) == OK, "rendered original stadium and power gauge")
 		b.marker = float(kinds[i])
 		press(i % 2 != 0)
+		var saw_swing := false
+		var saw_peak := false
+		var captured_flight := false
 		for _frame in 650:
 			step(1)
+			if not saw_swing and b.state == Ball.State.SWING:
+				var kind: int = b.plan["kind"]
+				saw_swing = true
+				need(is_equal_approx(game.tilt_goal, 1.0) and not game.ambient.settings.has("shake") and
+					(kind != Rules.Swing.POWER or is_equal_approx(game.zoom, b.rules.num("power_swing_zoom_value", 4.0))),
+					"all swings start flattening the stadium and power zoom precedes impact")
+			if not saw_peak and b.state == Ball.State.ARC and b.elapsed >= 0.5 * float(b.plan["seconds"]):
+				saw_peak = true
+				var u := b.elapsed / float(b.plan["seconds"])
+				var expected := 4.0 * float(b.plan["peak"]) * u * (1.0 - u) + b.rules.tee_height * (1.0 - u)
+				var shadow: Vector2 = game._world_to_hud(b.ball_at)
+				var ball: Vector2 = game._world_to_hud(b.ball_at - Vector2(0, b.ball_h))
+				need(is_equal_approx(game.tilt, 1.0) and shadow.is_equal_approx(game._world_to_hud(game.camera_fixed)) and
+					absf((shadow.y - ball.y) - expected) < 0.1,
+					"flattened 2× camera follows the ground and shows the full original parabolic height")
+			# The strongest hits can leave the frame at the apex. Capture
+			# the rising phase once both the ball and its shadow fit.
+			if not flight_shots.is_empty() and i == 1 and not captured_flight and b.state == Ball.State.ARC and b.ball_h >= 85.0:
+				captured_flight = true
+				await process_frame
+				await RenderingServer.frame_post_draw
+				need(root.get_texture().get_image().save_png(flight_shots.path_join("baseball-flight.png")) == OK, "captures the fly-ball arc")
+			if b.state == Ball.State.ARC and b.elapsed < 0.001 and b.plan["kind"] == Rules.Swing.POWER:
+				need(game.ambient.settings.has("shake") and is_equal_approx(game.zoom_target, b.rules.num("intro_zoom_play", 2.0)),
+					"power contact restores play zoom and begins screen shake")
 			traveled = traveled or (b.state == Ball.State.ARC and b.ball_h > 30)
 			if b.state == Ball.State.RESULT:
 				break
-		need(b.state == Ball.State.RESULT and b.carries.size() == i + 1, "each swing flies and scores once")
+		need(b.state == Ball.State.RESULT and b.carries.size() == i + 1 and saw_swing and saw_peak and
+			not game.ambient.settings.has("shake"), "each swing flies, stops shaking and scores once")
 		if i == 0:
 			need(b.last["is_foul"] and b.last["meters"] == 0, "bad timing gives a zero-point foul")
 		record.append(float(b.last["carry_px"]))

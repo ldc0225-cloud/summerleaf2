@@ -1,5 +1,6 @@
 extends Node2D
 const Actor := preload("res://runtime/actor.gd")
+const FieldArt := preload("res://runtime/field_art.gd")
 const Rules := preload("res://runtime/baseball_rules.gd")
 const S := Rules.Swing
 enum State { MENU, INTRO, TURN_FADE, AIM, POWER, CONFIRM, PAUSE, SWING, ARC, BOUNCE, ROLL, CATCH, RESULT, RECORD, MATCH_END, NPC_SUMMARY, DEMO_END }
@@ -22,6 +23,8 @@ var elapsed := 0.0
 var phase := 0.0
 var ball_at: Vector2
 var ball_h := 0.0
+var power_shake_left := 0.0
+var previous_shake: Dictionary = {}
 var bounce_dist := 0.0
 var roll_dist := 0.0
 var roll_done := 0.0
@@ -143,7 +146,7 @@ func _open_menu(page: Menu) -> void:
 	elif page == Menu.DIFFICULTY:
 		menu_index = maxi(0, DIFFICULTIES.find(difficulty))
 	ball_at = rules.tee
-	ball_h = rules.num("tee_height", 16)
+	ball_h = rules.tee_height
 	_camera(rules.camera, 0.25)
 	enter(State.MENU)
 	_refresh_menu()
@@ -242,8 +245,9 @@ func start_match() -> void:
 	_start_tour()
 
 func _set_tilt(amount: float) -> void:
-	game.tilt_goal = clampf(amount, 0.25, 1.0)
-	game.effect_seconds = 0.36
+	# Legacy applies a 0.30 easing step at 60 Hz and snaps inside 0.01.
+	# Its full 0.30-to-1.0 transition visually settles in about 0.20 s.
+	game.set_perspective({"factor": clampf(amount, FieldArt.MIN_TILT, 1.0), "duration_sec": 0.15}, "TILT")
 
 func _start_tour() -> void:
 	tour_points.clear()
@@ -264,6 +268,7 @@ func _start_tour() -> void:
 func _finish_tour() -> void:
 	game._begin_world_zoom(rules.num("intro_zoom_play", 2.0), maxf(0.0, rules.num("intro_zoom_end_dur_sec", 0.12)))
 	_begin_turn()
+	_camera(rules.camera, 0.0)
 
 func _start_turn_change() -> void:
 	_camera(rules.camera, 0.25)
@@ -360,7 +365,7 @@ func setup(host, configured: Rules, requested: Dictionary) -> void:
 	game.player.visual.hide()
 	_camera(rules.camera, 0.35)
 	ball_at = rules.tee
-	ball_h = rules.num("tee_height", 16)
+	ball_h = rules.tee_height
 	for zone in rules.zones:
 		if zone.has("rect"):
 			continue
@@ -391,6 +396,7 @@ func setup(host, configured: Rules, requested: Dictionary) -> void:
 			_open_menu(Menu.MAIN)
 
 func close() -> void:
+	_stop_power_shake()
 	_reset_fielders()
 	for entry: Dictionary in scoreboards:
 		var actor: Variant = entry["actor"]
@@ -414,11 +420,32 @@ func _camera(at: Vector2, smoothing: float) -> void:
 func enter(next: State) -> void:
 	state = next
 	elapsed = 0.0
+	if next == State.SWING:
+		# Keep the dramatic compression during aim and the wind-up, then
+		# release at bat contact (also for a pop foul or NPC swing).
+		_set_tilt(1.0)
+
+func _start_power_shake() -> void:
+	power_shake_left = maxf(0.0, rules.num("power_swing_shake_sec", 1.0))
+	if power_shake_left <= 0.0:
+		return
+	var existing: Variant = game.ambient.settings.get("shake", {})
+	previous_shake = existing.duplicate()
+	game.ambient.configure("shake", {
+		"amp_px": rules.num("power_swing_shake_amp_px", 50.0),
+		"freq_hz": rules.num("power_swing_shake_freq_hz", 16.0),
+	}, true)
+
+func _stop_power_shake() -> void:
+	if power_shake_left > 0.0:
+		game.ambient.configure("shake", previous_shake, not previous_shake.is_empty())
+		power_shake_left = 0.0
+		previous_shake.clear()
 
 func aim() -> void:
 	_reset_fielders()
 	ball_at = rules.tee
-	ball_h = rules.num("tee_height", 16)
+	ball_h = rules.tee_height
 	_camera(rules.camera, 0.25)
 	phase = rng.randf_range(0.0, TAU)
 	enter(State.AIM)
@@ -646,6 +673,11 @@ func tally() -> void:
 	enter(State.RESULT)
 
 func tick(dt: float) -> void:
+	if power_shake_left > 0.0:
+		if power_shake_left <= dt:
+			_stop_power_shake()
+		else:
+			power_shake_left -= dt
 	elapsed += dt
 	if state in [State.ARC, State.BOUNCE, State.ROLL] and _tick_fielders(dt):
 		queue_redraw()
@@ -672,7 +704,7 @@ func tick(dt: float) -> void:
 					_reset_fielders()
 					_set_batter(second_char if batting_second else first_char)
 					ball_at = rules.tee
-					ball_h = rules.num("tee_height", 16)
+					ball_h = rules.tee_height
 				var visible_fraction := clampf((elapsed - fade_out - hold) / fade_in, 0.0, 1.0)
 				game.ui.set_fade(1.0 - visible_fraction, 0.0)
 				if visible_fraction >= 1.0:
@@ -704,18 +736,17 @@ func tick(dt: float) -> void:
 			if elapsed >= rules.num(pause_key, 0.5):
 				enter(State.SWING)
 		State.SWING:
-			if plan["kind"] == S.POWER and elapsed <= rules.num("power_swing_shake_sec", 0.2):
-				var shake := sin(elapsed * rules.num("power_swing_shake_freq_hz", 16.0) * TAU)
-				_camera(rules.camera + Vector2(shake, 0) * rules.num("power_swing_shake_amp_px", 16.0), 0.0)
 			var dur := 0.38 if plan["kind"] == S.POP_FOUL else maxf(0.05, rules.num("swing_anim_base_sec", 0.45)) / maxf(0.01, rules.num("swing_speed_mul", 3.0))
 			if elapsed >= dur:
-				game.set_zoom({"val": rules.num("intro_zoom_play", 2.0), "duration_sec": rules.num("power_swing_zoom_restore_sec", 0.12)})
+				if plan["kind"] == S.POWER:
+					game.set_zoom({"val": rules.num("intro_zoom_play", 2.0), "duration_sec": rules.num("power_swing_zoom_restore_sec", 0.12)})
+					_start_power_shake()
 				_ground_setup()
 				enter(State.ARC)
 		State.ARC:
 			var ratio := clampf(elapsed / maxf(0.01, float(plan["seconds"])), 0.0, 1.0)
 			ball_at = rules.tee.lerp(first_landing, ratio)
-			ball_h = rules.num("tee_height", 16) * (1.0 - ratio) + 4.0 * float(plan["peak"]) * ratio * (1.0 - ratio)
+			ball_h = rules.tee_height * (1.0 - ratio) + 4.0 * float(plan["peak"]) * ratio * (1.0 - ratio)
 			if ratio >= 1.0:
 				if plan["kind"] == S.POP_FOUL or (plan["is_foul"] and mode == Mode.NPC and batting_second) or (float(plan["carry_px"]) <= 8.0 and not plan["fence_hit"]):
 					tally()
@@ -760,7 +791,9 @@ func tick(dt: float) -> void:
 			if elapsed >= rules.num("result_hold_sec", 2.5):
 				next_turn()
 	if state in [State.ARC, State.BOUNCE, State.ROLL, State.CATCH]:
-		_camera(ball_at - Vector2(0, ball_h * 0.35), 0.2)
+		# Follow the ground contact/shadow; centering on the ball itself
+		# hides part of the authored arc at the top of the screen.
+		_camera(ball_at, 0.07)
 	queue_redraw()
 
 func caption() -> String:
@@ -809,7 +842,11 @@ func scoreboard() -> String:
 	return "홈런  %d : %d" % [homers, second_homers]
 
 func _draw_upright(sprite: Texture2D, at: Vector2, flip: bool, anchor: Vector2) -> void:
-	draw_set_transform(at.round(), 0.0, Vector2(-1.0 if flip else 1.0, 1.0 / maxf(0.25, game.tilt)))
+	var basis: Transform2D = game.world.transform
+	# The image stays upright; its center/foot still uses the projected field.
+	var upright := Transform2D(Vector2(-1.0 if flip else 1.0, 0.0),
+		Vector2(-basis.y.x, basis.x.x) / basis.y.y, at.round())
+	draw_set_transform_matrix(upright)
 	draw_texture(sprite, -anchor)
 	draw_set_transform(Vector2.ZERO)
 

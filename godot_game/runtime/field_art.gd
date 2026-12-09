@@ -82,6 +82,14 @@ static func shear_target(step: Dictionary) -> float:
 	var strength := clampf(number(step.get("strength", step.get("strength_mul", step.get("mul"))), 1.0), 0.0, 1.0)
 	return clampf(number(step.get("px"), DEFAULT_SHEAR), 0.0, 256.0) * strength
 
+static func tilt_origin_y(raster_height: float, flat_center_y: float, player_y: float, render_zoom: float, tilt: float, map_height: float) -> float:
+	# Pygame y_transform = flat_y + (player_screen_y − flat_y) * (1 − tilt).
+	var flat_origin := raster_height * 0.5 - flat_center_y * render_zoom
+	var origin := flat_origin + player_y * render_zoom * (1.0 - tilt)
+	if map_height > 0.0:
+		origin = maxf(origin, raster_height - map_height * render_zoom * tilt)
+	return origin
+
 static func shear_basis(strength: float, tilt: float, render_zoom: float, raster_height: float, reverse: bool) -> float:
 	# Source scales the configured top offset by projected map height / raster height.
 	return (1.0 if reverse else -1.0) * strength * tilt * render_zoom / maxf(1.0, raster_height)

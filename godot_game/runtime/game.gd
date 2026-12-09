@@ -9,6 +9,7 @@ const Perf := preload("res://runtime/perf_log.gd")
 const FieldScreenFx := preload("res://runtime/field_screen_fx.gd")
 const CloudShadows := preload("res://runtime/cloud_shadows.gd")
 const FieldRoute := preload("res://runtime/field_route.gd")
+const Pace := preload("res://runtime/field_pace.gd")
 const Racing := preload("res://runtime/racing.gd")
 const Baseball := preload("res://runtime/baseball.gd")
 const BaseballRules := preload("res://runtime/baseball_rules.gd")
@@ -110,6 +111,7 @@ var walk_target: Variant = null
 var walk_route: FieldRoute
 var walk_points := PackedVector2Array()
 var walk_index := 0
+var walk_grid := Pace.COARSE_GRID
 var route_wait := 0.0
 var replan_count := 0
 var last_dir := Vector2.RIGHT
@@ -676,7 +678,7 @@ func _restore_followers(place_near_player: bool) -> void:
 			continue
 		actor.following = leader
 		actor.follow_distance = float(row.get("dist", 40.0)) + 18.0 * slot
-		actor.follow_speed = 96.0 * float(row.get("speed", 1.0))
+		actor.follow_speed = Pace.DIRECT_SPEED * float(row.get("speed", 1.0))
 		leader.record_trail = true
 	for actor: Actor in actor_nodes:
 		if not actor.record_trail and not actor.trail.is_empty():
@@ -763,17 +765,28 @@ func carry(step: Dictionary) -> void:
 
 func animation_step(step: Dictionary) -> float:
 	var id := str(step.get("name", ""))
-	if str(step.get("type", "")) == "ANIM_ONCE" and not id.is_empty():
-		var frames: Array[Texture2D] = data.frames_in("images/event/" + id)
-		if not frames.is_empty():
-			var position := Legacy.vec(step.get("pos"), player.position)
-			var effect := _spawn(id, "__effect_%d" % Time.get_ticks_usec(), position, {}, true)
+	if str(step.get("type", "")).to_upper() == "ANIM_ONCE":
+		if id.is_empty():
+			return 0.0
+		var info: Dictionary = data.objects.get(id, {})
+		var frames: Array[Texture2D] = data.object_frames(info)
+		if frames.is_empty():
+			frames = data.frames_in("images/event/" + id)
+		if frames.is_empty():
+			return 0.0
+		var positions := waypoints(step.get("pos"))
+		if positions.is_empty():
+			positions.append(player.position)
+		var interval := Pace.effect_anim_seconds(info, step)
+		var lifetime := interval * frames.size()
+		for at: Vector2 in positions:
+			var effect := _spawn(id, "__effect_%d_%d" % [Time.get_ticks_usec(), actor_nodes.size()], at, {}, true)
 			effect.frames = frames
-			effect.anim_interval = maxf(0.02, float(step.get("delay", 80)) / 1000.0)
+			effect.anim_interval = interval
 			effect.draw_frame(0)
 			effect.set_projection(last_skew, last_tilt)
-			create_tween().bind_node(effect).tween_callback(_remove_actor.bind(effect)).set_delay(effect.anim_interval * frames.size())
-			return maxf(0.0, effect.anim_interval * frames.size()) if on(step.get("wait", false)) else 0.0
+			create_tween().bind_node(effect).tween_callback(_remove_actor.bind(effect)).set_delay(lifetime)
+		return lifetime if on(step.get("wait", true)) else 0.0
 	var hold := str(step.get("mode", "once")) == "hold"
 	var duration := maxf(0.05, float(step.get("val", step.get("duration", 1.0))))
 	var loop := on(step.get("loop", hold))
@@ -898,19 +911,21 @@ func _follow_walk_route(dt: float) -> void:
 			_clear_walk_route()
 			return
 		walk_points = walk_route.waypoints
+		walk_grid = walk_route.step_size
 		walk_route = null
 	if walk_index >= walk_points.size():
 		_clear_walk_route()
 		return
-	var remaining := 96.0 * dt
-	while remaining > 0.0001 and walk_index < walk_points.size():
+	var remaining_time := dt
+	while remaining_time > 0.000001 and walk_index < walk_points.size():
 		var waypoint := walk_points[walk_index]
 		var offset := waypoint - player.position
 		var dist := offset.length()
 		if dist < 0.05:
 			walk_index += 1
 			continue
-		var target := player.position.move_toward(waypoint, remaining)
+		var pace := Pace.grid_speed(offset, walk_grid)
+		var target := player.position.move_toward(waypoint, pace * remaining_time)
 		if not FieldRoute.is_clear(player.position, target, _walkable):
 			route_wait += dt
 			if route_wait >= 0.35:
@@ -923,9 +938,9 @@ func _follow_walk_route(dt: float) -> void:
 			return
 		route_wait = 0.0
 		last_dir = offset / dist
-		remaining -= minf(remaining, dist)
+		remaining_time -= minf(remaining_time, dist / pace)
 		player.position = target
-		if dist <= 96.0 * dt and player.position.distance_to(waypoint) < 0.05:
+		if player.position.distance_to(waypoint) < 0.05:
 			walk_index += 1
 	if walk_index >= walk_points.size():
 		_clear_walk_route()
@@ -935,7 +950,7 @@ func _field_move(dt: float) -> void:
 	if axis.length_squared() > 0.01:
 		_clear_walk_route()
 		last_dir = axis.normalized()
-		_walk_delta(axis * 96.0 * dt)
+		_walk_delta(axis * Pace.grid_speed(axis) * dt)
 	else:
 		_follow_walk_route(dt)
 
@@ -1749,11 +1764,17 @@ func copy_performance_log() -> void:
 	ui.notify("성능 기록을 복사했어요.")
 
 func set_camera(step: Dictionary) -> void:
-	var mode := str(step.get("mode", "follow_player"))
-	camera_target = "" if mode == "fixed" else str(step.get("target", "player"))
+	var mode := str(step.get("mode", "follow_player")).strip_edges().to_lower()
+	if mode in ["lock_here", "lock_current", "camera_lock_here", "lock"]:
+		camera_target = ""
+		camera_fixed = camera_pos
+		camera_damping = 0.0
+		return
+	var fixed := mode in ["fixed", "fixed_world", "world", "point"]
+	camera_target = "" if fixed else str(step.get("target", "player"))
 	if camera_target.is_empty():
-		camera_fixed = Vector2(float(step.get("x", camera_pos.x)), float(step.get("y", camera_pos.y)))
-	camera_damping = float(step.get("duration_sec", 0.0)) if step.get("smooth", false) else 0.0
+		camera_fixed = Vector2(FieldArt.number(step.get("x"), camera_pos.x), FieldArt.number(step.get("y"), camera_pos.y))
+	camera_damping = maxf(0.0, FieldArt.number(step.get("duration_sec"), 0.0)) if on(step.get("smooth", false)) else 0.0
 
 func set_zoom(step: Dictionary) -> float:
 	var target := str(step.get("target", "")).strip_edges()
@@ -1856,15 +1877,14 @@ func _project_world() -> void:
 	var y_basis := Vector2(skew, tilt * render_zoom)
 	if bg.texture != null:
 		var limits := bg.texture.get_size()
-		var half := Vector2(CAMERA_REFERENCE) * 0.5 / Vector2(zoom, tilt * zoom)
-		for i in 2:
-			camera_pos[i] = clampf(camera_pos[i], half[i], limits[i] - half[i]) if limits[i] >= half[i] * 2.0 else limits[i] * 0.5
-	var pivot := x_basis * camera_pos.x + y_basis * camera_pos.y
-	var framing := Vector2(raster) * 0.5 - pivot
-	if bg.texture != null and tilt < 0.99:
-		# Match the authored compressed background's lower-edge clamp: narrow
-		# interiors leave space above the field, not a void below the floor.
-		framing.y += maxf(0.0, float(raster.y) - (framing.y + y_basis.y * bg.texture.get_height()))
+		var half := Vector2(CAMERA_REFERENCE) * 0.5 / zoom
+		camera_pos.x = clampf(camera_pos.x, half.x, limits.x - half.x) if limits.x > half.x * 2.0 else limits.x * 0.5
+		camera_pos.y = clampf(camera_pos.y, half.y, limits.y - half.y) if limits.y > half.y * 2.0 else limits.y - half.y
+	var framing := Vector2(raster) * 0.5 - x_basis * camera_pos.x - y_basis * camera_pos.y
+	# Clamp the flat camera first, then compress around the player's flat foot.
+	# Fixed shots still use the player's last foot after PLACE removes the sprite.
+	framing.y = FieldArt.tilt_origin_y(float(raster.y), camera_pos.y, player.position.y, render_zoom, tilt,
+		bg.texture.get_height() if bg.texture != null else 0.0)
 	world.transform = Transform2D(x_basis, y_basis, framing + ambient.shake * raster_scale)
 	if not is_equal_approx(last_skew, skew / render_zoom) or not is_equal_approx(last_tilt, tilt):
 		last_skew = skew / render_zoom

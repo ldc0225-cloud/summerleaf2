@@ -17,6 +17,7 @@ var zones: Array[Dictionary] = []
 var diff_prefix := "difficulty_normal_"
 var plate: Vector2
 var tee: Vector2
+var tee_height := 16.0
 var camera: Vector2
 var fence_rgb: Vector3i
 var fence_tol: int
@@ -41,6 +42,15 @@ func configure(data, map_id: String, difficulty := "normal") -> bool:
 	if source == null or background == null:
 		return false
 	apply_field(cfg, source, Vector2i(background.get_size()), difficulty)
+	# The original uses the first placed ball1 as its launch/rest origin;
+	# the baseball fields only supply defaults for maps without the prop.
+	for ball: Dictionary in row.get("objects", []):
+		if str(ball.get("name", "")) == "ball1":
+			tee = Legacy.vec(ball.get("pos"), tee)
+			var height := _setting(ball.get("height"), 0.0)
+			if height > 0.0:
+				tee_height = height
+			break
 	for obj: Dictionary in row.get("objects", []):
 		var name := str(obj.get("name", ""))
 		var definition: Dictionary = data.objects.get(name, {})
@@ -67,6 +77,7 @@ func apply_field(values: Dictionary, source: Image, bg_size: Vector2i, difficult
 	diff_prefix = "difficulty_%s_" % (difficulty if difficulty in ["easy", "normal", "hard"] else "normal")
 	plate = Legacy.vec(field.get("plate"), Vector2(154, 423))
 	tee = Legacy.vec(field.get("tee"), plate + Vector2(18, -8))
+	tee_height = maxf(0.0, num("tee_height", 16.0))
 	camera = Legacy.vec(field.get("cam_fixed"), Vector2(220, 500))
 	var fence: Array = field.get("mask_fence_color", [255, 255, 0])
 	fence_rgb = Vector3i(int(fence[0]), int(fence[1]), int(fence[2])) if fence.size() >= 3 else Vector3i(255, 255, 0)

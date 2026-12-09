@@ -1,4 +1,5 @@
 extends RefCounted
+const Pace := preload("res://runtime/field_pace.gd")
 ## Stack interpreter for editor-authored events. Unknown gameplay steps stop
 ## the event instead of skipping ahead and committing unrelated progress.
 signal finished(event_id: String, ok: bool)
@@ -408,7 +409,10 @@ func _move_actors(step: Dictionary, wait: bool) -> void:
 			actor.position = points[-1]
 			actor.previous = actor.position
 			continue
-		actor.motion(points, 96.0 * float(step.get("speed", 1.0)), game.on(step.get("loop", false)),
-			str(step.get("move_anim", "")))
+		var settings: Dictionary = game.data.characters.get(actor.actor_id, {})
+		var mask_nav: bool = actor == game.player or game.on(settings.get("mask_nav", false))
+		var grid: int = Pace.COARSE_GRID if mask_nav and not game.on(step.get("force", false)) else 0
+		actor.motion(points, Pace.DIRECT_SPEED * float(step.get("speed", 1.0)), game.on(step.get("loop", false)),
+			str(step.get("move_anim", "")), grid)
 		if wait and not actor.path_loop and not motion_wait.has(actor):
 			motion_wait.append(actor)
