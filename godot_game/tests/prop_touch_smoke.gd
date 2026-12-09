@@ -89,6 +89,11 @@ func run() -> void:
 	game.save_data["mainprogress"] = "010200"
 	need(game.load_map("bg_jjangpu", Vector2(880, 2304)), "loads original signpost map")
 	var sign: Variant = game.actor_list("signpost01")[0]
+	# This case isolates the prop path: normally a roaming NPC that overlaps
+	# the sign is the higher-priority target, just as in the source game.
+	for actor in game.actor_nodes:
+		if actor != game.player and not actor.is_prop:
+			actor.hide()
 	var start := stand_back(sign)
 	need(no_prompt(sign) and game.blockers.has(sign), "solid signpost is outside its original prompt range")
 	click(body(sign))
