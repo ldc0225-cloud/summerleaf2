@@ -11,6 +11,7 @@ var bullfrog_defaults: Dictionary
 var lotus_cross_defaults: Dictionary
 var swing_defaults: Dictionary
 var baseball_defaults: Dictionary
+var racing_settings: Dictionary
 var manifest: Dictionary
 var music_alias: Dictionary
 var images: Dictionary
@@ -33,9 +34,18 @@ func boot(use_source := false) -> bool:
 	lotus_cross_defaults = json("lotus_cross_defaults.json")
 	swing_defaults = json("swing_defaults.json")
 	baseball_defaults = json("baseball_defaults.json")
+	racing_settings = json("racing_defaults.json")
 	manifest = json("asset_manifest.json") if FileAccess.file_exists(root.path_join("asset_manifest.json")) else {}
 	music_alias = json("music_alias.json") if FileAccess.file_exists(root.path_join("music_alias.json")) else {"cheongyo_08_mr": "김희동 청요 08 달님에게 MR.mp3"}
 	return not maps.is_empty() and not events.is_empty() and not characters.is_empty()
+
+func racing_config(map_id: String) -> Dictionary:
+	var spec: Dictionary = maps.get(map_id, {})
+	if racing_settings.is_empty() or not spec.get("racing") is Dictionary:
+		return {}
+	var cfg: Dictionary = racing_settings.get("defaults", {}).duplicate(true)
+	cfg.merge(spec["racing"], true)
+	return cfg
 
 func json(file: String) -> Dictionary:
 	var path := root.path_join(file)

@@ -1,6 +1,7 @@
 extends SceneTree
 const Track := preload("res://runtime/race_path.gd")
 const Drive := preload("res://runtime/race_drive.gd")
+const Session := preload("res://runtime/race_session.gd")
 const Legacy := preload("res://runtime/legacy_data.gd")
 var checks := 0
 var failures: Array[String] = []
@@ -17,7 +18,8 @@ func need(ok: bool, label: String) -> void:
 func run() -> void:
 	var data := Legacy.new()
 	need(data.boot(OS.get_cmdline_user_args().has("--source-tree")), "reads circuit data")
-	var cfg: Dictionary = data.maps["bg_circurt01"]["racing"]
+	var cfg := data.racing_config("bg_circurt01")
+	need(not cfg.is_empty() and cfg.get("max_speed", 0.0) > 0.0, "combines original race defaults with authored map")
 	var path := Track.new()
 	path.build(cfg["path"], true, cfg.get("curve_tension", 0.0), cfg.get("curve_samples_per_seg", 20))
 	var rider := Drive.new()
@@ -48,5 +50,19 @@ func run() -> void:
 	s = rider.s
 	rider.step(0.1, finish + 1.1, true, true)
 	need(rider.s == s and rider.speed == 0.0 and rider.phase == Drive.Pose.FROZEN, "freezing halts motion even while rider pose is updated")
+	var trial := Session.new()
+	need(trial.configure("bg_circurt01", cfg, ["summer_k"], 1), "configure time trial on original circuit")
+	need(trial.record().is_empty() and not trial.steer(1), "no countdown steering or unfinished record")
+	for _i in 4000:
+		trial.tick(1.0 / 60.0)
+		if trial.state == Session.State.RESULTS:
+			break
+	var record := trial.record()
+	need(trial.state == Session.State.RESULTS and record.get("map_id") == "bg_circurt01" and record.get("laps") == 1
+		and record.get("time_sec", 0.0) > 0.0, "countdown, lap, celebration then exact record fields")
+	var versus := Session.new()
+	need(versus.configure("bg_circurt01", cfg, ["summer_k", "dani_k", "yuha_k"], 3), "configure authored three-racer grid")
+	need(versus.riders[0].lane == 0 and versus.riders[1].lane == -1 and versus.riders[2].lane == 1 and
+		versus.riders[0].s == versus.riders[2].s, "competition starts three racers side by side")
 	print("RACE_DRIVE checks=", checks, " failures=", failures)
 	quit(0 if failures.is_empty() else 1)

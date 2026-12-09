@@ -1,0 +1,388 @@
+{
+    "defaults": {
+        "default_map_id": "bg_town",
+        "default_player_char": "summer_k",
+        "char_pick": [
+            "summer_k",
+            "dani_k",
+            "igyeong_k",
+            "yuha_k",
+            "hyeon_k",
+            "rockie_k"
+        ],
+        "exit_map": "bg_jjangpu",
+        "exit_pos": [
+            850.0,
+            2310.0
+        ],
+        "path": [
+            [
+                120.0,
+                250.0
+            ],
+            [
+                220.0,
+                170.0
+            ],
+            [
+                360.0,
+                150.0
+            ],
+            [
+                500.0,
+                190.0
+            ],
+            [
+                560.0,
+                280.0
+            ],
+            [
+                480.0,
+                360.0
+            ],
+            [
+                320.0,
+                380.0
+            ],
+            [
+                180.0,
+                340.0
+            ]
+        ],
+        "closed": true,
+        "curve_tension": 0.0,
+        "curve_samples_per_seg": 20,
+        "start_s": 0.0,
+        "start_spacing": 22.0,
+        "lane_width": 30.0,
+        "road_draw_enabled": true,
+        "road_lane_colors": [
+            [
+                210,
+                60,
+                60
+            ],
+            [
+                235,
+                205,
+                70
+            ],
+            [
+                70,
+                115,
+                230
+            ]
+        ],
+        "road_border_color": [
+            40,
+            40,
+            46
+        ],
+        "road_border_px": 3.0,
+        "laps": 3,
+        "max_speed": 200.0,
+        "min_corner_speed": 50.0,
+        "accel": 80.0,
+        "brake": 40.0,
+        "corner_brake": 1.4,
+        "corner_lookahead_px": 90.0,
+        "lane_lerp": 4.2,
+        "lane_occupy_s": 40.0,
+        "namebox_head_off_px": 42.0,
+        "lane_btn_up_anim": "lane_up",
+        "lane_btn_down_anim": "lane_down",
+        "lane_btn_left_anim": "lane_left",
+        "lane_btn_right_anim": "lane_right",
+        "lane_btn_anim_fps": 8.0,
+        "lane_btn_size_px_320": 40.0,
+        "lane_btn_gap_px_320": 10.0,
+        "lane_btn_char_gap_px_320": 8.0,
+        "lane_btn_y_down_px_320": 40.0,
+        "lane_btn_alpha": 128,
+        "lane_btn_margin_x_frac": 0.03,
+        "lane_btn_center_y_frac": 0.55,
+        "turn_rate_rad": 2.2,
+        "path_pull": 2.2,
+        "path_soft_follow": 0.5,
+        "cam_side_sign": -1.0,
+        "cam_oblique_rad": 0.4,
+        "cam_turn_rate_rad": 3.4,
+        "rotate3d_strength": 1.0,
+        "countdown_sec": 3.0,
+        "finish_hold_sec": 2.2,
+        "debug_draw_path": false,
+        "minimap_enabled": true,
+        "minimap_scale": 0.0625,
+        "minimap_alpha": 215,
+        "minimap_margin_x_frac": 0.015,
+        "minimap_top_frac": 0.075,
+        "items": [],
+        "item_pick_radius": 18.0,
+        "item_draw_height": 10.0,
+        "item_respawn_sec": 3.0,
+        "item_random_enabled": false,
+        "item_random_count": 6,
+        "clean_zones": [],
+        "weather": {
+            "enabled": true,
+            "rain": {
+                "chance_per_lap": 0.45,
+                "zone_len_s": [
+                    70.0,
+                    160.0
+                ],
+                "slow_mul": 0.72
+            },
+            "lightning": {
+                "chance_per_lap": 0.22,
+                "zone_len_s": [
+                    40.0,
+                    90.0
+                ],
+                "strike_chance": 1.0,
+                "freeze_sec": 1.15
+            }
+        },
+        "weather_rain_anim": "rain",
+        "weather_lightning_anim": "lightning",
+        "slipstream_min_speed_frac": 0.9,
+        "afterburner_yellow_off_frac": 0.84,
+        "slipstream_follow_s": 72.0,
+        "slipstream_lane_tol": 0.42,
+        "slipstream_hold_sec": 1.0,
+        "slipstream_boost_mul": 1.2,
+        "slipstream_accel_bonus": 18.0,
+        "slipstream_bump_s": 22.0,
+        "slipstream_bump_front_boost": 1.35,
+        "slipstream_bump_rear_slow": 0.45,
+        "slipstream_bump_slow_sec": 1.4,
+        "bump_hit_sec": 0.28,
+        "bump_hit_radius_px": 7.0,
+        "speed_afterburner_sec": 1.1,
+        "afterburner_len_speed": 36.0,
+        "afterburner_len_slip": 72.0,
+        "secret_spin_sec": 1.35,
+        "roulette_lane_period_sec": 0.55,
+        "summon_flash_sec": 1.6,
+        "inchworm_anim": "moveinchworm_racing",
+        "inchworm_lane_switch_eps": 0.08,
+        "inchworm_fps_at_max": 14.0,
+        "inchworm_speed_eps": 1.0,
+        "inchworm_drive_band": 1.0,
+        "inchworm_slide_freeze_sec": 1.0,
+        "inchworm_coast_frames": 4,
+        "inchworm_thrust_accel_mul": 2.0,
+        "inchworm_launch_fps": 5.0,
+        "inchworm_seat_lift_px": [
+            8,
+            12,
+            16,
+            20,
+            24,
+            20,
+            16,
+            12
+        ],
+        "map_pick": [
+            {
+                "id": "bg_circuit01",
+                "aliases": [
+                    "bg_circurt01"
+                ],
+                "label": ""
+            },
+            {
+                "id": "bg_circuit02",
+                "aliases": [
+                    "bg_circurt02"
+                ],
+                "label": ""
+            },
+            {
+                "id": "bg_circuit03",
+                "aliases": [
+                    "bg_circurt03"
+                ],
+                "label": ""
+            },
+            {
+                "id": "bg_circuit04",
+                "aliases": [
+                    "bg_circurt04"
+                ],
+                "label": ""
+            }
+        ],
+        "lap_options": [
+            1,
+            3,
+            5,
+            7
+        ],
+        "difficulty_default": "normal",
+        "ceremony_sec": 5.0,
+        "ceremony_cam_turn_rad": 1.35,
+        "ceremony_fade_sec": 0.55,
+        "ceremony_rank_msg": {
+            "1": "1등이야 오예~",
+            "2": "2등이야~",
+            "3": "3등이다 힝~"
+        },
+        "mode7_quality": "medium",
+        "mode7_quality_scales": {
+            "high": 1.0,
+            "medium": 0.72,
+            "low": 0.5,
+            "lowest": 0.35
+        },
+        "mode7_quality_scales_android": {
+            "high": 1.0,
+            "medium": 0.72,
+            "low": 0.5,
+            "lowest": 0.35
+        }
+    },
+    "difficulty": {
+        "easy": {
+            "label": "쉬움",
+            "npc_speed_mul": 0.9,
+            "ai_lane_min": 2.0,
+            "ai_lane_max": 3.8,
+            "ai_look_ahead_s": 90.0,
+            "ai_react_chance": 0.6,
+            "ai_idle_lane_chance": 0.35
+        },
+        "normal": {
+            "label": "보통",
+            "npc_speed_mul": 1.0,
+            "ai_lane_min": 1.1,
+            "ai_lane_max": 2.4,
+            "ai_look_ahead_s": 150.0,
+            "ai_react_chance": 0.78,
+            "ai_idle_lane_chance": 0.12
+        },
+        "hard": {
+            "label": "어려움",
+            "npc_speed_mul": 1.0,
+            "ai_lane_min": 0.35,
+            "ai_lane_max": 0.9,
+            "ai_look_ahead_s": 220.0,
+            "ai_react_chance": 0.96,
+            "ai_idle_lane_chance": 0.04
+        }
+    },
+    "item_types": {
+        "speed": {
+            "label": "속도 증가",
+            "effect": "speed_mul",
+            "strength": 1.45,
+            "duration_sec": 2.2,
+            "asset": "item_racing001",
+            "placeholder_color": [
+                60,
+                210,
+                110
+            ],
+            "roulette_color": [
+                80,
+                230,
+                130
+            ]
+        },
+        "slow": {
+            "label": "속도 감소",
+            "effect": "speed_mul",
+            "strength": 0.55,
+            "duration_sec": 2.0,
+            "asset": "item_racing002",
+            "placeholder_color": [
+                220,
+                80,
+                70
+            ],
+            "roulette_color": [
+                240,
+                100,
+                90
+            ]
+        },
+        "swap": {
+            "label": "위치 교환!",
+            "effect": "swap",
+            "strength": 1.0,
+            "duration_sec": 0.0,
+            "asset": "item_racing003",
+            "placeholder_color": [
+                200,
+                120,
+                240
+            ],
+            "roulette_color": [
+                220,
+                150,
+                255
+            ]
+        },
+        "secret": {
+            "label": "???",
+            "effect": "secret",
+            "strength": 1.0,
+            "duration_sec": 0.0,
+            "asset": "item_racing_secret",
+            "placeholder_color": [
+                255,
+                210,
+                80
+            ],
+            "roulette_color": [
+                255,
+                230,
+                120
+            ]
+        },
+        "roulette_pad": {
+            "label": "룰렛 발판",
+            "effect": "roulette_pad",
+            "strength": 1.0,
+            "duration_sec": 0.0,
+            "asset": "item_racing_roulette",
+            "placeholder_color": [
+                100,
+                180,
+                255
+            ],
+            "roulette_color": [
+                120,
+                200,
+                255
+            ]
+        },
+        "summon_pad": {
+            "label": "소환 발판",
+            "effect": "summon_pad",
+            "strength": 1.0,
+            "duration_sec": 0.0,
+            "asset": "item_racing_summon",
+            "placeholder_color": [
+                255,
+                160,
+                60
+            ],
+            "roulette_color": [
+                255,
+                190,
+                90
+            ]
+        }
+    },
+    "mystery_pool": [
+        "speed",
+        "slow",
+        "swap"
+    ],
+    "mystery_weights": {
+        "speed": 1.0,
+        "slow": 1.0,
+        "swap": 0.12
+    }
+}
