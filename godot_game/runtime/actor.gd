@@ -97,6 +97,10 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 	is_prop = prop
 	height_offset = float(entry.get("height", 0.0))
 	right = str(entry.get("dir", "left")).to_lower() == "right"
+	var spawn: Dictionary = entry["spawn_state"] if entry.get("spawn_state") is Dictionary else {}
+	var facing := str(spawn.get("dir", spawn.get("face", ""))).strip_edges().to_lower()
+	if facing in ["l", "left", "r", "right"]:
+		right = facing in ["r", "right"]
 	z_index = clampi(int(entry.get("layer", 0)), -100, 100)
 	sprite_upright = FieldArt.sprite_tilt(entry)
 	hide_feet_shadow = FieldArt.on(entry.get("hide_feet_shadow", false))
@@ -113,7 +117,8 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 	add_child(visual)
 	set_sort_mode(entry.get("ysort", "ground"))
 	update_art_visibility(null, false)
-	set_base_zoom(float(entry.get("zoom", 1.0)))
+	set_base_zoom(FieldArt.number(entry.get("zoom"), 1.0))
+	_setup_definition_fx(spawn.get("entity_fx", entry.get("entity_fx")))
 	if prop:
 		var spec: Dictionary = data.objects.get(id, {}).duplicate(true)
 		spec.merge(entry, true)
@@ -131,11 +136,51 @@ func change_skin(id: String) -> void:
 
 const ENTITY_TINT := preload("res://runtime/entity_tint.gdshader")
 var persisted_fx: Dictionary = {}
+var definition_tint: Dictionary = {}
 var tint_material: ShaderMaterial
 var fx_peak := 0.0
 var fx_cycle := 1.0
 var fx_phase := 0.0
 var fx_pulse := false
+
+# A definition can size the art without tinting it, including mode: off
+# with an explicit zoom. This doesn't scale the Actor or its contact shadow.
+func _setup_definition_fx(raw: Variant) -> void:
+	if raw is bool and not raw:
+		set_base_zoom(1.0)
+		return
+	if raw is String and str(raw).strip_edges().to_lower() in ["false", "off", "stop", "clear", "none", "0"]:
+		set_base_zoom(1.0)
+		return
+	if not raw is Dictionary:
+		return
+	var patch: Dictionary = raw
+	var action := str(patch.get("action", patch.get("cmd", "start"))).strip_edges().to_lower()
+	if action in ["stop", "clear", "off", "remove", "end"] or patch.get("enabled") == false:
+		set_base_zoom(1.0)
+		return
+	var mode := str(patch.get("mode", patch.get("efx_mode", patch.get("fx_mode", "")))).strip_edges().to_lower()
+	var no_tint := mode in ["off", "none", "clear", "stop"]
+	var color: Variant = patch.get("color", patch.get("efx_color", patch.get("rgb")))
+	var alpha: Variant = patch.get("alpha", patch.get("efx_alpha"))
+	var cycle: Variant = patch.get("cycle_sec", patch.get("efx_cycle_sec", patch.get("speed")))
+	var tint_fields := color != null or alpha != null or cycle != null
+	if patch.has("zoom"):
+		set_base_zoom(FieldArt.number(patch["zoom"], 1.0))
+	elif no_tint and not tint_fields:
+		set_base_zoom(1.0)
+	if not no_tint and (not mode.is_empty() or tint_fields):
+		definition_tint = {"mode": mode if not mode.is_empty() else "pulse"}
+		if color != null:
+			definition_tint["color"] = color
+		if alpha != null:
+			definition_tint["alpha"] = FieldArt.number(alpha, 160.0)
+		if cycle != null:
+			definition_tint["cycle_sec"] = FieldArt.number(cycle, 1.0)
+		restore_entity_tint()
+
+func restore_entity_tint() -> void:
+	set_entity_fx(definition_tint if persisted_fx.is_empty() else persisted_fx, false)
 
 func set_entity_fx(step: Dictionary, persist: bool) -> void:
 	if persist:

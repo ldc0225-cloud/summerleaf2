@@ -2269,7 +2269,7 @@ func _event_ended(id: String, ok: bool) -> void:
 		actor.forced_hold = false
 		actor.forced_time = 0.0
 		actor.cancel_event_hop()
-		actor.set_entity_fx(actor.persisted_fx, false)
+		actor.restore_entity_tint()
 	ui.hide_picture()
 	if (music_event_touched and (not music_event_persist or not ok)) or (music_map_pending and not music_event_touched):
 		_map_music(music_event_touched)
