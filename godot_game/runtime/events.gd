@@ -326,9 +326,12 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 			var cursor := int(state.get("cursor", 0))
 			var before: Dictionary = steps[cursor - 2] if cursor >= 2 and cursor <= steps.size() else {}
 			var after: Dictionary = steps[cursor] if cursor < steps.size() else {}
-			if str(after.get("type", "")).to_upper() != "SCREEN" and not (
-					kind == "FADEIN" and str(before.get("type", "")).to_upper() == "SCREEN"
-					and str(before.get("action", "")).to_lower() == "remove"):
+			var picture_overlap := str(after.get("type", "")).to_upper() == "SCREEN" or (
+				kind == "FADEIN" and str(before.get("type", "")).to_upper() == "SCREEN"
+				and str(before.get("action", "")).to_lower() == "remove")
+			# The race exit supplies a separate WAIT before the map switch and
+			# brings its progress caption back while the return fade is running.
+			if not picture_overlap and top_id != "ev_racing_exit":
 				pause = seconds
 		"SAY", "NOTICE":
 			var label: String = game.line_text(str(step.get("text", "")))

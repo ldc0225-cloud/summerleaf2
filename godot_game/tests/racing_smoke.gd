@@ -19,6 +19,10 @@ func need(ok: bool, label: String) -> bool:
 
 func step(n: int) -> void:
 	for _i in n:
+		var fade: Tween = game.ui.fade_tween
+		if fade != null and fade.is_valid():
+			fade.pause()
+			fade.custom_step(1.0 / 60.0)
 		game._physics_process(1.0 / 60.0)
 
 func pad(code: JoyButton) -> void:
@@ -125,6 +129,7 @@ func run() -> void:
 	if not need(is_instance_valid(game.racing) and game.map_id == "bg_circurt01" and not game.vm.active(), "accepting original event opens circuit menu"):
 		quit(1)
 		return
+	game.save_data["progress_status"] = "친구들에게 돌아가요."
 	var race: Racing = game.racing
 	var skin := str(game.player.actor_id)
 	need(race.courses == ["bg_circurt01","bg_circurt02"], "menu resolves editor circuit aliases")
@@ -175,7 +180,18 @@ func run() -> void:
 	need(race.session.course == "bg_circurt02" and str(game.player.actor_id) == skin, "second circuit works without changing story player")
 	pad(JOY_BUTTON_START)
 	race.rows[1].pressed.emit()
+	need(game.vm.top_id == "ev_racing_exit" and race.closing, "quit confirmation opens original exit")
+	step(1)
+	need(game.ui.fade.color.a < 0.05 and game.racing == race, "outgoing fade starts on circuit")
+	step(17)
+	need(game.racing == race and game.ui.fade.color.a > 0.65, "circuit stays until the authored wait ends")
+	step(2)
+	need(game.racing == null and game.map_id == "bg_jjangpu" and game.ui.fade.color.a < 0.90, "town swap overlaps original 0.4s fade at authored 0.3s")
+	step(32)
+	need(game.ui.fade.color.a > 0.60 and game.ui.overlay_active("progress_1"), "progress text restores during original incoming fade")
+	step(25)
 	exit_racing()
+	need(game.ui.fade.color.a < 0.001, "return fade clears naturally")
 	need(game.racing == null and game.map_id == "bg_jjangpu" and game.player.position == Vector2(850,2310) and game.player.visible and game.output.visible, "original exit restores town and renderer")
 	need(game.actor_list("dani_k")[0].visible and game.actor_list("dani_k")[0].following == game.player, "followers restored without save changes")
 	need(game.save_data.get("racing_records", {}).size() == 1, "abandoned race does not add a record")
