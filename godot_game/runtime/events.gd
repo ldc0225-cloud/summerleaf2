@@ -166,6 +166,9 @@ func can_skip() -> bool:
 func confirm(accept := true) -> void:
 	if not active():
 		return
+	if prompt == "screen":
+		game.ui.tap_picture()
+		return
 	if prompt == "choice":
 		var state := stack.back() as Dictionary
 		state["choice"] = 1 if accept else 2
@@ -193,6 +196,8 @@ func confirm(accept := true) -> void:
 
 func update(dt: float) -> void:
 	game.update_placement(dt)
+	if prompt == "screen" and game.ui.update_picture(dt):
+		prompt = ""
 	if not active():
 		return
 	if pause > 0.0:
@@ -313,8 +318,18 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 			# moves the characters on screen. Do not reveal the boot map first.
 			if kind == "FADEIN" and game.new_game_handoff and top_id == "ev_gl_field_boot":
 				return
-			pause = maxf(0.0, float(step.get("val", 0.3)))
-			game.fade_to(0.0 if kind == "FADEIN" else 1.0, pause, step)
+			var seconds := maxf(0.0, float(step.get("val", 0.3)))
+			game.fade_to(0.0 if kind == "FADEIN" else 1.0, seconds, step)
+			# The original SCREEN sequence composites these fades together,
+			# instead of waiting for the global fade before showing/removing art.
+			var steps: Array = state.get("steps", [])
+			var cursor := int(state.get("cursor", 0))
+			var before: Dictionary = steps[cursor - 2] if cursor >= 2 and cursor <= steps.size() else {}
+			var after: Dictionary = steps[cursor] if cursor < steps.size() else {}
+			if str(after.get("type", "")).to_upper() != "SCREEN" and not (
+					kind == "FADEIN" and str(before.get("type", "")).to_upper() == "SCREEN"
+					and str(before.get("action", "")).to_lower() == "remove"):
+				pause = seconds
 		"SAY", "NOTICE":
 			var label: String = game.line_text(str(step.get("text", "")))
 			if not label.is_empty():
@@ -335,15 +350,12 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 			else:
 				unported(kind + ":non_text", state, false)
 		"SCREEN":
-			var action := str(step.get("action", "show")).to_lower()
+			var action := str(step.get("action", "show")).strip_edges().to_lower()
 			if action in ["remove", "hide", "clear", "off"]:
-				game.ui.hide_picture()
-			elif game.picture(str(step.get("picture", "")), str(step.get("transition", ""))):
-				if game.on(step.get("auto", true)):
-					pause = maxf(0.1, float(step.get("val", 1.0)))
-				else:
-					game.show_prompt("", "계속")
-					prompt = "talk"
+				if game.ui.begin_picture_removal(step):
+					prompt = "screen"
+			elif game.picture(step):
+				prompt = "screen"
 		"MUSIC_PLAY", "MUSIC_STOP", "MUSIC_END", "MUSIC_PAUSE", "MUSIC_RESUME":
 			game.event_music(step, kind)
 		"EVT_STOP_BEGIN":

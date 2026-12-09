@@ -26,8 +26,19 @@ const DISPLAY_MODE_LABELS := ["화면: 일반", "화면: 부드럽게", "화면:
 var record_button: Button
 var copy_log_button: Button
 var selector := PanelContainer.new()
+var picture_back := ColorRect.new()
+var picture_previous := TextureRect.new()
+var picture_clip := Control.new()
 var scene_picture := TextureRect.new()
-var picture_tween: Tween
+var picture_phase := ""
+var picture_elapsed := 0.0
+var picture_seconds := 1.0
+var picture_hold := 3.0
+var picture_auto := true
+var picture_locked := false
+var picture_tapped := false
+var picture_wipe := false
+const PICTURE_MIN_HOLD := 1.0
 var bubble_rows: Array[Dictionary] = []
 var bubble_frames: Dictionary = {}
 var bubble_elapsed := 0.0
@@ -73,14 +84,25 @@ func setup(target: Node, font: Font) -> void:
 	own_theme.default_font = font
 	own_theme.default_font_size = 12
 	theme = own_theme
-	scene_picture.position = Vector2.ZERO
-	scene_picture.size = size
-	scene_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	scene_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	scene_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	scene_picture.z_index = 10
-	add_child(scene_picture)
-	scene_picture.hide()
+	picture_back.size = size
+	picture_back.color = Color.BLACK
+	picture_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	picture_back.z_index = 10
+	add_child(picture_back)
+	for frame in [picture_previous, scene_picture]:
+		frame.size = size
+		frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		frame.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	picture_previous.z_index = 10
+	add_child(picture_previous)
+	picture_clip.size = size
+	picture_clip.clip_contents = true
+	picture_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	picture_clip.z_index = 10
+	add_child(picture_clip)
+	picture_clip.add_child(scene_picture)
+	hide_picture()
 	fade.size = size
 	fade.color = Color(0, 0, 0, 0)
 	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -537,24 +559,87 @@ func clear_prompt() -> void:
 	clear_say_bubbles()
 
 func hide_picture() -> void:
-	if picture_tween != null:
-		picture_tween.kill()
+	picture_phase = ""
+	picture_back.hide()
+	picture_previous.hide()
+	picture_previous.texture = null
 	scene_picture.hide()
 	scene_picture.texture = null
 
-func picture(tex: Texture2D, transition: String = "") -> bool:
+func picture(tex: Texture2D, step: Dictionary) -> bool:
 	if tex == null:
 		return false
-	if picture_tween != null:
-		picture_tween.kill()
+	var previous := scene_picture.texture if picture_phase in ["showing", "crossing", "holding", "held"] else null
+	picture_previous.texture = previous
+	picture_previous.visible = previous != null
+	picture_previous.modulate.a = 1.0
+	picture_back.visible = str(step.get("bg", "black")).strip_edges().to_lower() != "keep"
+	picture_back.modulate.a = 1.0
+	picture_phase = "crossing" if previous != null else "showing"
+	picture_seconds = maxf(0.12, float(step.get("transition_sec", 0.5))) * 2.0
+	picture_hold = maxf(0.0, float(step.get("val", 3.0)))
+	picture_auto = game.on(step.get("auto", true))
+	picture_locked = game.on(step.get("force", step.get("locked", false)))
+	picture_tapped = false
+	picture_wipe = str(step.get("transition", "fade")).strip_edges().to_lower() == "wipe"
+	picture_elapsed = 0.0
 	scene_picture.texture = tex
-	scene_picture.modulate.a = 1.0
 	scene_picture.show()
-	if transition.to_lower() == "fade":
-		scene_picture.modulate.a = 0.0
-		picture_tween = create_tween()
-		picture_tween.tween_property(scene_picture, "modulate:a", 1.0, 0.5)
+	_picture_blend(0.0)
 	return true
+
+func begin_picture_removal(step: Dictionary) -> bool:
+	if picture_phase.is_empty():
+		return false
+	picture_previous.hide()
+	picture_previous.texture = null
+	picture_phase = "removing"
+	picture_wipe = str(step.get("transition", "fade")).strip_edges().to_lower() == "wipe"
+	picture_seconds = maxf(0.12, float(step.get("val", picture_seconds))) * 2.0
+	picture_elapsed = 0.0
+	_picture_blend(1.0)
+	return true
+
+func tap_picture() -> void:
+	if picture_phase == "holding" and not picture_locked:
+		picture_tapped = true
+
+func _picture_blend(amount: float) -> void:
+	if picture_phase == "removing":
+		picture_back.modulate.a = amount
+	scene_picture.modulate.a = 1.0 if picture_wipe else amount
+	picture_previous.modulate.a = 1.0 if picture_wipe else 1.0 - amount
+	var edge := size.x
+	if picture_wipe and amount < 1.0 and scene_picture.texture != null:
+		var source := scene_picture.texture.get_size()
+		var fitted := source.x * minf(size.x / source.x, size.y / source.y)
+		edge = floorf((size.x - fitted) * 0.5 + fitted * amount)
+	picture_clip.size.x = edge
+
+func update_picture(dt: float) -> bool:
+	# Signal completion exactly once. A completed slide stays up behind SAY
+	# until the next picture, explicit removal, or normal event cleanup.
+	if picture_phase in ["", "held"]:
+		return false
+	picture_elapsed += dt
+	if picture_phase == "holding":
+		if picture_elapsed + 0.00001 >= PICTURE_MIN_HOLD and (picture_tapped or (picture_auto and picture_elapsed + 0.00001 >= picture_hold)):
+			picture_phase = "held"
+			return true
+		return false
+	var complete := picture_elapsed + 0.00001 >= picture_seconds
+	var p := 1.0 if complete else picture_elapsed / picture_seconds
+	_picture_blend(1.0 - p if picture_phase == "removing" else p)
+	if not complete:
+		return false
+	if picture_phase == "removing":
+		hide_picture()
+		return true
+	picture_previous.hide()
+	picture_previous.texture = null
+	picture_elapsed = 0.0
+	picture_phase = "holding"
+	return false
 
 func clear_say_bubbles() -> void:
 	for row: Dictionary in bubble_rows:

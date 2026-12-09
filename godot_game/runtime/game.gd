@@ -2622,8 +2622,12 @@ func clear_prompt() -> void: ui.clear_prompt()
 func notify(text: String) -> void: ui.notify(text)
 func overlay(step: Dictionary) -> void: ui.overlay(step)
 func overlay_active(id: String) -> bool: return ui.overlay_active(id)
-func picture(path: String, transition: String = "") -> bool:
-	return ui.picture(data.texture("images/screen/" + path), transition)
+func picture(step: Dictionary) -> bool:
+	var path := str(step.get("picture", "")).strip_edges().replace("\\", "/")
+	if path.is_empty():
+		return false
+	path = path.trim_prefix("assets/") if path.begins_with("assets/") else "images/screen/" + path
+	return ui.picture(data.texture(path), step)
 
 func screen_fx(step: Dictionary) -> bool:
 	var kind := str(step.get("kind", "cloud")).strip_edges().to_lower()
