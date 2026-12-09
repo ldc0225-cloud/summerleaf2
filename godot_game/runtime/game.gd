@@ -592,6 +592,9 @@ func place(step: Dictionary) -> float:
 			actor.set_base_zoom(float(step["zoom"]))
 		if step.has("height"):
 			actor.height_offset = float(step["height"])
+			actor.refresh_height()
+		if step.has("ysort"):
+			actor.set_sort_mode(step["ysort"])
 		if step.has("layer"):
 			actor.z_index = clampi(int(step["layer"]), -100, 100)
 		if actor != player and step.get("persist", false) and startup_phase == 2:
@@ -608,7 +611,7 @@ func _track_prop(actor: Actor, removed: bool) -> void:
 	scene_save[actor.instance_key] = {"id": actor.actor_id, "pos": [actor.position.x, actor.position.y],
 		"prop": actor.is_prop, "removed": removed, "layer": actor.z_index,
 		"height": actor.height_offset, "zoom": actor.base_zoom, "dir": "right" if actor.right else "left",
-		"entity_fx": actor.persisted_fx.duplicate(), "renamed_key": actor.authored.get("_renamed_key", "")}
+		"ysort": "visual" if actor.y_sort_enabled else "ground", "entity_fx": actor.persisted_fx.duplicate(), "renamed_key": actor.authored.get("_renamed_key", "")}
 	save_data["placed_by_map"] = maps_saved
 
 func _restore_props(id: String) -> void:
@@ -638,6 +641,8 @@ func _restore_props(id: String) -> void:
 		actor.position = restored_pos
 		actor.previous = restored_pos
 		actor.height_offset = float(entry.get("height", 0))
+		if entry.has("ysort"):
+			actor.set_sort_mode(entry["ysort"])
 		actor.set_base_zoom(float(entry.get("zoom", actor.base_zoom)))
 		actor.z_index = clampi(int(entry.get("layer", 0)), -100, 100)
 		actor.set_dir(str(entry.get("dir", "left")))
@@ -749,6 +754,9 @@ func tune(step: Dictionary) -> void:
 			actor.modulate.a = clampf(float(step["alpha"]) / 255.0, 0.0, 1.0)
 		if step.has("height"):
 			actor.height_offset = float(step["height"])
+			actor.refresh_height()
+		if step.has("ysort"):
+			actor.set_sort_mode(step["ysort"])
 		if step.has("layer"):
 			actor.z_index = clampi(int(step["layer"]), -100, 100)
 
@@ -793,7 +801,7 @@ func change_event_actor(step: Dictionary) -> float:
 			actor.authored["_port_persist"] = true
 			_track_prop(actor, false)
 		if ghost != null:
-			actor.add_child(ghost)
+			actor.visual.get_parent().add_child(ghost)
 			var opacity := actor.visual.modulate.a
 			actor.visual.modulate.a = 0.0
 			var crossfade := create_tween().bind_node(actor).set_parallel(true)

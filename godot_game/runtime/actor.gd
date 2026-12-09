@@ -1,5 +1,5 @@
 extends Node2D
-## Scene nodes stay at their feet for stable Y-sorting. Jump only offsets the art.
+## Scene nodes stay at their feet. The default ground sort ignores visual lift.
 const FieldArt := preload("res://runtime/field_art.gd")
 const Pace := preload("res://runtime/field_pace.gd")
 var visual := Sprite2D.new()
@@ -10,6 +10,7 @@ var instance_key := ""
 var authored: Dictionary
 var origin := Vector2.ZERO
 var height_offset := 0.0
+var sort_pivot: Node2D
 var right := false
 var is_prop := false
 var point_and_click := false
@@ -104,6 +105,7 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 		shadow.modulate = Color(0, 0, 0, 0.52)
 		add_child(shadow)
 	add_child(visual)
+	set_sort_mode(entry.get("ysort", "ground"))
 	update_art_visibility(null, false)
 	set_base_zoom(float(entry.get("zoom", 1.0)))
 	if prop:
@@ -180,8 +182,11 @@ func retarget(id: String, definition: Dictionary, prop: bool, shade: Texture2D) 
 			shadow = Sprite2D.new()
 			shadow.texture = shade
 			shadow.modulate = Color(0, 0, 0, 0.52)
-			add_child(shadow)
-			move_child(shadow, 0)
+			var parent := visual.get_parent()
+			parent.add_child(shadow)
+			parent.move_child(shadow, 0)
+			if is_instance_valid(sort_pivot):
+				shadow.position = -sort_pivot.position
 		shadow.show()
 		change_skin(id)
 
@@ -268,11 +273,36 @@ func set_projection(skew: float, tilt: float) -> void:
 	projection_tilt = tilt
 	_update_sprite_basis()
 
+func set_sort_mode(raw: Variant) -> void:
+	var lifted := str(raw).strip_edges().to_lower() in ["visual", "image", "img", "height", "height_bottom"]
+	if lifted == y_sort_enabled:
+		return
+	if lifted and not is_instance_valid(sort_pivot):
+		# Nested Y sorting gives the prop a separate world-Y key without
+		# moving its Actor (event coordinates/collision still use its feet).
+		sort_pivot = Node2D.new()
+		add_child(sort_pivot)
+		if is_instance_valid(shadow):
+			shadow.reparent(sort_pivot, false)
+		visual.reparent(sort_pivot, false)
+	y_sort_enabled = lifted
+	_update_sprite_basis()
+
+func _sort_offset() -> Vector2:
+	if not is_instance_valid(sort_pivot):
+		return Vector2.ZERO
+	var offset := Vector2(0.0, -height_offset) if y_sort_enabled else Vector2.ZERO
+	if sort_pivot.position != offset:
+		sort_pivot.position = offset
+		if is_instance_valid(shadow):
+			shadow.position = -offset
+	return offset
+
 func _update_sprite_basis() -> void:
 	var amount := base_zoom * event_zoom
 	var width := float(visual.texture.get_width()) if sprite_wall and visual.texture != null else 1.0
 	var basis := FieldArt.sprite_basis(projection_tilt, projection_skew, width, amount, sprite_upright, sprite_wall_angle, sprite_wall)
-	basis.origin = FieldArt.visual_lift(height_offset + ground_jump, projection_tilt, projection_skew)
+	basis.origin = FieldArt.visual_lift(height_offset + ground_jump, projection_tilt, projection_skew) - _sort_offset()
 	visual.transform = basis
 
 func set_art_zone(zone: Dictionary) -> void:
@@ -408,6 +438,6 @@ func update_actor(dt: float, advance_motion := true) -> void:
 func refresh_height() -> void:
 	if is_instance_valid(shadow):
 		shadow.scale = Vector2.ONE * clampf(1.0 - ground_jump / 100.0, 0.5, 1.0)
-	var at := FieldArt.visual_lift(height_offset + ground_jump, projection_tilt, projection_skew)
+	var at := FieldArt.visual_lift(height_offset + ground_jump, projection_tilt, projection_skew) - _sort_offset()
 	if not visual.position.is_equal_approx(at):
 		visual.position = at
