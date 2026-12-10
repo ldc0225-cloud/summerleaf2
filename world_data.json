@@ -362,7 +362,11 @@
                         }
                     ]
                 }
-            }
+            },
+            {"name": "summer_k", "pos": [725, 1955], "instance_id": "summer_k@daycare_yard", "spawn_when": "player_char != summer_k and progress_snack >= 2", "dir": "left", "behavior": {"mode": "randomwalk", "radius": 26.0, "interval_ms": 2400}, "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_daycare_summer_k", "condition": "", "priority": 100}]}},
+            {"name": "rockie_k", "pos": [621, 1992], "instance_id": "rockie_k@daycare_yard", "spawn_when": "player_char != rockie_k and progress_snack >= 2", "dir": "left", "behavior": {"mode": "randomwalk", "radius": 26.0, "interval_ms": 2400}, "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_rockie_pond_clue", "condition": "progress_pond_clue == 0 and progress_flower1_1 == 1005", "priority": 10}, {"event_id": "ev_daycare_rockie_k", "condition": "", "priority": 100}]}},
+            {"name": "igyeong_k", "pos": [763, 2090], "instance_id": "igyeong_k@daycare_yard", "spawn_when": "player_char != igyeong_k and progress_snack >= 2", "dir": "left", "behavior": {"mode": "randomwalk", "radius": 26.0, "interval_ms": 2400}, "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_daycare_igyeong_k", "condition": "", "priority": 100}]}},
+            {"name": "yuha_k", "pos": [608, 2059], "instance_id": "yuha_k@daycare_yard", "spawn_when": "player_char != yuha_k and progress_snack >= 2 and player_char notin [dani_k,hyeon_k]", "dir": "left", "behavior": {"mode": "randomwalk", "radius": 26.0, "interval_ms": 2400}, "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_daycare_yuha_k", "condition": "", "priority": 100}]}}
         ],
         "bg_zones": [
             { "name": "jjangpubgbox", "rect": [-48, -800, 1648, 2072], "layer": -50, "draw_only_when_tilt": true, "update_policy": "none", "sort_policy": "cached", "cull_margin_px": 160 }
@@ -395,7 +399,18 @@
                 "event_id": "ev_jjangpu_outside"
             }
         ],
-        "npcs": [],
+        "npcs": [
+            {"name": "summer_k", "pos": [322, 352], "instance_id": "summer_k@daycare_snack", "spawn_when": "player_char != summer_k and progress_snack == 1", "dir": "right", "idle_pose": "seat_idle", "behavior": "idle", "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_snack_summer_k", "condition": "", "priority": 100}]}},
+            {"name": "rockie_k", "pos": [355, 380], "instance_id": "rockie_k@daycare_snack", "spawn_when": "player_char != rockie_k and progress_snack == 1", "dir": "right", "idle_pose": "seat_idle", "behavior": "idle", "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_snack_rockie_k", "condition": "", "priority": 100}]}},
+            {"name": "hyeon_k", "pos": [388, 352], "instance_id": "hyeon_k@daycare_snack", "spawn_when": "player_char != hyeon_k and progress_snack == 1", "dir": "right", "idle_pose": "seat_idle", "behavior": "idle", "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_snack_hyeon_k", "condition": "", "priority": 100}]}},
+            {"name": "hyeon_k", "pos": [388, 352], "instance_id": "hyeon_k@daycare_inside", "spawn_when": "player_char != hyeon_k and progress_snack >= 2", "dir": "right", "behavior": {"mode": "randomwalk", "radius": 26.0, "interval_ms": 2400}, "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_daycare_hyeon_k", "condition": "", "priority": 100}]}},
+            {"name": "dani_k", "pos": [421, 380], "instance_id": "dani_k@daycare_snack", "spawn_when": "player_char != dani_k and progress_snack == 1", "dir": "left", "idle_pose": "seat_idle", "behavior": "idle", "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_snack_dani_k", "condition": "", "priority": 100}]}},
+            {"name": "dani_k", "pos": [421, 380], "instance_id": "dani_k@daycare_inside", "spawn_when": "player_char != dani_k and progress_snack >= 2", "dir": "left", "behavior": {"mode": "randomwalk", "radius": 26.0, "interval_ms": 2400}, "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_daycare_dani_k", "condition": "", "priority": 100}]}},
+            {"name": "igyeong_k", "pos": [454, 352], "instance_id": "igyeong_k@daycare_snack", "spawn_when": "player_char != igyeong_k and progress_snack == 1", "dir": "left", "idle_pose": "seat_idle", "behavior": "idle", "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_snack_igyeong_k", "condition": "", "priority": 100}]}},
+            {"name": "yuha_k", "pos": [487, 380], "instance_id": "yuha_k@daycare_snack", "spawn_when": "player_char != yuha_k and progress_snack == 1", "dir": "left", "idle_pose": "seat_idle", "behavior": "idle", "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_snack_yuha_k", "condition": "", "priority": 100}]}},
+            {"name": "yuha_k", "pos": [487, 380], "instance_id": "yuha_k@daycare_inside", "spawn_when": "player_char != yuha_k and progress_snack >= 2 and player_char in [dani_k,hyeon_k]", "dir": "left", "behavior": {"mode": "randomwalk", "radius": 26.0, "interval_ms": 2400}, "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_daycare_yuha_k", "condition": "", "priority": 100}]}},
+            {"name": "ppiyak_a", "pos": [303, 334], "instance_id": "ppiyak_a@daycare", "spawn_when": "progress_snack >= 1", "dir": "right", "behavior": "idle", "interact": {"enabled": true, "range": 44.0, "face_player_on_talk": true, "bindings": [{"event_id": "ev_flower1_5_2a", "condition": "progress_snack == 1 and progress_snack_count >= 5", "priority": 10}, {"event_id": "ev_snack_teacher_wait", "condition": "progress_snack == 1 and progress_snack_count < 5", "priority": 10}, {"event_id": "ev_snack_teacher_idle", "condition": "", "priority": 100}]}}
+        ],
         "field": {
             "tilt_on": false,
             "shear_on": true,

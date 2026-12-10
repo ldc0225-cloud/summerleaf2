@@ -464,6 +464,8 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	return true
 
 func _map_entity(entry: Dictionary, prop: bool) -> void:
+	if not vm.test_condition(entry.get("spawn_when", "")):
+		return
 	var id := str(entry.get("name", ""))
 	if id.is_empty():
 		return
@@ -2553,6 +2555,7 @@ func _load_save() -> void:
 		if old is Dictionary:
 			saved_disk = old
 			save_data.merge(old, true)
+			_migrate_private_fairy_save()
 	var prefs_file := save_path + ".prefs"
 	if not preview_mode and FileAccess.file_exists(prefs_file):
 		var prefs: Variant = JSON.parse_string(FileAccess.get_file_as_string(prefs_file))
@@ -2564,6 +2567,36 @@ func _load_save() -> void:
 					save_data[key] = prefs[key]
 	_apply_display_present_mode(str(save_data.get("display_present_mode", "smooth" if bool(save_data.get("smooth", false)) else "fit")))
 	music.stream_paused = not bool(save_data.get("music_enabled", true))
+
+func _migrate_private_fairy_save() -> void:
+	# Old Chapter 1 saves may contain roaming clones from persistent PLACE
+	# and a full party from FOLLOW_START. Keep quest milestones and the fairy.
+	if saved_disk.has("progress_snack"):
+		return
+	var progress := int(save_data.get("progress_flower1_1", 0))
+	if progress < 1005:
+		return
+	if progress >= 1006:
+		save_data["progress_snack"] = 2
+		save_data["progress_pond_clue"] = 1
+	elif save_data.get("current_map") == "bg_jjangpu_inside":
+		save_data["progress_snack"] = 1
+	else:
+		save_data["progress_snack"] = 0
+	save_data["block02"] = 0
+	var roster: Variant = save_data.get("event_followers", [])
+	if roster is Array:
+		save_data["event_followers"] = roster.filter(func(row): return not row is Dictionary or row.get("follower", "") not in KIDS)
+	var prior: Variant = save_data.get("placed_by_map", {})
+	if prior is Dictionary:
+		for map_key in ["bg_jjangpu", "bg_jjangpu_inside", "bg_pond00", "bg_pond02"]:
+			if not prior.get(map_key) is Dictionary:
+				continue
+			var placements: Dictionary = prior[map_key]
+			for key in placements.keys():
+				var entry: Variant = placements.get(key)
+				if key in KIDS or (entry is Dictionary and entry.get("id", "") in KIDS):
+					placements.erase(key)
 
 func write_save() -> bool:
 	if restarting_story or player == null or startup_phase != 2 or preview_mode or field_activity_active():

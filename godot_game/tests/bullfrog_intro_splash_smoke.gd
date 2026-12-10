@@ -5,7 +5,7 @@ const Actor := preload("res://runtime/actor.gd")
 const DT := 1.0 / 60.0
 const EVENT := "ev_flower1_5_5_1"
 const NESTED := "ev_flower1_5_5_2"
-const PARTY := "player,ally1,ally2,ally3,ally4,ally5,fairy1"
+const PARTY := "player,fairy1"
 var game
 var checks := 0
 var failures: Array[String] = []
@@ -108,9 +108,9 @@ func run() -> void:
 			saw_fall = true
 			need(game.ui.fade.color.a < 0.95, "first rotated fall starts before the fade is opaque")
 			var party: Array = game.actor_list(PARTY)
-			need(party.size() == 7 and party.all(func(actor: Actor) -> bool:
+			need(party.size() == 2 and party.all(func(actor: Actor) -> bool:
 				return actor.forced_anim == "falldown" and actor.forced_hold and actor.frames.size() == 2 and actor.visual.flip_h),
-				"all seven use the authored facing and hold the rotated poses")
+				"both use the authored facing and hold the rotated poses")
 			break
 	need(not fx.is_empty() and saw_fall, "both splashes and falls play")
 	game.vm.abort()

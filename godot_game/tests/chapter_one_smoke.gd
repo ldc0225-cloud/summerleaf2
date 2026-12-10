@@ -151,6 +151,18 @@ func visit(pos: Vector2, id: String, tap: bool) -> bool:
 		tick()
 	return need(game.vm.active() and game.vm.top_id == id, "original field interaction starts " + id) and await settle()
 
+func kids_on_map() -> Array:
+	return game.field_npcs.filter(func(a): return a.actor_id in game.KIDS)
+
+func talk_to(key: String, expected: String) -> bool:
+	var actors: Array = game.actor_list(key)
+	if not need(actors.size() == 1, "one talkable actor: " + key):
+		return false
+	var actor = actors[0]
+	var at: Vector2 = actor.position + Vector2(0, 26)
+	need(game._interaction_event(game._interaction_spec(actor)) == expected, "correct authored binding for " + key)
+	return await visit(at, expected, true)
+
 func route(from: Vector2i, destinations: Array, arena: Arena) -> Vector2i:
 	if from in destinations:
 		return Arena.INVALID_TILE
@@ -241,8 +253,40 @@ func run() -> void:
 		var strength: float = revived[0].tint_material.get_shader_parameter("strength")
 		revived[0]._tick_entity_tint(0.25)
 		need(not is_equal_approx(strength, revived[0].tint_material.get_shader_parameter("strength")), "pulse strength follows original timeline")
+	var before_snack: Dictionary = game.save_data.duplicate(true)
 	await visit(Vector2(559, 1912), "ev_jjangpu_inside", true)
-	need(game.map_id == "bg_jjangpu" and game.lookup("progress_flower1_1") == 1006 and game._followers().size() >= 5, "interior group scene sets out to the pond")
+	need(game.map_id == "bg_jjangpu_inside" and game.lookup("progress_snack") == 1 and game.lookup("progress_flower1_1") == 1005,
+		"first visit opens free snack interactions without unlocking the pond")
+	var guests := kids_on_map()
+	need(guests.size() == 5 and guests.all(func(a): return a.actor_id != "summer_k" and a.anim_name == "seat_idle" and a.visual.texture != null), "all five friends sit using authored art, with no duplicate player")
+	var snack_shot := OS.get_environment("JJANG_SNACK_SCREENSHOT")
+	if not snack_shot.is_empty():
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var frame := root.get_texture().get_image()
+		need(frame.get_size() == Vector2i(640, 480) and frame.save_png(snack_shot) == OK, "actual snack scene in 640×480")
+	await talk_to("ppiyak_a", "ev_snack_teacher_wait")
+	need(game.map_id == "bg_jjangpu_inside", "teacher waits until children have spoken")
+	for actor in guests:
+		var id: String = actor.actor_id
+		await talk_to(id, "ev_snack_" + id)
+		if actor == guests[0]:
+			await talk_to(id, "ev_snack_" + id)
+			need(game.lookup("progress_snack_count", 0) == 1, "repeating one friend does not count twice")
+	need(game.lookup("progress_snack_count", 0) == 5, "five distinct conversations counted")
+	var progress_disk: Variant = JSON.parse_string(FileAccess.get_file_as_string(save))
+	need(progress_disk is Dictionary and progress_disk.get("progress_snack_count", 0) == 5 and progress_disk.get("current_map") == "bg_jjangpu_inside", "snack conversations survive resuming")
+	await talk_to("ppiyak_a", "ev_flower1_5_2a")
+	need(game.map_id == "bg_jjangpu" and game.lookup("progress_snack") == 2 and game.lookup("progress_flower1_1") == 1005,
+		"teacher fades outside before the clue unlocks pond")
+	need(kids_on_map().size() == 3 and game._followers().is_empty(), "three outside friends wander, none follow")
+	need(kids_on_map().all(func(a): return a.roam_mode == "wander" and a.following == null), "outside children roam")
+	await talk_to("rockie_k", "ev_rockie_pond_clue")
+	need(opened.get("ev_flower1_5_2", false) and game.lookup("progress_pond_clue") == 1 and game.lookup("progress_flower1_1") == 1005,
+		"Rockie's replayable flashback grants a clue, not pond entry until fairy learns it")
+	await talk_to("rockie_k", "ev_daycare_rockie_k")
+	await visit(Vector2(659,2142), "ev_flower1_talk", true)
+	need(game.lookup("progress_flower1_1") == 1006 and game._followers().is_empty(), "private fairy talk opens pond with no child party")
 	await visit(Vector2(1350, 2504), "ev_gotothepond00", false)
 	need(game.map_id == "bg_pond02" and opened.get("ev_flower1_5_4", false), "pond contact plays the journey and sets up the boss")
 	await visit(Vector2(744, 412), "ev_flower1_5_5_1", false)
@@ -267,6 +311,43 @@ func run() -> void:
 		need(not npc.path.is_empty() and npc.path[0].distance_to(npc.origin) <= 64.0 and game._walkable(npc.path[0]), "ambient NPC chooses a reachable point inside its radius")
 		npc.update_actor(0.08)
 		need(npc.position.distance_to(initial) > 0.0, "ambient NPC really walks")
+	var finished_bookmark: Dictionary = game.saved_disk.duplicate(true)
+	# Check the roster for every selection after snacks, including replacement
+	# indoors when one of the two frequently seated children is the protagonist.
+	for id: String in game.KIDS:
+		game.save_data["player_char"] = id
+		game.player.change_skin(id)
+		game.save_data["progress_snack"] = 2
+		need(game.load_map("bg_jjangpu_inside", Vector2(331,407)), "load indoor free roam")
+		var inner: Array = kids_on_map().map(func(a): return a.actor_id)
+		need(game.load_map("bg_jjangpu", Vector2(563,1950)), "load outdoor free roam")
+		var outer: Array = kids_on_map().map(func(a): return a.actor_id)
+		var all := inner + outer
+		need(inner.size() == 2 and outer.size() == 3 and all.size() == 5 and not id in all and all.all(func(k): return all.count(k) == 1),
+			"%s has 5 unique other kids split 2 indoor, 3 outdoor" % id)
+
+	game.save_data = before_snack
+	game.session.clear()
+	game.save_data["player_char"] = "rockie_k"
+	game.save_data["parent_char"] = "sugar_a"
+	game.player.change_skin("rockie_k")
+	game.save_data["progress_snack"] = 2
+	game.load_map("bg_jjangpu", Vector2(659,2142))
+	var rockies: Array = game.actor_list("rockie_k")
+	need(rockies.size() == 1 and rockies[0] == game.player, "Rockie protagonist has no NPC duplicate")
+	await visit(Vector2(659,2142), "ev_flower1_talk", true)
+	need(game.lookup("progress_flower1_1") == 1006 and game.lookup("progress_pond_clue") == 1, "Rockie remembers the glowing eggs himself and unlocks pond")
+	game.saved_disk = {"current_map":"bg_jjangpu", "progress_flower1_1":1006}
+	game.save_data.erase("progress_snack")
+	game.save_data["block02"] = 1
+	game.save_data["event_followers"] = [{"follower":"summer_k", "leader":"player"}]
+	game.save_data["placed_by_map"] = {"bg_jjangpu":{"summer_k":{"id":"summer_k", "prop":false, "pos":[570,2000]}}}
+	game._migrate_private_fairy_save()
+	game.load_map("bg_jjangpu", Vector2(563,1950))
+	need(game.lookup("progress_snack") == 2 and game.lookup("progress_flower1_1") == 1006 and game.lookup("block02") == 0,
+		"old 1006 save keeps its pond unlock and free roam")
+	need(game._followers().is_empty() and kids_on_map().size() == 3, "old saved party and placed clones do not return")
+	need(game._write_save_data(finished_bookmark), "restore completed save after separate branch fixtures")
 	game.music_stop({"fade_out": 0.0})
 	game.music.stream = null
 	await create_timer(0.2).timeout

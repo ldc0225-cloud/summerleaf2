@@ -543,11 +543,12 @@ func show_prompt(text: String, yes_text: String, no_text: String, actor: String)
 	copy.text = text
 	if not actor.is_empty() and not text.is_empty():
 		var matches: Array = game.actor_list(actor)
-		if not matches.is_empty():
-			var props: Dictionary = game.data.characters.get(matches[0].actor_id, {})
-			var display_name := str(props.get("name", ""))
-			if not display_name.is_empty():
-				copy.text = "%s\n%s" % [display_name, text]
+		# An authored voice can call from another room without spawning a sprite.
+		var id: String = matches[0].actor_id if not matches.is_empty() else game._resolve(actor)
+		var props: Dictionary = game.data.characters.get(id, {})
+		var display_name := str(props.get("name", ""))
+		if not display_name.is_empty():
+			copy.text = "%s\n%s" % [display_name, text]
 	copy.visible = not text.is_empty()
 	yes.text = yes_text
 	no.text = no_text

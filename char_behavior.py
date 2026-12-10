@@ -1354,6 +1354,9 @@ def npc_entry_from_instance(npc) -> dict:
         d["interact"] = inst
     if isinstance(we.get("spawn_state"), dict) and we["spawn_state"]:
         d["spawn_state"] = dict(we["spawn_state"])
+    for key in ("spawn_when", "idle_pose"):
+        if isinstance(we.get(key), str) and we[key].strip():
+            d[key] = we[key]
     if isinstance(we.get("progress_apply"), list) and we["progress_apply"]:
         d["progress_apply"] = list(we["progress_apply"])
     # 맵 인스턴스 대화 — world_data npcs[].talk (타입 char_defs.talk 와 병합)

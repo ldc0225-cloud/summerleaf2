@@ -18,6 +18,7 @@ var right := false
 var is_prop := false
 var point_and_click := false
 var anim_name := ""
+var authored_idle_pose := "idle"
 var anim_data: Dictionary = {}
 var frames: Array[Texture2D] = []
 var anim_elapsed := 0.0
@@ -96,6 +97,9 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 	actor_id = id
 	instance_key = key
 	authored = entry
+	authored_idle_pose = str(entry.get("idle_pose", "idle")).strip_edges()
+	if authored_idle_pose.is_empty():
+		authored_idle_pose = "idle"
 	origin = at
 	position = at
 	previous = at
@@ -131,7 +135,7 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 		anim_interval = Pace.object_anim_seconds(spec)
 		draw_frame(0)
 	else:
-		select_animation("idle")
+		select_animation(authored_idle_pose)
 
 func change_skin(id: String) -> void:
 	clear_forced_animation()
@@ -317,7 +321,7 @@ func stop_for_facing() -> void:
 	cancel_event_hop()
 	clear_forced_animation()
 	previous = position
-	select_animation("idle")
+	select_animation(authored_idle_pose)
 
 func start_forced_animation(name: String, duration: float, hold: bool, loop: bool,
 		release_stop: bool, frame_ends: PackedFloat64Array, direction: String) -> void:
@@ -659,7 +663,7 @@ func update_actor(dt: float, advance_motion := true) -> void:
 			forced_time -= dt
 			if forced_time <= 0.000001:
 				clear_forced_animation()
-		var next := ("run" if roam_running else "walk") if moved.length_squared() > 0.004 else "idle"
+		var next := ("run" if roam_running else "walk") if moved.length_squared() > 0.004 else authored_idle_pose
 		if ground_jump > 0.0:
 			next = "jump"
 		# An authored move_anim is a pose, not a jump command. The original
