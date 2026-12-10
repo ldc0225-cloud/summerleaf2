@@ -146,31 +146,58 @@ func _draw_racer(i: int, pixel: Vector4) -> void:
 		draw_string_outline(font, top, display, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color("#20233a"))
 		draw_string(font, top, display, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
 
-func _draw_item(row: Dictionary, pixel: Vector4) -> void:
-	var point := Vector2(pixel.x, pixel.y)
-	if pixel.z <= 0.0 or not Rect2(-32, -32, 384, 304).has_point(point):
-		return
-	var key := str(row["asset"])
+# Same temporary marks as the original Pygame race. The special pad kind
+# wins over the effect (a summon point can be authored with "type": "speed").
+const ITEM_MARKS := {"speed": "△", "slow": "▽", "swap": "↕", "secret": "?",
+	"roulette": "↔", "summon": "☆"}
+
+static func item_mark(row: Dictionary) -> String:
+	var kind := str(row.get("kind", "normal")).to_lower()
+	var type := str(row.get("type", "speed")).to_lower()
+	return ITEM_MARKS.get(kind, ITEM_MARKS.get(type, "?"))
+
+func _item_texture(key: String) -> Texture2D:
+	if key.is_empty():
+		return null
 	if not item_art.has(key):
 		var object: Dictionary = legacy_data.objects.get(key, {})
 		var frames: Array = legacy_data.object_frames(object) if not object.is_empty() else []
 		if frames.is_empty():
 			var relative := "images/object/" + key + ".png"
 			var file: String = legacy_data.asset(relative)
-			item_art[key] = legacy_data.texture(relative) if ResourceLoader.exists(file, "Texture2D") or FileAccess.file_exists(file) else null
+			if ResourceLoader.exists(file, "Texture2D") or FileAccess.file_exists(file):
+				item_art[key] = legacy_data.texture(relative)
+			else:
+				frames = legacy_data.frames_in("images/object/" + key)
+				item_art[key] = frames[0] if not frames.is_empty() else null
 		else:
 			item_art[key] = frames[0]
-	var texture: Texture2D = item_art[key]
+	return item_art[key]
+
+func _draw_item(row: Dictionary, pixel: Vector4) -> void:
+	var point := Vector2(pixel.x, pixel.y)
+	if pixel.z <= 0.0 or not Rect2(-32, -32, 384, 304).has_point(point):
+		return
+	var texture := _item_texture(str(row.get("asset", "")).strip_edges())
 	if texture != null:
 		_draw_sprite(texture, point, pixel.z, false)
-	else:
-		var raw: Array = row["color"]
-		var ink := Color8(int(raw[0]), int(raw[1]), int(raw[2]))
-		var radius := clampf(8.0 * pixel.z, 2.0, 16.0)
-		draw_rect(Rect2(point - Vector2(radius, radius), Vector2(radius, radius) * 2.0), ink)
-		draw_rect(Rect2(point - Vector2(radius, radius), Vector2(radius, radius) * 2.0), Color.WHITE, false)
-		if row["kind"] == "secret" and radius > 4.0:
-			draw_string(font, point + Vector2(-3, 4), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#253148"))
+		return
+	var raw: Array = row["color"]
+	var ink := Color8(int(raw[0]), int(raw[1]), int(raw[2]))
+	var side := clampi(roundi(24.0 * pixel.z), 6, 32)
+	var chip := Rect2((point - Vector2(side * 0.5, side)).round(), Vector2(side, side))
+	draw_rect(chip, ink)
+	draw_rect(chip, Color("#f9f4dd"), false)
+	if side < 12 or font == null:
+		return # Horizon markers are too small for a readable symbol.
+	var mark := item_mark(row)
+	var size_px := clampi(roundi(side * 0.60), 9, 19)
+	var width := font.get_string_size(mark, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
+	var y := (font.get_ascent(size_px) - font.get_descent(size_px)) * 0.5
+	var origin := (chip.get_center() + Vector2(-width * 0.5, y)).round()
+	draw_string_outline(font, origin, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, 5, Color("#202336"))
+	draw_string_outline(font, origin, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, 1, Color.WHITE)
+	draw_string(font, origin, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, Color.WHITE)
 
 func _draw_trail(rider: Drive) -> void:
 	var color := Color.TRANSPARENT
