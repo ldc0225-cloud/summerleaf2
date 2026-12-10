@@ -12,6 +12,10 @@ var opened := {}
 var illustrations := {}
 var illustrated_dialogue := false
 var speech_art := false
+var fairy_visible_during_dialogue := false
+var flower_to_fairy_blended := false
+var fairy_to_flower_blended := false
+var captured_fairy := false
 var captured_picture := false
 var fading_in := false
 var fading_out := false
@@ -35,6 +39,10 @@ func need(ok: bool, label: String) -> bool:
 	return ok
 
 func tick() -> void:
+	var fade: Tween = game.ui.fade_tween
+	if fade != null and fade.is_valid():
+		fade.pause()
+		fade.custom_step(dt)
 	game._physics_process(dt)
 	if game.vm.active() and game.vm.top_id == "ev_gl_post_demo_mainprogress_sample":
 		_observe_arrival()
@@ -47,12 +55,24 @@ func tick() -> void:
 				fading_out = true
 			else:
 				fading_in = true
+	for morph: Dictionary in game.morph_jobs:
+		var actor = morph["actor"]
+		var old: Sprite2D = morph["ghost"]
+		if actor.visible and actor.visual.texture != null and old.texture != null and actor.visual.texture != old.texture and absf(actor.visual.modulate.a - 0.5) < 0.05 and absf(old.modulate.a - 0.5) < 0.05:
+			if actor.actor_id == "fairy1" and actor.position == Vector2(664, 2144):
+				flower_to_fairy_blended = true
+			elif actor.actor_id == "flower_fairy1_2" and flower_to_fairy_blended:
+				fairy_to_flower_blended = true
+	if game.vm.prompt == "talk" and "도와줘서 고마워!" in game.ui.copy.text:
+		var fairies: Array = game.actor_list("fairy1")
+		fairy_visible_during_dialogue = not fairies.is_empty() and fairies[0].visible and fairies[0].position == Vector2(664, 2144) and fairies[0].visual.texture != null and fairies[0].visual.modulate.a > 0.99 and is_equal_approx(fairies[0].event_zoom, 0.8)
 	if game.ui.scene_picture.visible:
-		illustrations[game.ui.scene_picture.texture.resource_path] = true
+		illustrations[game.ui.scene_picture.texture] = true
 		illustrated_dialogue = illustrated_dialogue or game.vm.prompt == "talk"
 	if not game.ui.bubble_rows.is_empty():
 		var sprite: Sprite2D = game.ui.bubble_rows[0]["sprite"]
-		speech_art = speech_art or (sprite.texture != null and sprite.texture.resource_path.contains("speechbubble"))
+		var bubble: Array = game.ui.bubble_rows[0]["frames"]
+		speech_art = speech_art or (sprite.texture != null and bubble.has(sprite.texture))
 
 func _observe_arrival() -> void:
 	var family: Array = game.actor_list("player_parent")
@@ -76,6 +96,26 @@ func settle() -> bool:
 		if game.vm.prompt in ["choice", "talk"]:
 			game.ui.yes.pressed.emit()
 		tick()
+		var fairy_shot := OS.get_environment("JJANG_FAIRY_SCREENSHOT")
+		if not captured_fairy and not fairy_shot.is_empty() and fairy_visible_during_dialogue:
+			captured_fairy = true
+			await process_frame
+			await RenderingServer.frame_post_draw
+			var fairy_screen := root.get_texture().get_image()
+			need(fairy_screen != null and fairy_screen.get_size() == Vector2i(640, 480) and fairy_screen.save_png(fairy_shot) == OK, "fairy reveal at actual viewport resolution")
+			var fairy = game.actor_list("fairy1")[0]
+			var foot := Vector2i(game._world_to_hud(fairy.position) * 2.0)
+			fairy.visual.hide()
+			await process_frame
+			await RenderingServer.frame_post_draw
+			var without_fairy := root.get_texture().get_image()
+			var changed := 0
+			for y in range(maxi(0, foot.y - 75), mini(480, foot.y)):
+				for x in range(maxi(0, foot.x - 30), mini(640, foot.x + 30)):
+					if fairy_screen.get_pixel(x, y) != without_fairy.get_pixel(x, y):
+						changed += 1
+			fairy.visual.show()
+			need(changed >= 20, "the first fairy speech has visible fairy pixels on the field")
 		var screenshot := OS.get_environment("JJANG_CHAPTER_SCREENSHOT")
 		if not captured_picture and not screenshot.is_empty() and game.ui.scene_picture.visible and game.vm.prompt == "talk":
 			captured_picture = true
@@ -192,6 +232,8 @@ func run() -> void:
 	need(not game.actor_list("flower_fairy1_2").is_empty(), "revived plant remains after map reload")
 	await visit(Vector2(659, 2142), "ev_flower1_talk", true)
 	need(game.lookup("progress_flower1_1") == 1005 and opened.get("ev_flower1_4_1", false), "first fairy dialogue plays the illustrated story")
+	need(flower_to_fairy_blended and fairy_visible_during_dialogue, "original touch crossfades to a visible fairy at the flower's feet before the first line")
+	need(fairy_to_flower_blended and game.actor_list("fairy1").is_empty(), "the same actor crossfades back to a fully visible flower")
 	need(illustrations.size() == 9 and illustrated_dialogue and not game.ui.scene_picture.visible, "all nine illustrations stay behind narrations and hide on removal")
 	need(speech_art, "character dialogue uses authored animated speech bubbles")
 	var revived: Array = game.actor_list("flower_fairy1_2")

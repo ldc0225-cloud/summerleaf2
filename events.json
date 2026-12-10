@@ -167,7 +167,7 @@
                 { "type": "CARRY", "action": "put", "holder": "player", "target": "flower1_", "pos": [660, 2146], "wait": true },
                 { "type": "PLACE", "target": "flower1_", "dir": "left", "appear": "fade", "action": "remove" },
                 { "type": "PLACE", "target": "flower_fairy1_1", "pos": [664, 2144], "persist": true },
-                { "type": "ENTITY_FX", "target": "flower1_fairy1_1", "mode": "pulse", "action": "start", "color": "255,220,100", "alpha": 160, "cycle_sec": 1.0, "persist": true },
+                { "type": "ENTITY_FX", "target": "flower_fairy1_1", "mode": "pulse", "action": "start", "color": "255,220,100", "alpha": 160, "cycle_sec": 1.0, "persist": true },
                 { "type": "SAY", "who": "player", "text": "얼른 물도 줘야지!" },
                 { "type": "RESULT", "progress_flower1_ground": 1 },
                 { "type": "RESULT", "progress_flower1_1": 1003 },
@@ -190,7 +190,7 @@
                 { "type": "CALL_EVENT", "target": "ev_wateringcan_action" },
                 { "type": "WAIT", "val": 1.0 },
                 { "type": "CHANGE", "target": "flower_fairy1_1", "to": "flower_fairy1_2", "speed": 0.8, "fade": 0.8, "persist": true },
-                { "type": "ENTITY_FX", "target": "flower1_fairy1_2", "mode": "pulse", "action": "start", "color": "255,220,100", "alpha": 160, "cycle_sec": 1.0, "persist": true },
+                { "type": "ENTITY_FX", "target": "flower_fairy1_2", "mode": "pulse", "action": "start", "color": "255,220,100", "alpha": 160, "cycle_sec": 1.0, "persist": true },
                 { "type": "CARRY", "action": "put", "holder": "player", "target": "wateringcan1", "pos": [753, 1941], "wait": true },
                 { "type": "CHANGE", "target": "wateringcan1", "to": "wateringcan2" },
                 { "type": "RESULT", "progress_wateringcan": 1001, "session": true },
@@ -206,11 +206,8 @@
             "title": "FLOWER1 4 요정 등장",
             "steps": [
                 { "type": "MOVE", "target": "player", "pos": [608, 2144], "dir": "right" },
-                { "type": "TUNE", "target": "flower_fairy1_2", "visible": false },
-                { "type": "ZOOM", "on": true, "duration_sec": 0.0, "strength": 0.8, "target": "flower_fairy1_2" },
-                { "type": "CHANGE", "target": "flower_fairy1_2", "to": "fairy1", "speed": 0.8, "fade": 0.8 },
+                { "type": "CHANGE", "target": "flower_fairy1_2", "to": "fairy1", "speed": 0.8 },
                 { "type": "ZOOM", "on": true, "duration_sec": 0.0, "strength": 0.8, "target": "fairy1" },
-                { "type": "TUNE", "target": "flower_fairy1_2", "visible": true },
                 { "type": "CONDITION", "condition": "progress_flower1_1==1005" },
                 { "type": "CALL_EVENT", "target": "ev_flower1_4_0" },
                 { "type": "CONDITION_SKIP" },
@@ -223,7 +220,7 @@
                 { "type": "CONDITION_SKIP" },
                 { "type": "WAIT", "val": 1.0 },
                 { "type": "CHANGE", "target": "fairy1", "to": "flower_fairy1_2", "speed": 0.8, "fade": 0.8, "persist": true },
-                { "type": "ENTITY_FX", "target": "flower1_fairy1_2", "mode": "pulse", "action": "start", "color": "255,220,100", "alpha": 160, "cycle_sec": 1.0, "persist": true }
+                { "type": "ENTITY_FX", "target": "flower_fairy1_2", "mode": "pulse", "action": "start", "color": "255,220,100", "alpha": 160, "cycle_sec": 1.0, "persist": true }
             ],
             "result": {},
             "map_id": "bg_jjangpu"

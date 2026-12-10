@@ -382,6 +382,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	actor_nodes.clear()
 	field_npcs.clear()
 	appearance_jobs.clear()
+	morph_jobs.clear()
 	field_art_watch.clear()
 	zoom_detail_props.clear()
 	actors_by_key.clear()
@@ -592,8 +593,26 @@ func waypoints(raw: Variant) -> PackedVector2Array:
 	return points
 
 var appearance_jobs: Array[Dictionary] = []
+var morph_jobs: Array[Dictionary] = []
 
 func update_placement(dt: float) -> void:
+	# Use the same clock as the CHANGE step so art reaches full opacity
+	# before the next line of dialogue, even on a slow display frame.
+	for index in range(morph_jobs.size() - 1, -1, -1):
+		var job: Dictionary = morph_jobs[index]
+		var actor: Actor = job["actor"]
+		var ghost: Sprite2D = job["ghost"]
+		if not is_instance_valid(actor) or actor.is_queued_for_deletion():
+			morph_jobs.remove_at(index)
+			continue
+		job["elapsed"] = float(job["elapsed"]) + dt
+		var ratio := clampf((float(job["elapsed"]) + 0.00001) / float(job["duration"]), 0.0, 1.0)
+		actor.visual.modulate.a = float(job["incoming_alpha"]) * ratio
+		ghost.modulate.a = float(job["outgoing_alpha"]) * (1.0 - ratio)
+		if ratio >= 1.0:
+			ghost.hide()
+			ghost.queue_free()
+			morph_jobs.remove_at(index)
 	for index in range(appearance_jobs.size() - 1, -1, -1):
 		var job: Dictionary = appearance_jobs[index]
 		var actor: Actor = job["actor"]
@@ -889,12 +908,9 @@ func change_event_actor(step: Dictionary) -> float:
 			_track_prop(actor, false)
 		if ghost != null:
 			actor.visual.get_parent().add_child(ghost)
-			var opacity := actor.visual.modulate.a
+			morph_jobs.append({"actor": actor, "ghost": ghost, "elapsed": 0.0, "duration": seconds,
+				"incoming_alpha": actor.visual.modulate.a, "outgoing_alpha": ghost.modulate.a})
 			actor.visual.modulate.a = 0.0
-			var crossfade := create_tween().bind_node(actor).set_parallel(true)
-			crossfade.tween_property(ghost, "modulate:a", 0.0, seconds)
-			crossfade.tween_property(actor.visual, "modulate:a", opacity, seconds)
-			crossfade.chain().tween_callback(ghost.queue_free)
 	return seconds if changed else 0.0
 
 func _carry_anchor(facing_right: bool) -> Vector2:
@@ -2204,7 +2220,12 @@ func set_camera(step: Dictionary) -> void:
 func set_zoom(step: Dictionary) -> float:
 	var target := str(step.get("target", "")).strip_edges()
 	var enabled := on(step.get("on", true))
-	var duration := clampf(float(step.get("duration_sec", 1.0)), 0.0, 30.0)
+	var duration := 0.0 if FieldArt.on(step.get("instant", false)) else 1.0
+	for key in ["duration_sec", "duration", "dur"]:
+		var value: Variant = step.get(key)
+		if value != null and str(value).strip_edges().is_valid_float():
+			duration = clampf(float(value), 0.0, 30.0)
+			break
 	var raw: Variant = step.get("val")
 	var direct := raw != null and not str(raw).strip_edges().is_empty()
 	if target.to_lower() not in ["", "camera", "cam", "screen", "global", "__global__"]:

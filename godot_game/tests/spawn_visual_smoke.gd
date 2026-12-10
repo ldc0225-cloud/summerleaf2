@@ -48,6 +48,10 @@ func pixels(real: Actor) -> void:
 	var small: Rect2i = await sample(frog, view)
 	need(small.size.x > 0 and absf(enlarged.size.x - 1.5 * small.size.x) <= 2.0, "actual pond art is 1.5x wide")
 	need(small.size.y > 0 and absf(enlarged.size.y - 1.5 * small.size.y) <= 2.0 and absi(enlarged.end.y - small.end.y) <= 1, "actual pond art grows upward at fixed feet")
+	frog.set_entity_fx({"zoom": 0.75}, false)
+	var reduced: Rect2i = await sample(frog, view)
+	need(absf(reduced.size.x - 0.75 * small.size.x) <= 2.0 and absi(reduced.end.y - small.end.y) <= 1,
+		"ENTITY_FX resizes rendered pixels around the same feet")
 	view.queue_free()
 
 func run() -> void:
@@ -98,6 +102,46 @@ func run() -> void:
 	game.load_map(POND, Vector2(758, 416))
 	frog = game.actors_by_key["frog01_1"]
 	need(frog.visual.material != null and is_equal_approx(frog.base_zoom, 1.25), "saved event effect roundtrips separately")
+
+
+	# The editor's ENTITY_FX zoom is an absolute art size; targeted ZOOM
+	# multiplies it and leaves world camera and collision alone.
+	var camera_before: float = game.zoom
+	var feet := frog.position
+	game.entity_fx({"target": "frog01_1", "zoom": 1.75})
+	need(is_equal_approx(frog.art_zoom(), 1.75) and is_equal_approx(frog.base_zoom, 1.25)
+		and frog.position == feet and frog.shadow.scale == Vector2.ONE and frog.visual.material != null
+		and game._npc_blocker(feet + Vector2(9, -4), frog.z_index) == frog
+		and game._npc_blocker(feet + Vector2(10, -4), frog.z_index) == null,
+		"isolated zoom changes art without replacing existing tint, foot, oval or placement size")
+	game.place({"target": "frog01_1", "persist": true})
+	need(float(game.save_data["placed_by_map"][POND]["frog01_1"]["zoom"]) == 1.25,
+		"unrelated save during temporary zoom records authored placement only")
+	need(game.set_zoom({"target": "frog01_1", "strength": 0.5, "instant": true}) == 0.0
+		and is_equal_approx(frog.art_zoom(), 0.875) and game.zoom == camera_before
+		and is_equal_approx(frog.visual.transform.x.length(), 0.875),
+		"targeted instant multiplies only the frog art")
+	var duration: float = game.set_zoom({"target": "frog01_1", "val": 0.75, "duration": 0.2})
+	for frame in 13:
+		frog.update_actor(1.0 / 60.0, false)
+	need(is_equal_approx(duration, 0.2) and is_equal_approx(frog.art_zoom(), 1.3125)
+		and game.zoom == camera_before, "duration alias finishes at target without affecting camera")
+	game._event_ended("test", true)
+	need(is_equal_approx(frog.art_zoom(), 1.25) and frog.visual.material != null, "event clears both temporary zoom controls")
+	game.entity_fx({"target": "frog01_1", "mode": "off", "zoom": 0.75, "persist": true})
+	game.load_map(POND, Vector2(758, 416))
+	frog = game.actors_by_key["frog01_1"]
+	need(is_equal_approx(frog.art_zoom(), 0.75) and frog.visual.material == null
+		and is_equal_approx(frog.base_zoom, 1.25), "persisted zoom-only attracts no tint and survives map reload")
+	game.entity_fx({"target": "frog01_1", "action": "stop"})
+	need(is_equal_approx(frog.art_zoom(), 1.0), "temporary stop clears zoom")
+	game._event_ended("test", true)
+	need(is_equal_approx(frog.art_zoom(), 0.75), "cleanup restores persisted zoom after stop")
+	game.entity_fx({"target": "frog01_1", "action": "stop", "persist": true})
+	game.load_map(POND, Vector2(758, 416))
+	frog = game.actors_by_key["frog01_1"]
+	need(is_equal_approx(frog.art_zoom(), 1.0) and frog.visual.material == null,
+		"persistent stop survives re-entry without mutating the placement size")
 
 	var spec: Dictionary = game.data.characters["flower_fairy1"].duplicate(true)
 	spec["dir"] = "right"

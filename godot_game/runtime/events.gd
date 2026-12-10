@@ -331,7 +331,11 @@ func perform(step: Dictionary, state: Dictionary) -> void:
 				and str(before.get("action", "")).to_lower() == "remove")
 			# The race exit supplies a separate WAIT before the map switch and
 			# brings its progress caption back while the return fade is running.
-			if not picture_overlap and top_id != "ev_racing_exit":
+			# The original landing plays the splash (and then the fall poses)
+			# during the rising blue tint. Look at the current stack frame:
+			# this authored sequence is usually a CALL_EVENT.
+			var bullfrog_landing := str(state.get("id", "")) == "ev_flower1_5_5_2"
+			if not picture_overlap and not bullfrog_landing and top_id != "ev_racing_exit":
 				pause = seconds
 		"SAY", "NOTICE":
 			var label: String = game.line_text(str(step.get("text", "")))

@@ -691,7 +691,7 @@ func _update_say_bubbles(dt: float) -> void:
 		sprite.texture = frames[floori(bubble_elapsed / 0.14) % frames.size()]
 		var feet: Vector2 = game._world_to_hud(actor.position)
 		var extent: Vector2 = actor.visual.texture.get_size()
-		var draw_scale: float = actor.base_zoom * actor.event_zoom * game.zoom * 0.5
+		var draw_scale: float = actor.art_zoom() * game.zoom * 0.5
 		var anchor := feet + Vector2(10.0, -10.0 - extent.y * draw_scale -
 			(actor.height_offset + actor.ground_jump) * game.zoom * 0.5)
 		sprite.position = anchor.round()

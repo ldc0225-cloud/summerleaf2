@@ -45,6 +45,7 @@ const TRAIL_CAP := 160
 var follow_distance := 28.0
 var follow_speed := Pace.DIRECT_SPEED
 var base_zoom := 1.0
+var effect_zoom := -1.0
 var event_zoom := 1.0
 var event_zoom_origin := 1.0
 var event_zoom_target := 1.0
@@ -185,24 +186,69 @@ func _setup_definition_fx(raw: Variant) -> void:
 		restore_entity_tint()
 
 func restore_entity_tint() -> void:
+	effect_zoom = -1.0
+	_update_sprite_basis()
+	_clear_entity_tint()
 	set_entity_fx(definition_tint if persisted_fx.is_empty() else persisted_fx, false)
 
+func _clear_entity_tint() -> void:
+	if tint_material != null:
+		visual.material = null
+		tint_material = null
+
 func set_entity_fx(step: Dictionary, persist: bool) -> void:
-	if persist:
-		persisted_fx = step.duplicate()
-	var mode := str(step.get("mode", "pulse")).strip_edges().to_lower()
-	var action := str(step.get("action", "start")).strip_edges().to_lower()
-	if step.is_empty() or mode in ["off", "none", "clear", "stop"] or action in ["stop", "clear", "off", "remove", "end"]:
-		if tint_material != null:
-			visual.material = null
-			tint_material = null
+	if step.is_empty():
 		return
-	var rgb := str(step.get("color", "255,240,160")).split(",")
+	var mode := str(step.get("mode", step.get("efx_mode", step.get("fx_mode", "")))).strip_edges().to_lower()
+	var action := str(step.get("action", step.get("cmd", "start"))).strip_edges().to_lower()
+	var stop: bool = action in ["stop", "clear", "off", "remove", "end"] or step.get("enabled") == false or not FieldArt.on(step.get("on", true))
+	var no_tint := mode in ["off", "none", "clear", "stop"]
+	var color: Variant = step.get("color", step.get("efx_color", step.get("rgb")))
+	var alpha: Variant = step.get("alpha", step.get("efx_alpha"))
+	var cycle: Variant = step.get("cycle_sec", step.get("efx_cycle_sec", step.get("speed")))
+	var tint_fields := color != null or alpha != null or cycle != null
+	var applies_tint := not no_tint and (not mode.is_empty() or tint_fields)
+	if persist:
+		# Serialize size independently of the current PLACE/map size. A
+		# zoom-only event leaves the prior permanent color settings intact.
+		var saved := persisted_fx.duplicate() if not persisted_fx.is_empty() else definition_tint.duplicate()
+		if stop or no_tint or applies_tint:
+			var old_zoom: Variant = saved.get("zoom")
+			saved.clear()
+			if old_zoom != null:
+				saved["zoom"] = old_zoom
+			if stop or no_tint:
+				saved["mode"] = "off"
+			elif applies_tint:
+				saved["mode"] = mode if not mode.is_empty() else "pulse"
+				if color != null:
+					saved["color"] = color
+				if alpha != null:
+					saved["alpha"] = alpha
+				if cycle != null:
+					saved["cycle_sec"] = cycle
+		if stop or (no_tint and not tint_fields and not step.has("zoom")):
+			saved["zoom"] = 1.0
+		elif step.has("zoom"):
+			saved["zoom"] = clampf(FieldArt.number(step["zoom"], 1.0), 0.5, 2.0)
+		persisted_fx = saved
+	if stop or (no_tint and not tint_fields and not step.has("zoom")):
+		effect_zoom = 1.0
+		_update_sprite_basis()
+	elif step.has("zoom"):
+		effect_zoom = clampf(FieldArt.number(step["zoom"], 1.0), 0.5, 2.0)
+		_update_sprite_basis()
+	if stop or no_tint:
+		_clear_entity_tint()
+		return
+	if not applies_tint:
+		return
+	var rgb := str(color if color != null else "255,240,160").split(",")
 	var tint := Color(1.0, 0.94, 0.63)
 	if rgb.size() == 3:
 		tint = Color8(int(rgb[0]), int(rgb[1]), int(rgb[2]))
-	fx_peak = clampf(float(step.get("alpha", 160.0)) / 255.0, 0.0, 1.0)
-	fx_cycle = clampf(float(step.get("cycle_sec", 1.0)), 0.15, 30.0)
+	fx_peak = clampf(FieldArt.number(alpha, 160.0) / 255.0, 0.0, 1.0)
+	fx_cycle = clampf(FieldArt.number(cycle, 1.0), 0.15, 30.0)
 	fx_pulse = not mode in ["tint", "cover", "solid", "overlay"]
 	fx_phase = 0.0
 	# New material means a crossfade snapshot retains its previous tint.
@@ -489,8 +535,11 @@ func _sort_offset() -> Vector2:
 			shadow.position = -offset
 	return offset
 
+func art_zoom() -> float:
+	return (effect_zoom if effect_zoom >= 0.0 else base_zoom) * event_zoom
+
 func _update_sprite_basis() -> void:
-	var amount := base_zoom * event_zoom
+	var amount := art_zoom()
 	var width := float(visual.texture.get_width()) if sprite_wall and visual.texture != null else 1.0
 	var basis := FieldArt.sprite_basis(projection_tilt, projection_skew, width, amount, sprite_upright, sprite_wall_angle, sprite_wall)
 	basis.origin = FieldArt.visual_lift(height_offset + ground_jump, projection_tilt, projection_skew) - _sort_offset()
@@ -507,7 +556,7 @@ func set_art_zone(zone: Dictionary) -> void:
 func update_art_visibility(focus: Node2D, tilted: bool) -> void:
 	var alpha := 0.0 if backdrop_tilt_only and not tilted else sprite_alpha
 	if alpha > 0.0 and sprite_hide_player and is_instance_valid(focus) and focus.visible and visual.texture != null:
-		var bitmap := visual.texture.get_size() * (base_zoom * event_zoom)
+		var bitmap := visual.texture.get_size() * art_zoom()
 		if FieldArt.occludes(position, z_index, height_offset, bitmap, focus.position, focus.z_index):
 			alpha = minf(alpha, FieldArt.HIDE_ALPHA)
 	art_alpha = alpha
