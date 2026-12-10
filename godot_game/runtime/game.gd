@@ -15,6 +15,7 @@ const Pace := preload("res://runtime/field_pace.gd")
 const Racing := preload("res://runtime/racing.gd")
 const Baseball := preload("res://runtime/baseball.gd")
 const BaseballRules := preload("res://runtime/baseball_rules.gd")
+const Weeding := preload("res://runtime/garden_weeding.gd")
 const Fishing := preload("res://runtime/fishing.gd")
 const Bullfrog := preload("res://runtime/bullfrog.gd")
 const BullfrogArena := preload("res://runtime/bullfrog_arena.gd")
@@ -74,6 +75,10 @@ var lotus_options_were_visible := false
 var bullfrog: Bullfrog
 var bullfrog_return: Dictionary = {}
 var bullfrog_exit_outcome := -1
+var weeding: Weeding
+var weeding_options_were_visible := false
+var weeding_flag := ""
+var swing_win_flag := ""
 var fishing: Fishing
 var hidden_party: Dictionary = {}
 var fishing_options_were_visible := false
@@ -345,6 +350,8 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	if tex == null or mask_image == null:
 		push_warning("Map art or mask unavailable: " + id)
 		return false
+	if is_instance_valid(weeding):
+		_close_weeding()
 	if is_instance_valid(fishing):
 		_close_fishing()
 	if is_instance_valid(bullfrog):
@@ -1574,7 +1581,7 @@ func development_command(step: Dictionary) -> bool:
 			options_button.show()
 			return true
 		"start_swing_ride":
-			return _start_swing()
+			return _start_swing(step)
 		"start_lotus_cross":
 			return _start_lotus(step)
 		"stop_lotus_cross":
@@ -1584,6 +1591,8 @@ func development_command(step: Dictionary) -> bool:
 			return _start_bullfrog(step)
 		"return_from_bullfrog":
 			return _return_bullfrog()
+		"start_weeding":
+			return _start_weeding(step)
 		"start_fishing":
 			return _start_fishing(step)
 		"return_from_fishing":
@@ -1596,7 +1605,7 @@ func development_command(step: Dictionary) -> bool:
 	return false
 
 func field_activity_active() -> bool:
-	return is_instance_valid(racing) or is_instance_valid(baseball) or is_instance_valid(fishing) or is_instance_valid(bullfrog) or _lotus_active() or _swing_active()
+	return is_instance_valid(weeding) or is_instance_valid(racing) or is_instance_valid(baseball) or is_instance_valid(fishing) or is_instance_valid(bullfrog) or _lotus_active() or _swing_active()
 
 func _suspend_activity_field() -> void:
 	options_button.hide()
@@ -1765,9 +1774,10 @@ func _baseball_input(event: InputEvent) -> void:
 func _swing_active() -> bool:
 	return is_instance_valid(swing) and swing.active()
 
-func _start_swing() -> bool:
+func _start_swing(step: Dictionary = {}) -> bool:
 	if not is_instance_valid(swing) or field_activity_active():
 		return false
+	swing_win_flag = str(step.get("win_flag", "")).strip_edges()
 	swing_options_were_visible = options_button.visible
 	_suspend_activity_field()
 	swing_source = ""
@@ -1781,6 +1791,10 @@ func cancel_swing() -> void:
 		_finish_swing()
 
 func _finish_swing() -> void:
+	if swing.landed_jump and swing_win_flag.begins_with("progress_"):
+		save_data[swing_win_flag] = 1
+		session.erase(swing_win_flag)
+	swing_win_flag = ""
 	swing.end()
 	swing_source = ""
 	player.previous = player.position
@@ -1966,6 +1980,56 @@ func _bullfrog_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		bullfrog.jump_to(bullfrog.battle.arena.tile_at(screen_to_world(event.position)))
 
+func _start_weeding(step: Dictionary) -> bool:
+	if field_activity_active():
+		return false
+	var mode := str(step.get("mode", "story")).to_lower()
+	if mode not in ["story", "replay"]:
+		return false
+	var unlock := str(step.get("unlock_flag", "progress_weeding_unlocked")).strip_edges()
+	if not unlock.begins_with("progress_"):
+		return false
+	if mode == "replay" and not preview_mode and lookup(unlock, 0) != 1:
+		session["weeding_result"] = "locked"
+		return true
+	session["weeding_result"] = "playing"
+	weeding_flag = unlock
+	weeding_options_were_visible = options_button.visible
+	_suspend_activity_field()
+	weeding = Weeding.new()
+	weeding.z_index = 14
+	ui.add_child(weeding)
+	weeding.setup(data, step, int(save_data.get("weeding_best", 0)))
+	weeding.finished.connect(_finish_weeding)
+	if vm.active():
+		vm.prompt = "activity"
+	return true
+
+func _close_weeding() -> void:
+	weeding.hide()
+	weeding.queue_free()
+	weeding = null
+	weeding_flag = ""
+	_restore_activity_party()
+	options_button.visible = weeding_options_were_visible
+	if vm.prompt == "activity":
+		vm.prompt = ""
+
+func _finish_weeding(cleared: bool, points: int) -> void:
+	if not is_instance_valid(weeding):
+		return
+	var story := weeding.story
+	var unlock := weeding_flag
+	_close_weeding()
+	if cleared and story:
+		apply_result({unlock: 1}, false)
+	elif cleared and points > int(save_data.get("weeding_best", 0)):
+		save_data["weeding_best"] = points
+		if not _save_preferences():
+			push_warning("Could not save the weeding record.")
+	session["weeding_result"] = "cleared" if cleared else "cancelled"
+	session["weeding_score"] = points
+
 func _start_fishing(step: Dictionary) -> bool:
 	if field_activity_active():
 		return false
@@ -2060,6 +2124,11 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if demo_exiting or selection_pending:
 		return
+	if is_instance_valid(weeding):
+		if event.is_action_pressed("menu", false):
+			weeding.leave()
+		get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(racing):
 		if not vm.active():
 			racing.input_event(event)
@@ -2108,6 +2177,8 @@ func _physics_process(dt: float) -> void:
 		if not vm.active() and startup_phase == 2 and not field_activity_active():
 			_field_move(dt)
 		vm.update(dt)
+		if is_instance_valid(weeding):
+			weeding.tick(dt)
 		var allow_ambient := not field_activity_active()
 		var talking := vm.prompt in ["talk", "auto"]
 		for actor: Actor in actor_nodes:
@@ -2487,7 +2558,9 @@ func _load_save() -> void:
 		var prefs: Variant = JSON.parse_string(FileAccess.get_file_as_string(prefs_file))
 		if prefs is Dictionary:
 			for key in PREFERENCE_KEYS:
-				if prefs.has(key) and (not save_data.has(key) or key in ["display_present_mode", "music_enabled"]):
+				if key == "weeding_best" and prefs.has(key):
+					save_data[key] = maxi(int(save_data.get(key, 0)), int(prefs[key]))
+				elif prefs.has(key) and (not save_data.has(key) or key in ["display_present_mode", "music_enabled"]):
 					save_data[key] = prefs[key]
 	_apply_display_present_mode(str(save_data.get("display_present_mode", "smooth" if bool(save_data.get("smooth", false)) else "fit")))
 	music.stream_paused = not bool(save_data.get("music_enabled", true))
@@ -2575,7 +2648,7 @@ func line_text(text: String) -> String:
 	return text.replace("\"player\"", display_name).replace("{player_call}", display_name)
 
 const PREFERENCE_KEYS := ["display_present_mode", "music_enabled", "racing_minimap_enabled",
-	"racing_mode7_quality", "baseball_records", "racing_records"]
+	"racing_mode7_quality", "baseball_records", "racing_records", "weeding_best"]
 
 func _save_preferences() -> bool:
 	if preview_mode:

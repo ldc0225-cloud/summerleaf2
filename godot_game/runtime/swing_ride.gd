@@ -60,7 +60,10 @@ func update_seat() -> void:
 	seat = anchor + Vector2(0, depth_unit * length * multiplier)
 	queue_redraw()
 
+var landed_jump := false
+
 func begin() -> void:
+	landed_jump = false
 	state = State.APPROACH
 	elapsed = 0.0
 	stop_elapsed = 0.0
@@ -176,6 +179,7 @@ func tick(dt: float) -> void:
 			player.position = from.lerp(to, t)
 			player.ground_jump = jump_height * (1.0 - t) + 34.0 * sin(t * PI)
 			if t >= 1.0:
+				landed_jump = true
 				state = State.DONE
 	player.refresh_height()
 	player.select_animation(anim)

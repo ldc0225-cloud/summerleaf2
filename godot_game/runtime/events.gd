@@ -164,7 +164,7 @@ func can_skip() -> bool:
 	return escape_at >= 0 and (escape_overlay.is_empty() or not game.overlay_active(escape_overlay))
 
 func confirm(accept := true) -> void:
-	if not active():
+	if not active() or prompt == "activity":
 		return
 	if prompt == "screen":
 		game.ui.tap_picture()

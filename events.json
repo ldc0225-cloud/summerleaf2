@@ -985,6 +985,20 @@
             "result": {},
             "map_id": "bg_jjangpu"
         },
+        "ev_jjangpu_weeding_story": {
+            "title": "GAME 잡초 뽑기 (단서 찾기)",
+            "steps": [
+                { "type": "DEV_CMD", "cmd": "start_weeding", "mode": "story", "unlock_flag": "progress_weeding_unlocked", "clue_text": "잎 밑에서 반짝이는 조개껍데기를 찾았어!" }
+            ],
+            "map_id": "bg_jjangpu"
+        },
+        "ev_jjangpu_weeding_replay": {
+            "title": "GAME 잡초 뽑기 (기록 도전)",
+            "steps": [
+                { "type": "DEV_CMD", "cmd": "start_weeding", "mode": "replay", "unlock_flag": "progress_weeding_unlocked", "seconds": 25 }
+            ],
+            "map_id": "bg_jjangpu"
+        },
         "ev_jjangpu_gotothetown": {
             "title": "go to the town",
             "steps": [

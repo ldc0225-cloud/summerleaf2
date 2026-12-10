@@ -136,12 +136,15 @@ func run() -> void:
 	check_projection()
 	game.place({"target":"dani_k","pos":[810,1895]})
 	game.follow({"follower":"dani_k","leader":"player"},true)
+	var ride_step: Dictionary = game.data.event("ev_jjangpu_swing")["steps"][0]
+	ride_step["win_flag"] = "progress_swing_story"
 	if not enter_ride():
 		quit(1)
 		return
 	need(not game.actor_list("dani_k")[0].visible and not game.write_save(), "riding suppresses followers and saves")
 	need(game.player.height_offset >= 10.0, "mounted character uses the seat height")
 	step(215)
+	need(game.lookup("progress_swing_story", 0) == 0, "ordinary dismount does not advance the story")
 	need(not game.swing.active() and game.player.height_offset == 0.0, "without pumping, automatically dismounts")
 	if not enter_ride():
 		quit(1)
@@ -178,7 +181,9 @@ func run() -> void:
 	press(false)
 	need(game.swing.state == Ride.State.JUMP and game.swing.jump_level >= 1 and game.swing.jump_level <= 10, "front release sends the rider into a graded jump")
 	var destination: Vector2 = game.swing.to
+	need(game.lookup("progress_swing_story", 0) == 0, "jump has not completed in midair")
 	step(35)
+	need(game.lookup("progress_swing_story", 0) == 1, "the authored story flag is recorded on landing")
 	need(not game.swing.active() and game.player.position == destination and game.player.ground_jump == 0, "lands on the walkable field")
 	need(game.actor_list("dani_k")[0].visible and game.actor_list("dani_k")[0].following == game.player, "party rejoins without changing the roster")
 	if not enter_ride():
@@ -191,7 +196,9 @@ func run() -> void:
 		need(world_frame != null and rendered_rope_is_vertical(world_frame), "both rendered red ropes stay in straight vertical columns")
 		var frame := root.get_texture().get_image()
 		need(frame != null and frame.save_png(shot) == OK, "rendered original swing and HUD")
+	game.save_data.erase("progress_swing_story")
 	game.ui.swing_exit.pressed.emit()
+	need(game.lookup("progress_swing_story", 0) == 0, "cancelling does not advance the story")
 	need(not game.swing.active() and not game.ui.swing_exit.visible and game.player.position == Vector2(810,1908), "cancel restores the field entry position")
 	print("SWING_SMOKE checks=", checks, " failures=", failed)
 	game.queue_free()

@@ -288,7 +288,7 @@ OVERLAY_MODE_OPTS = ["", "fade", "scroll"]
 OVERLAY_SCROLL_OPTS = ["", "left", "right", "up", "down"]
 YSORT_OPTS = ["", "ground", "visual"]
 EVT_STOP_OPTS = ["", "break_loop"]
-DEV_CMD_OPTS = ["", "start_fishing", "start_swing_ride", "start_activity"]
+DEV_CMD_OPTS = ["", "start_fishing", "start_swing_ride", "start_weeding", "start_activity"]
 ANIM_RELEASE_OPTS = ["", "stop"]
 
 
@@ -485,7 +485,16 @@ def _script_form_spec_core(node) -> list:
     if k == "EVT_STOP_BEGIN":
         return [("action", "동작", "evt_stop")]
     if k == "DEV_CMD":
-        return [("cmd", "명령", "dev_cmd")]
+        cmd = str(node.get("cmd", ""))
+        fields = [("cmd", "명령", "dev_cmd")]
+        if cmd == "start_weeding":
+            fields.extend([("mode", "방식 (story: 단서 / replay: 기록)", "line"),
+                           ("clue_text", "본편 보물 안내", "memo"),
+                           ("seconds", "기록판 제한 시간 (초)", "num"),
+                           ("unlock_flag", "자유놀이 해금 조건 키", "line")])
+        elif cmd in {"start_swing_ride", "start_fishing"}:
+            fields.append(("win_flag", "성공 시 기록할 진행 키", "line"))
+        return fields
     if k == "CONDITION":
         return [
             ("condition", "조건식", "line"),
