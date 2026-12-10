@@ -75,8 +75,16 @@ def build_npc_def(name: str, world_entry: Optional[dict] = None) -> dict:
     merged = _deep_merge(base, entry.get("overrides") or {})
     if entry.get("talk"):
         merged["talk"] = _deep_merge(merged.get("talk") or {}, entry["talk"])
-    if entry.get("behavior"):
-        merged["behavior"] = _deep_merge(merged.get("behavior") or {}, entry["behavior"])
+    behavior = entry.get("behavior")
+    base_behavior = merged.get("behavior")
+    if isinstance(base_behavior, str):
+        base_behavior = {"mode": base_behavior}
+    if isinstance(behavior, str):
+        behavior = {"mode": behavior}
+    merged["behavior"] = _deep_merge(
+        base_behavior if isinstance(base_behavior, dict) else {},
+        behavior if isinstance(behavior, dict) else {},
+    )
     if entry.get("interact"):
         merged["interact"] = _deep_merge(merged.get("interact") or {}, entry["interact"])
     if base.get("spawn_state") or entry.get("spawn_state"):
@@ -1347,6 +1355,9 @@ def npc_entry_from_instance(npc) -> dict:
                     except (TypeError, ValueError):
                         pass
         d["behavior"] = beh
+    elif str((we["behavior"].get("mode") if isinstance(we.get("behavior"), dict)
+              else we.get("behavior")) or "").lower() == "idle":
+        d["behavior"] = "idle"
     elif wps:
         d["waypoints"] = [[int(p[0]), int(p[1])] for p in wps]
     inst = getattr(npc, "interact_instance", None)
@@ -1354,7 +1365,7 @@ def npc_entry_from_instance(npc) -> dict:
         d["interact"] = inst
     if isinstance(we.get("spawn_state"), dict) and we["spawn_state"]:
         d["spawn_state"] = dict(we["spawn_state"])
-    for key in ("spawn_when", "idle_pose"):
+    for key in ("spawn_when", "idle_pose", "dir"):
         if isinstance(we.get(key), str) and we[key].strip():
             d[key] = we[key]
     if isinstance(we.get("progress_apply"), list) and we["progress_apply"]:

@@ -4425,7 +4425,7 @@ class GameFlow:
         self._zone_player_inside[mid] = now_inside
         return None
 
-    def save_editor_data(self, map_id, objs, npcs):
+    def editor_entity_snapshot(self, objs, npcs):
         """에디터 전용 world_data.json 저장.
         런타임 FOLLOW/PLACE persist 동행은 제외 — 그건 save_data.event_followers/placed.
         """
@@ -4511,11 +4511,16 @@ class GameFlow:
         safe_objs = [o for o in (objs or []) if not _is_runtime_party_entity(o)]
         safe_npcs = [n for n in (npcs or []) if not _is_runtime_party_entity(n)]
 
-        self.world_data[map_id]["objects"] = [_object_entry_from_instance(o) for o in safe_objs]
         from char_behavior import npc_entry_from_instance
 
-        self.world_data[map_id]["npcs"] = [npc_entry_from_instance(n) for n in safe_npcs]
+        return {
+            "objects": [_object_entry_from_instance(o) for o in safe_objs],
+            "npcs": [npc_entry_from_instance(n) for n in safe_npcs],
+        }
 
+    def save_editor_data(self, map_id, objs, npcs):
+        """현재 맵의 배치를 world_data.json에 저장."""
+        self.world_data[map_id].update(self.editor_entity_snapshot(objs, npcs))
         try:
             raw_json = json.dumps(self.world_data, indent=4, ensure_ascii=False)
             

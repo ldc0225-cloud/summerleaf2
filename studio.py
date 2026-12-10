@@ -33,7 +33,7 @@ if ROOT not in sys.path:
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 try:
-    from PySide6.QtCore import Qt, Signal, QRectF, QPointF
+    from PySide6.QtCore import Qt, Signal, QRectF, QPointF, QTimer
     from PySide6.QtGui import (
         QAction,
         QBrush,
@@ -69,6 +69,7 @@ try:
         QScrollArea,
         QDialog,
         QDialogButtonBox,
+        QInputDialog,
         QGraphicsView,
         QGraphicsScene,
         QGraphicsRectItem,
@@ -82,6 +83,8 @@ import pygame
 from data import CHAR_ASSETS, OBJ_ASSETS, UI_FONT_FILES, music_track_ids
 from story import consume_argv_option, launch_pc_tool
 from tools.editor_guard import changed_files, take_revisions
+from tools.editor_navigation import linked_event_ids, relay, start_inbox
+from tools.episode_reading import dialogue_lines
 
 SHARED_FILES = ("events.json", "studio_config.json", "world_data.json", "object_defs.json", "char_defs.json")
 
@@ -2741,8 +2744,14 @@ class StudioWindow(QMainWindow):
         tb.addAction(act_val)
         tb.addAction(act_jump)
         tb.addAction(act_godot)
+        act_ed.setText("Editor에서 위치 보기 · F6")
+        act_ed.setToolTip("선택한 장면에 연결된 NPC나 이벤트 박스를 맵 에디터에서 엽니다.")
         tb.addAction(act_ed)
         tb.addAction(act_flow)
+        act_read = QAction("에피소드 읽기", self)
+        act_read.setToolTip("여러 장면의 대사를 이야기 순서로 보고 바로 고칩니다.")
+        act_read.triggered.connect(self.open_episode_reading)
+        tb.addAction(act_read)
         act_help = QAction("사용 도움말 · F1", self)
         act_help.setShortcut(QKeySequence("F1"))
         act_help.triggered.connect(self.show_workflow_help)
@@ -4297,7 +4306,10 @@ class StudioWindow(QMainWindow):
                     })
             for key in ("objects", "npcs"):
                 for ent in m.get(key) or []:
-                    if _entity_event_id(ent) != want:
+                    if not isinstance(ent, dict):
+                        continue
+                    spec = _interact_spec_for_name(str(ent.get("name") or ""), ent)
+                    if want not in linked_event_ids({"interact": spec}):
                         continue
                     pos = ent.get("pos") or []
                     xy = None
@@ -4312,6 +4324,7 @@ class StudioWindow(QMainWindow):
                         "pos": xy,
                         "event_id": want,
                         "target": name,
+                        "instance": str(ent.get("instance_id") or ""),
                         "label": f"말걸기 {name}",
                     })
         return out
@@ -4861,8 +4874,8 @@ class StudioWindow(QMainWindow):
 
     def show_workflow_help(self):
         QMessageBox.information(self, "스튜디오 사용 도움말",
-            "장면 만들기: 지도나 목록에서 이벤트 선택 → 오른쪽 입력칸에서 대사·동작 수정 → 저장. "
-            "이벤트 박스의 위치와 실행 방식은 맵 에디터(F6)에서 바꿉니다.\n\n"
+            "이야기 검수: ‘에피소드 읽기’에서 여러 장면의 대사를 이어 읽고, 대사를 두 번 눌러 고칩니다. "
+            "NPC나 이벤트 박스 위치를 바꿀 때는 ‘Editor에서 위치 보기’(F6)를 누르세요.\n\n"
             "장면 검수: Shift+F5는 Godot, F5는 원본 Pygame. ‘바로 재생’은 장면을 즉시 열고, "
             "‘이벤트 박스 발동 검수’는 맵에 진입해 발동 조건과 터치 안내를 그대로 확인합니다. "
             "검수는 본편 저장과 기록을 바꾸지 않지만, ‘저장 후 재생’을 선택하면 편집한 원본 데이터는 저장됩니다.\n\n"
@@ -4913,8 +4926,12 @@ class StudioWindow(QMainWindow):
             if idx >= 0:
                 self.map_filter.setCurrentIndex(idx)
             self.map_view.set_view(mid, None, want)
-        if want:
-            self._select_by_event_id(want)
+        if want and not self._select_by_event_id(want):
+            self.search.clear()
+            self.map_filter.setCurrentIndex(0)
+            self.view_combo.setCurrentIndex(2)
+            if not self._select_by_event_id(want):
+                self.statusBar().showMessage(f"이벤트를 찾지 못했습니다: {want} · 다른 창에서 먼저 저장하세요.")
 
     def jump_to_game(self):
         eid, _mid, _pos, stage_spec = self._selected_playable()
@@ -5060,18 +5077,244 @@ class StudioWindow(QMainWindow):
         except Exception as e:
             QMessageBox.warning(self, "Godot 장면 검수", str(e))
 
+    def open_episode_reading(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("에피소드 읽기 · 대사 검수")
+        dialog.resize(860, 640)
+        layout = QVBoxLayout(dialog)
+        info = QLabel("장면을 이야기 순서로 읽으세요. ‘순서 자유’는 플레이 순서를 뜻하지 않습니다. 대사를 두 번 누르면 수정합니다.")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        chapters = QComboBox()
+        readable = [c for c in self.meta.get("chapters", []) if isinstance(c, dict)]
+        for index, chapter in enumerate(readable):
+            chapters.addItem(chapter.get("title") or chapter.get("id"), index)
+        layout.addWidget(chapters)
+        tree = QTreeWidget()
+        tree.setHeaderLabels(["장면 / 화자", "대사 (두 번 눌러 수정)"])
+        tree.setColumnWidth(0, 255)
+        tree.setWordWrap(True)
+        layout.addWidget(tree, 1)
+        setup = QHBoxLayout()
+        layout.addLayout(setup)
+        hint = QLabel("대사와 읽는 순서는 완료 후 Studio에서 저장하세요. 읽는 순서를 바꿔도 게임 진행 순서는 그대로입니다.")
+        layout.addWidget(hint)
+
+        def current_chapter():
+            index = chapters.currentData()
+            return readable[index] if isinstance(index, int) else None
+
+        def populate(keep_group=None, keep_event=None):
+            tree.clear()
+            chapter = current_chapter() or {}
+            restore = None
+            for group_index, group in enumerate(chapter.get("reading", [])):
+                label = str(group.get("title") or "장면")
+                if group.get("unordered"):
+                    label += " (순서 자유)"
+                if group.get("note"):
+                    label += " · " + str(group["note"])
+                parent = QTreeWidgetItem(tree, [label])
+                parent.setData(0, R_STAGE, group_index)
+                if keep_group == group_index:
+                    restore = parent
+                for event_index, eid in enumerate(group.get("events", [])):
+                    _section, _id, ev = self._find_event(eid)
+                    if ev is None:
+                        node = QTreeWidgetItem(parent, [str(eid), "연결된 이벤트 없음"])
+                    else:
+                        node = QTreeWidgetItem(parent, [ev.get("title") or eid])
+                    node.setData(0, R_INDEX, eid)
+                    node.setData(0, R_STAGE, event_index)
+                    if (keep_group, keep_event) == (group_index, event_index):
+                        restore = node
+                    for path, line in dialogue_lines((ev or {}).get("steps", [])):
+                        who = str(line.get("who") or line.get("name") or "나레이션")
+                        who = self._reader_speaker(who)
+                        row = QTreeWidgetItem(node, [who, line.get("text", "")])
+                        row.setData(0, R_INDEX, eid)
+                        row.setData(0, R_LIST, list(path))
+                        row.setToolTip(1, line.get("text", ""))
+                    node.setExpanded(True)
+                parent.setExpanded(True)
+            if not tree.topLevelItemCount():
+                QTreeWidgetItem(tree, ["읽기 묶음이 없습니다. ‘묶음 추가’로 시작하세요."])
+            if restore is not None:
+                tree.setCurrentItem(restore)
+
+        def selected_indices():
+            item = tree.currentItem()
+            if item is None:
+                return None, None
+            if item.data(0, R_LIST) is not None:
+                item = item.parent()
+            parent = item.parent()
+            if parent is None:
+                return item.data(0, R_STAGE), None
+            return parent.data(0, R_STAGE), item.data(0, R_STAGE)
+
+        def add_group():
+            chapter = current_chapter()
+            if chapter is None:
+                return
+            title, accepted = QInputDialog.getText(dialog, "읽기 묶음 추가", "묶음 이름 (예: 앞마당에서 단서 찾기)")
+            if not accepted or not title.strip():
+                return
+            order_type, accepted = QInputDialog.getItem(dialog, "읽기 순서", "이 묶음의 장면을 플레이하는 순서",
+                                                          ["정해진 순서", "자유로운 순서"], 0, False)
+            if not accepted:
+                return
+            groups = chapter.setdefault("reading", [])
+            groups.append({"title": title.strip(), "events": [], "unordered": order_type == "자유로운 순서"})
+            self._mark_dirty("meta")
+            populate(len(groups) - 1)
+
+        def add_scene():
+            chapter = current_chapter()
+            group, _scene = selected_indices()
+            if chapter is None or group is None:
+                hint.setText("장면을 넣을 묶음을 먼저 고르세요.")
+                return
+            entries = [(f"{event.get('title') or eid}  [{eid}]", eid)
+                       for section in EVENT_SECTIONS for eid, event in self.events.get(section, {}).items()
+                       if isinstance(event, dict)]
+            if not entries:
+                return
+            by_label = dict(entries)
+            label, accepted = QInputDialog.getItem(dialog, "기존 장면 추가", "제목 또는 이벤트 ID",
+                                                    sorted(by_label), 0, True)
+            eid = by_label.get(label)
+            if not accepted or not eid:
+                return
+            events = chapter["reading"][group]["events"]
+            if eid not in events:
+                events.append(eid)
+                self._mark_dirty("meta")
+            populate(group, events.index(eid))
+
+        def move(delta):
+            chapter = current_chapter()
+            group, scene = selected_indices()
+            if chapter is None or group is None:
+                return
+            seq, old = (chapter["reading"], group) if scene is None else (chapter["reading"][group]["events"], scene)
+            new = old + delta
+            if 0 <= new < len(seq):
+                seq[old], seq[new] = seq[new], seq[old]
+                self._mark_dirty("meta")
+                populate(new if scene is None else group, None if scene is None else new)
+
+        def remove_scene():
+            chapter = current_chapter()
+            group, scene = selected_indices()
+            if chapter is None or group is None:
+                return
+            if scene is None:
+                prompt = "이 묶음을 읽기 목록에서 빼겠어요? 원본 이벤트는 남습니다."
+                if QMessageBox.question(dialog, "읽기 목록에서만 빼기", prompt) != QMessageBox.StandardButton.Yes:
+                    return
+                chapter["reading"].pop(group)
+                populate()
+            else:
+                chapter["reading"][group]["events"].pop(scene)
+                populate(group)
+            self._mark_dirty("meta")
+
+        for label, action in (("묶음 추가", add_group), ("기존 장면 추가", add_scene),
+                              ("↑", lambda: move(-1)), ("↓", lambda: move(1)),
+                              ("읽기 목록에서 빼기", remove_scene)):
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            setup.addWidget(button)
+        setup.addStretch(1)
+
+        def edit_line(item, _column):
+            path = item.data(0, R_LIST)
+            eid = item.data(0, R_INDEX)
+            if not path:
+                return
+            _sec, _eid, ev = self._find_event(eid)
+            line = ev.get("steps", [])
+            for part in path:
+                line = line[part]
+            edit = QDialog(dialog)
+            edit.setWindowTitle("대사 수정 · " + item.text(0))
+            form = QVBoxLayout(edit)
+            memo = QPlainTextEdit(line.get("text", ""))
+            form.addWidget(memo)
+            box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            box.button(QDialogButtonBox.StandardButton.Ok).setText("반영")
+            box.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
+            box.accepted.connect(edit.accept)
+            box.rejected.connect(edit.reject)
+            form.addWidget(box)
+            if edit.exec() == QDialog.DialogCode.Accepted and memo.toPlainText() != line["text"]:
+                line["text"] = memo.toPlainText()
+                self._mark_dirty()
+                item.setText(1, line["text"])
+                item.setToolTip(1, line["text"])
+
+        def select_scene():
+            item = tree.currentItem()
+            eid = item.data(0, R_INDEX) if item else ""
+            if eid:
+                dialog.accept()
+                self._rebuild_tree(keep_id=eid)
+                self.select_playable(eid)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("닫기")
+        open_scene = buttons.addButton("선택한 장면 편집", QDialogButtonBox.ButtonRole.ActionRole)
+        open_scene.clicked.connect(select_scene)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        chapters.currentIndexChanged.connect(lambda _index: populate())
+        tree.itemDoubleClicked.connect(edit_line)
+        _sec, event_id, _ev = self._current_event()
+        for i, chapter in enumerate(readable):
+            if any(event_id in g.get("events", []) for g in chapter.get("reading", [])):
+                chapters.setCurrentIndex(i)
+                break
+        populate()
+        dialog.exec()
+        if self.dirty:
+            _, event_id, _ = self._current_event()
+            self._rebuild_tree(keep_id=event_id)
+
+    @staticmethod
+    def _reader_speaker(who):
+        if who == "player":
+            return "주인공"
+        if who in ("fairy1", "flower_fairy1_1"):
+            return "들꽃요정"
+        from char_behavior import get_char_ui_name
+        return ", ".join(get_char_ui_name(part.strip()) for part in who.split(","))
+
+    def receive_navigation(self, request):
+        if self._f_script.document().isModified():
+            self.statusBar().showMessage("장면 이동 대기 · 먼저 ‘JSON 적용’을 누르세요.")
+            return False
+        newer = changed_files(ROOT, self._file_revisions, SHARED_FILES)
+        if newer and not self.dirty:
+            self.reload()
+        self.select_playable(request.get("event", ""), map_hint=request.get("map", ""))
+        if newer and self.dirty:
+            self.statusBar().showMessage("다른 창의 변경이 있습니다. 현재 수정은 유지했습니다.")
+        return True
+
     def open_map_editor(self):
         eid, mid, pos, _stage = self._selected_playable()
-        args = []
-        if mid and mid not in ("__GLOBAL__",):
-            args.extend(["--map", mid])
-        if eid:
-            args.extend(["--event", eid])
-        if pos and len(pos) >= 2:
-            args.extend(["--cam", f"{int(pos[0])},{int(pos[1])}"])
+        boxes = [b for b in self._world_boxes_for(eid) if b.get("map") == mid]
+        pick = next((b for b in boxes if b.get("pos") == pos), boxes[0] if boxes else {})
+        request = {"map": mid if mid != "__GLOBAL__" else "", "event": eid,
+                   "target": pick.get("target", ""), "instance": pick.get("instance", ""),
+                   "cam": f"{int(pos[0])},{int(pos[1])}" if pos else ""}
+        args = [x for key, value in request.items() if value for x in ("--" + key, value)]
         try:
-            launch_pc_tool("editor.py", args)
-            self.statusBar().showMessage("맵 에디터 실행" + (f"  {mid} {eid}" if (mid or eid) else ""))
+            existing = relay(ROOT, "editor", **request)
+            if not existing:
+                launch_pc_tool("editor.py", args)
+            self.statusBar().showMessage("Editor에서 위치 보기: " + (eid or mid or "현재 맵"))
         except Exception as e:
             QMessageBox.warning(self, "맵 에디터", str(e))
 
@@ -5125,6 +5368,25 @@ def main():
     if select_id or map_hint:
         win.select_playable(select_id, map_hint=map_hint)
     win.show()
+    inbox = start_inbox(ROOT, "studio")
+    if inbox:
+        pending = None
+        def check_navigation():
+            nonlocal pending
+            if app.activeModalWidget() is not None:
+                return
+            request = inbox.poll() or pending
+            if request is not None:
+                if win.isMinimized():
+                    win.showNormal()
+                else:
+                    win.show()
+                win.raise_()
+                win.activateWindow()
+                pending = None if win.receive_navigation(request) else request
+        timer = QTimer(win)
+        timer.timeout.connect(check_navigation)
+        timer.start(300)
     sys.exit(app.exec())
 
 

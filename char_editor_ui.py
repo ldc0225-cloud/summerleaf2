@@ -1,6 +1,7 @@
 """에디터: char_defs 타입 기본값 / 맵 NPC 인스턴스 설정 모달."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 
@@ -1486,6 +1487,63 @@ def char_def_modal_rows() -> list:
     return rows
 
 
+def _npc_instance_binding_rows(count):
+    rows = [
+        ("상호작용 사용", "interact_enabled", "dropdown", BOOL_OPTS),
+        ("대화 시 플레이어 쪽 바라보기", "face_player", "dropdown", BOOL_OPTS),
+        *_interact_range_offset_rows(),
+        ("── 말 걸었을 때 실행할 이벤트 ──", "_hint_npc_bind", "hint"),
+        ("  조건이 맞는 줄 중 작은 숫자 우선 · 빈 조건은 기본 대화", "_hint_npc_bind_order", "hint"),
+    ]
+    for i in range(1, count + 1):
+        rows.extend([
+            (f"#{i} 실행 조건", f"bind{i}_cond", "text"),
+            (f"#{i} 이벤트", f"bind{i}_event", "events"),
+            (f"#{i} 우선순위", f"bind{i}_pri", "text"),
+            (f"▶ #{i} 이벤트 편집", f"_goto:bind{i}_event", "add_btn"),
+            (f"↗ #{i} Studio에서 보기", f"_studio:bind{i}_event", "add_btn"),
+        ])
+    return rows + [_add_btn_row("+ 대화 조건 추가", "_add:bind")]
+
+
+def _update_npc_instance_bindings(inter, fields):
+    original = list(inter.get("bindings") or [])
+    if not original and inter.get("event_id"):
+        original = [{"event_id": inter["event_id"],
+                     "condition": inter.get("condition") or inter.get("when") or ""}]
+    baseline = {}
+    _bindings_to_slot_fields(original, baseline)
+    rows = []
+    for i in range(1, max(len(original), _max_numbered_slot(fields, "bind")) + 1):
+        prefix = f"bind{i}_"
+        keys = ("cond", "event", "pri")
+        row = original[i - 1] if i <= len(original) else None
+        if all(fields.get(prefix + k, "") == baseline.get(prefix + k, "") for k in keys):
+            if row is not None:
+                rows.append(row)
+            continue
+        event = str(fields.get(prefix + "event") or "").strip()
+        if not event:
+            # Older inline actions have no event ID; editing their priority/condition
+            # must not discard them. Clearing an actual event ID removes that row.
+            if not isinstance(row, dict) or row.get("event_id"):
+                continue
+        updated = dict(row or {})
+        if event:
+            updated["event_id"] = event
+        updated["condition"] = str(fields.get(prefix + "cond") or "").strip()
+        try:
+            updated["priority"] = int(str(fields.get(prefix + "pri") or 100))
+        except ValueError:
+            updated["priority"] = 100
+        rows.append(updated)
+    if rows != original:
+        for key in ("event_id", "condition", "when"):
+            inter.pop(key, None)
+        inter["bindings"] = rows
+    return inter
+
+
 def char_inst_modal_section_rows(
     *,
     bind_count: int = DEFAULT_BIND_SLOTS,
@@ -1499,6 +1557,10 @@ def char_inst_modal_section_rows(
             "hint",
         ),
         ("Instance ID (구분용, 비워도 됨)", "instance_id", "text"),
+        ("등장 조건 (Godot)", "spawn_when", "text"),
+        ("  비우면 등장 · 예: progress_snack == 1", "_hint_spawn_when", "hint"),
+        ("멈춰 있을 때 자세 (Godot)", "idle_pose", "text"),
+        ("  비우면 기본 자세 · 앉기: seat_idle", "_hint_idle_pose", "hint"),
         ("── 맵 전용: spawn (타입 [C] 덮어쓰기) ──", "_hint_inst_spawn", "hint"),
     ]
     basic_setup.extend(_spawn_editor_rows(spawn_prefix="inst_spawn_"))
@@ -1522,7 +1584,7 @@ def char_inst_modal_section_rows(
             ("── 맵 전용: progress (타입 [D] 덮어쓰기) ──", "_hint_inst_prog", "hint"),
         ]
         + _progress_editor_rows(prog_prefix="inst_prog", rule_count=inst_prog_count),
-        "interact": _npc_interact_simple_rows(),
+        "interact": _npc_instance_binding_rows(bind_count),
         "talk": [
             ("── 맵 전용: 구형 대사 (비권장) ──", "_hint_inst_talk", "hint"),
             (
@@ -1737,7 +1799,12 @@ def char_inst_fields_from_npc(npc) -> dict:
         fields["interact_offset_x"] = ""
         fields["interact_offset_y"] = ""
         fields.update(_interact_prompt_to_fields({}))
+    _bindings_to_slot_fields(inter.get("bindings") or ([{
+        "event_id": inter["event_id"], "condition": fields.get("interact_cond", ""),
+    }] if inter.get("event_id") else []), fields)
     we = getattr(npc, "_world_entry", None) or {}
+    for key in ("spawn_when", "idle_pose"):
+        fields[key] = str(we.get(key) or "")
     _talk_to_slot_fields(we.get("talk"), fields)
     _state_patch_to_fields(we.get("spawn_state") or {}, fields, "inst_spawn_")
     _progress_apply_to_fields(we.get("progress_apply"), fields, slot_prefix="inst_prog")
@@ -1747,35 +1814,26 @@ def char_inst_fields_from_npc(npc) -> dict:
 def apply_char_inst_fields(npc, fields: dict) -> None:
     from char_behavior import attach_npc_from_entry, npc_entry_from_instance
 
-    inst_inter: dict = {}
-    en_s = str(fields.get("interact_enabled", "")).strip()
-    eid = str(fields.get("interact_event") or "").strip()
-    cond = str(fields.get("interact_cond") or "").strip()
-    rng_s = str(fields.get("interact_range") or "").strip()
-    # 뭔가 입력했으면 인스턴스 interact 저장
-    if en_s or eid or cond or rng_s:
-        if en_s:
-            inst_inter["enabled"] = en_s.lower() in ("true", "1", "yes")
-        elif eid:
-            inst_inter["enabled"] = True
-        if rng_s:
-            try:
-                inst_inter["range"] = float(rng_s)
-            except ValueError:
-                pass
+    inst_inter = copy.deepcopy(getattr(npc, "interact_instance", None) or {})
+    old_fields = char_inst_fields_from_npc(npc)
+    if any(fields.get(k) != old_fields.get(k) for k in
+           ("interact_enabled", "interact_range", "face_player", "interact_offset_x",
+            "interact_offset_y", *tuple(_interact_prompt_to_fields({})))):
+        en = str(fields.get("interact_enabled") or "").strip()
+        if en:
+            inst_inter["enabled"] = en.lower() in ("true", "1", "yes")
+        else:
+            inst_inter.pop("enabled", None)
+        try:
+            inst_inter["range"] = float(fields.get("interact_range") or "")
+        except (ValueError, TypeError):
+            inst_inter.pop("range", None)
         _interact_offset_into_dict(fields, inst_inter)
         _interact_prompt_into_dict(fields, inst_inter)
-        if str(fields.get("face_player", "")).strip():
-            inst_inter["face_player_on_talk"] = str(fields.get("face_player", "true")).lower() in (
-                "true",
-                "1",
-                "yes",
-            )
-        if eid:
-            row: dict = {"event_id": eid, "priority": 100}
-            if cond:
-                row["condition"] = cond
-            inst_inter["bindings"] = [row]
+        inst_inter["face_player_on_talk"] = fields.get("face_player", "true") == "true"
+    _update_npc_instance_bindings(inst_inter, fields)
+    if inst_inter.get("bindings") and "enabled" not in inst_inter:
+        inst_inter["enabled"] = True
     npc.interact_instance = inst_inter
 
     from char_behavior import display_behavior_mode
@@ -1819,6 +1877,12 @@ def apply_char_inst_fields(npc, fields: dict) -> None:
     entry = npc_entry_from_instance(npc)
     entry["instance_id"] = npc.instance_id
     entry["behavior"] = spec
+    for key in ("spawn_when", "idle_pose"):
+        value = str(fields.get(key) or "").strip()
+        if value:
+            entry[key] = value
+        else:
+            entry.pop(key, None)
     if inst_inter:
         entry["interact"] = inst_inter
     ss = _state_patch_from_fields(fields, "inst_spawn_")
@@ -1923,8 +1987,14 @@ class _ConfigModal:
         self.scroll = max_scroll
 
     def _on_add_slot_click(self, add_id: str, ctx) -> None:
-        if add_id == "_goto:interact_event":
-            eid = str(self.fields.get("interact_event") or "").strip()
+        if add_id.startswith("_studio:"):
+            eid = str(self.fields.get(add_id.split(":", 1)[1]) or "").strip()
+            cb = (ctx or {}).get("on_open_interact_studio")
+            if eid and callable(cb):
+                cb(eid)
+            return
+        if add_id.startswith("_goto:"):
+            eid = str(self.fields.get(add_id.split(":", 1)[1]) or "").strip()
             if not eid:
                 return
             # 현재 설정 저장 후 EVENT 모드·우측 스텝 목록으로 이동

@@ -11,7 +11,17 @@
         "progress_flower1_ground",
         "progress_bullfrog_win"
       ],
-      "note": "시든 꽃 → 심기 → 물주기 → 요정나타남 → 친구들에게알림 → 연못으로가기 → 황소개구리물리치기"
+      "note": "시든 꽃 → 둘만의 비밀 → 간식 → 연못 단서 → 황소개구리와 오해 풀기",
+      "reading": [
+        {"title": "01. 시든 꽃을 돕다", "events": ["ev_flower1_1", "ev_flower1_2", "ev_flower1_3", "ev_flower1_4_1"]},
+        {"title": "02. 둘만의 비밀과 간식 시간", "events": ["ev_flower1_4_0", "ev_flower1_5_1"]},
+        {"title": "03. 간식 자리에서 친구들에게 인사", "unordered": true, "events": ["ev_snack_summer_k", "ev_snack_rockie_k", "ev_snack_hyeon_k", "ev_snack_dani_k", "ev_snack_igyeong_k", "ev_snack_yuha_k"]},
+        {"title": "04. 삐약이쌤과 대화하고 앞마당으로", "events": ["ev_snack_teacher_wait", "ev_flower1_5_2a"]},
+        {"title": "05. 연못 단서와 록희의 회상", "events": ["ev_rockie_pond_clue", "ev_flower1_5_2", "ev_flower1_4_2"]},
+        {"title": "06. 요정과 연못에서", "events": ["ev_flower1_5_3", "ev_flower1_5_4", "ev_flower1_5_5_2"]},
+        {"title": "07. 결과에 따라", "note": "성공 / 다시 도전", "events": ["ev_flower1_5_5_4A", "ev_flower1_5_5_4B"]},
+        {"title": "08. 씨앗을 구하다", "events": ["ev_flower1_5_6"]}
+      ]
     },
     {
       "id": "field",

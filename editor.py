@@ -71,6 +71,7 @@ import editor_dialog as dlg_ed
 import editor_text as ed_txt
 from entity_defs import reload_entity_defs
 from tools.editor_guard import changed_files, take_revisions
+from tools.editor_navigation import linked_event_ids, relay, start_inbox
 from tools.editor_help import draw_map_help
 
 # events.json 섹션 (에디터 목록·저장 공통)
@@ -6099,6 +6100,8 @@ def editor_main():
     open_map = consume_argv_option("--map") if consume_argv_option else ""
     open_event = consume_argv_option("--event") if consume_argv_option else ""
     open_cam = consume_argv_option("--cam") if consume_argv_option else ""
+    open_instance = consume_argv_option("--instance") if consume_argv_option else ""
+    open_target = consume_argv_option("--target") if consume_argv_option else ""
     # 에디터 전체 창 크기
     SCREEN_W, SCREEN_H = 1500, 900
     screen = pygame.display.set_mode((SCREEN_W, SCREEN_H), pygame.RESIZABLE)
@@ -6498,6 +6501,7 @@ def editor_main():
             "on_obj_def_saved": _on_obj_def_saved,
             "on_inst_saved": _on_inst_saved_flow,
             "on_open_interact_event": _open_interact_event_in_editor,
+            "on_open_interact_studio": _open_studio_from_editor,
             "event_ids": _editor_collect_event_id_options(all_events, map_id),
             "map_id": map_id,
             "map_entity_names": sorted(ent_names),
@@ -6692,10 +6696,16 @@ def editor_main():
 
     def guard_writer(fn, name):
         def write(*args, **kwargs):
+            nonlocal map_baseline, world_baseline, events_baseline
             if not allow_shared_save((name,)):
                 return False
             result = fn(*args, **kwargs)
             file_revisions.update(take_revisions(shared_root, (name,)))
+            if name == "world_data.json" and args and args[0] == map_id:
+                map_baseline = _fingerprint(flow.editor_entity_snapshot(objs, npcs))
+                world_baseline = _fingerprint(flow.world_data)
+            elif name == "events.json":
+                events_baseline = _fingerprint(all_events)
             return result
         return write
 
@@ -6992,45 +7002,110 @@ def editor_main():
     is_presence_dragging = False
     presence_drag_offset = (0, 0)
 
-    if open_event:
-        _zones_open = flow.world_data.get(map_id, {}).get("event_zones") or []
-        _hit = None
-        for _i, _z in enumerate(_zones_open):
-            if isinstance(_z, dict) and str(_z.get("event_id") or "") == open_event:
-                _hit = _i
-                break
-        if _hit is not None:
+    def _fingerprint(data):
+        return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    map_baseline = _fingerprint(flow.editor_entity_snapshot(objs, npcs))
+    world_baseline = _fingerprint(flow.world_data)
+    events_baseline = _fingerprint(all_events)
+
+    def _nav_feedback(message):
+        nonlocal save_feedback, save_feedback_t
+        save_feedback = message
+        save_feedback_t = pygame.time.get_ticks()
+
+    def _show_editor_location(request):
+        nonlocal map_id, bg, mask, player, objs, npcs, cur_idx, map_baseline, world_baseline
+        nonlocal events_baseline, all_events, events_catalog, cam_x, cam_y, zoom_idx, zoom_level
+        nonlocal map_tab_scroll_x, edit_mode, map_tool, selected_node, selected_zone_idx, show_zone_config
+        recent = changed_files(shared_root, file_revisions, guarded_names)
+        dest = request.get("map") or map_id
+        if (dest != map_id or "world_data.json" in recent) and (
+            _fingerprint(flow.editor_entity_snapshot(objs, npcs)) != map_baseline
+            or _fingerprint(flow.world_data) != world_baseline
+        ):
+            _nav_feedback("맵 수정 보호: 현재 맵을 저장(S)하면 요청한 위치로 이동합니다.")
+            return False
+        if "world_data.json" in recent:
+            flow.world_data = flow.load_world_config()
+            map_list[:] = list(flow.world_data)
+            world_baseline = _fingerprint(flow.world_data)
+            file_revisions.update(take_revisions(shared_root, ("world_data.json",)))
+        if "events.json" in recent and _fingerprint(all_events) == events_baseline:
+            all_events = flow.load_events()
+            events_catalog = merge_event_catalog(all_events)
+            events_baseline = _fingerprint(all_events)
+            file_revisions.update(take_revisions(shared_root, ("events.json",)))
+        if dest in map_list and (dest != map_id or "world_data.json" in recent):
+            cur_idx = map_list.index(dest)
+            map_id, bg, mask, player, objs, npcs = flow.load_map(
+                save_data={"current_map": dest}, apply_placed=False)
+            scaled_cache.clear()
+            _apply_view_hide_flags_to_entities()
+            bb_ed.on_map_switch(baseball_ed, flow, map_id, objs)
+            rc_ed.on_map_switch(racing_ed, flow, map_id)
+            _flow_refresh_entity_list()
+            map_baseline = _fingerprint(flow.editor_entity_snapshot(objs, npcs))
+            cam_x, cam_y = bg.get_width() / 2, bg.get_height() / 2
+            clip = (map_tab_bar_ui or {}).get("clip")
+            if clip is not None:
+                map_tab_scroll_x = _editor_map_tab_scroll_to_index(
+                    cur_idx, clip.width, len(map_list), map_tab_scroll_x)
+        if dest != map_id:
+            _nav_feedback(f"맵을 찾지 못했습니다: {dest}")
+            return True
+        edit_mode = "MAP"
+        show_zone_config = False
+        selected_zone_idx = None
+        selected_nodes.clear()
+        selected_node = None
+        eid = request.get("event", "")
+        instance = request.get("instance", "")
+        target = request.get("target", "")
+        try:
+            if request.get("cam"):
+                cam_x, cam_y = (float(i) for i in request["cam"].split(","))
+        except (ValueError, TypeError):
+            pass
+        entities = list(npcs) + list(objs)
+        matches = [n for n in entities if instance and str(getattr(n, "instance_id", "") or "") == instance]
+        if not matches:
+            matches = [n for n in entities
+                       if (not target or n.name == target)
+                       and eid and eid in linked_event_ids({"interact": (getattr(n, "interact_spec", None)
+                                                      or getattr(n, "interact_instance", None))})]
+        zones = flow.world_data.get(map_id, {}).get("event_zones") or []
+        hit = next((i for i, z in enumerate(zones) if eid and isinstance(z, dict) and z.get("event_id") == eid), None)
+        if matches and (instance or target or hit is None):
+            selected_node = min(matches, key=lambda n: (n.pos[0] - cam_x)**2 + (n.pos[1] - cam_y)**2)
+            selected_nodes.append(selected_node)
+            map_tool = "OBJECTS"
+            cam_x, cam_y = selected_node.pos[:2]
+            if zoom_level < 1:
+                zoom_idx = zoom_steps.index(1.0)
+                zoom_level = zoom_steps[zoom_idx]
+            _nav_feedback(f"선택됨: {selected_node.name} · Studio에서 연결한 NPC/오브젝트")
+        elif hit is not None:
             map_tool = "ZONES"
-            _open_zone_config_at(_hit)
-            _zr = (_zones_open[_hit] or {}).get("rect") or []
-            if isinstance(_zr, (list, tuple)) and len(_zr) >= 4:
-                try:
-                    cam_x = float(_zr[0]) + float(_zr[2]) * 0.5
-                    cam_y = float(_zr[1]) + float(_zr[3]) * 0.5
-                except (TypeError, ValueError):
-                    pass
-            print(f"[editor] studio → zone {open_event} idx={_hit}")
-        else:
-            _open_interact_event_in_editor(open_event)
-            print(f"[editor] studio → EVENT {open_event}")
+            selected_zone_idx = hit
+            rect = zones[hit].get("rect") or []
+            if len(rect) >= 4:
+                cam_x, cam_y = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+            _nav_feedback(f"선택됨: 이벤트 박스 · {eid}")
+        elif eid:
+            cat, _, _ = _editor_resolve_event_ref(all_events, "", eid)
+            if cat:
+                _open_interact_event_in_editor(eid)
+            else:
+                _nav_feedback(f"연결을 찾지 못했습니다: {eid} · 다른 창에서 먼저 저장하세요.")
+        return True
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    if open_event or open_instance or open_target:
+        _show_editor_location({"map": open_map, "event": open_event,
+                               "instance": open_instance, "target": open_target, "cam": open_cam})
+    inbox = start_inbox(shared_root, "editor")
+    pending_navigation = None
+    nav_checked_at = -1000
     last_map_export_ts = 0
 
     def trigger_map_png_export():
@@ -7062,27 +7137,35 @@ def editor_main():
             last_export_msg = "EXPORT FAIL (콘솔·export_log 확인)"
         last_export_msg_t = ts0
 
-    def _open_studio_from_editor():
-        """이야기 스튜디오. 선택 존/이벤트 ID 와 현재 맵을 넘긴다."""
-        if launch_pc_tool is None:
-            print("[editor] studio launch unavailable")
-            return
-        eid = str(current_event_id or "").strip()
-        if not eid and selected_zone_idx is not None:
-            try:
-                _zs = flow.world_data.get(map_id, {}).get("event_zones") or []
-                _z = _zs[int(selected_zone_idx)]
-                eid = str((_z or {}).get("event_id") or "").strip()
-            except (TypeError, ValueError, IndexError):
-                eid = ""
-        args = ["--map", str(map_id or "")]
-        if eid:
-            args.extend(["--select", eid])
+    def _open_studio_from_editor(event_hint=""):
+        """현재 선택을 전달하고 실행 중인 Studio 창을 우선 재사용한다."""
+        eid = str(event_hint or (current_event_id if edit_mode == "EVENT" else "") or "")
+        if not eid and selected_zone_idx is not None and map_tool == "ZONES":
+            zones = flow.world_data.get(map_id, {}).get("event_zones") or []
+            if 0 <= selected_zone_idx < len(zones):
+                eid = str(zones[selected_zone_idx].get("event_id") or "")
+        if not eid and selected_node is not None:
+            spec = (getattr(selected_node, "interact_spec", None)
+                    or getattr(selected_node, "interact_instance", None) or {})
+            bindings = [b for b in spec.get("bindings", []) if isinstance(b, dict) and b.get("event_id")]
+            if bindings:
+                def priority(b):
+                    try:
+                        return int(b.get("priority", 100)), str(b["event_id"])
+                    except (ValueError, TypeError):
+                        return 100, str(b["event_id"])
+                eid = str(min(bindings, key=priority)["event_id"])
+            else:
+                ids = linked_event_ids({"interact": spec})
+                eid = ids[0] if ids else ""
         try:
-            launch_pc_tool("studio.py", args)
-            print(f"[editor] studio {args}")
+            if not relay(shared_root, "studio", event=eid, map=map_id):
+                args = ["--map", map_id] + (["--select", eid] if eid else [])
+                if launch_pc_tool is not None:
+                    launch_pc_tool("studio.py", args)
+            _nav_feedback("Studio 열기" + (f" · {eid}" if eid else ""))
         except Exception as e:
-            print(f"[editor] studio launch failed: {e}")
+            _nav_feedback(f"Studio 열지 못함: {e}")
 
     running = True
     baseball_bb_ui = {}
@@ -7093,6 +7176,28 @@ def editor_main():
     def _dlg_save_events():
         flow.save_events(all_events)
     while running:
+        if inbox:
+            incoming = inbox.poll()
+            if incoming is not None:
+                pending_navigation = incoming
+                try:
+                    from pygame._sdl2.video import Window
+                    Window.from_display_module().focus()
+                except (AttributeError, pygame.error, ImportError):
+                    pass
+        if pending_navigation is not None and pygame.time.get_ticks() - nav_checked_at >= 400 and not (
+            is_dragging or is_zone_dragging or is_bgzone_dragging or is_presence_dragging
+            or any_char_modal_open() or show_step_config or show_event_config
+            or show_zone_config or show_bgzone_config or is_editing_event
+            or edit_mode in ("BASEBALL", "RACING") or pygame.key.get_pressed()[pygame.K_LCTRL]
+        ):
+            nav_checked_at = pygame.time.get_ticks()
+            try:
+                if _show_editor_location(pending_navigation):
+                    pending_navigation = None
+            except (OSError, ValueError) as exc:
+                _nav_feedback(f"위치를 열지 못했습니다: {exc}")
+                pending_navigation = None
         mx, my = pygame.mouse.get_pos()
         right_panel_w = 0 if edit_mode == "FLOW" else right_sidebar_w
         map_area_w = SCREEN_W - sidebar_w - right_panel_w
@@ -10328,6 +10433,7 @@ def editor_main():
                             save_data={"current_map": map_list[cur_idx]},
                             apply_placed=False,
                         )
+                        map_baseline = _fingerprint(flow.editor_entity_snapshot(objs, npcs))
                         scaled_cache.clear()
                         _apply_view_hide_flags_to_entities()
                         bb_ed.on_map_switch(baseball_ed, flow, map_id, objs)
@@ -10706,6 +10812,7 @@ def editor_main():
                                                     npcs,
                                                     map_tab_scroll_x,
                                                 ) = switched
+                                                map_baseline = _fingerprint(flow.editor_entity_snapshot(objs, npcs))
                                                 bb_ed.on_map_switch(
                                                     baseball_ed, flow, map_id, objs
                                                 )
@@ -14844,6 +14951,8 @@ def editor_main():
         pygame.display.flip()
         pygame.time.Clock().tick(60)
 
+    if inbox:
+        inbox.close()
     pygame.quit()
 
 if __name__ == "__main__":
