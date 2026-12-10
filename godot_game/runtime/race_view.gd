@@ -182,19 +182,16 @@ func _draw_item(row: Dictionary, pixel: Vector4) -> void:
 	if texture != null:
 		_draw_sprite(texture, point, pixel.z, false)
 		return
-	var raw: Array = row["color"]
-	var ink := Color8(int(raw[0]), int(raw[1]), int(raw[2]))
+	if font == null:
+		return
+	# Keep the original depth cue, but don't let the mark disappear into
+	# a tiny square at the horizon. The course remains visible behind it.
 	var side := clampi(roundi(24.0 * pixel.z), 6, 32)
-	var chip := Rect2((point - Vector2(side * 0.5, side)).round(), Vector2(side, side))
-	draw_rect(chip, ink)
-	draw_rect(chip, Color("#f9f4dd"), false)
-	if side < 12 or font == null:
-		return # Horizon markers are too small for a readable symbol.
 	var mark := item_mark(row)
-	var size_px := clampi(roundi(side * 0.60), 9, 19)
+	var size_px := clampi(roundi(side * 0.60), 11, 19)
 	var width := font.get_string_size(mark, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
 	var y := (font.get_ascent(size_px) - font.get_descent(size_px)) * 0.5
-	var origin := (chip.get_center() + Vector2(-width * 0.5, y)).round()
+	var origin := (point + Vector2(-width * 0.5, y - side * 0.5)).round()
 	draw_string_outline(font, origin, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, 5, Color("#202336"))
 	draw_string_outline(font, origin, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, 1, Color.WHITE)
 	draw_string(font, origin, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, Color.WHITE)

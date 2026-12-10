@@ -23,17 +23,18 @@ func need(ok: bool, label: String) -> void:
 func render_items() -> void:
 	for i in rows.size():
 		view._draw_item(rows[i], Vector4(26 + i * 31, 40, 1.0, 1.0))
+	# This is the same summon pad at a scale that formerly hid its star.
+	view._draw_item(rows[5], Vector4(26, 59, 0.39, 518.0))
 
-func rendered_mark(im: Image, at: int) -> Vector2i:
+func rendered_mark(im: Image, at: int, top := 19, bottom := 37) -> Vector2i:
 	var dark := 0
 	var light := 0
-	# Stay off the light border. Only the outlined glyph can supply dark ink.
-	for y in range(19, 37):
+	for y in range(top, bottom):
 		for x in range(at - 8, at + 9):
 			var p := im.get_pixel(x, y)
-			if p.r < 0.30 and p.g < 0.30 and p.b < 0.33:
+			if p.a >= 0.65 and p.r < 0.30 and p.g < 0.30 and p.b < 0.33:
 				dark += 1
-			if p.r > 0.91 and p.g > 0.91 and p.b > 0.91:
+			if p.a >= 0.65 and p.r > 0.91 and p.g > 0.91 and p.b > 0.91:
 				light += 1
 	return Vector2i(dark, light)
 
@@ -63,6 +64,7 @@ func run() -> void:
 	view.ground_present.free()
 	if DisplayServer.get_name() != "headless":
 		canvas.size = Vector2i(245, 64)
+		canvas.transparent_bg = true
 		canvas.disable_3d = true
 		canvas.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		root.add_child(canvas)
@@ -74,6 +76,9 @@ func run() -> void:
 		for i in range(rows.size() - 1):
 			var ink := rendered_mark(rendered, 26 + i * 31)
 			need(ink.x >= 5 and ink.y >= 3, "draws readable dark outline and bright mark: " + View.item_mark(rows[i]))
+			need(rendered.get_pixel(26 + i * 31 - 10, 20).a < 0.01, "outline mark has no rectangular backing")
+		var far_ink := rendered_mark(rendered, 26, 46, 63)
+		need(far_ink.x >= 5 and far_ink.y >= 3, "distant summon pad keeps a visible star")
 		need(rendered.get_pixel(26 + (rows.size() - 1) * 31, 28).is_equal_approx(Color("#3f9718")), "real icon is drawn without a fallback chip or mark")
 		var shot := OS.get_environment("JJANG_RACE_ITEM_SCREENSHOT")
 		if not shot.is_empty():
