@@ -425,8 +425,13 @@ func _update_banner() -> void:
 				text += "    %d등" % session.place(0)
 			if seconds < 4.0:
 				text += "\n왼쪽·오른쪽 코스를 터치해요"
-			if session.extras != null and session.extras.message_time > 0.0:
-				text += "\n" + session.extras.message
+			if session.extras != null:
+				if session.extras.ai_push_rider != null:
+					text += "\n옆에서 밀려고 해!"
+				elif session.extras.push_notice_left > 0.0:
+					text += "\n" + session.extras.push_notice
+				elif session.extras.message_time > 0.0:
+					text += "\n" + session.extras.message
 		_:
 			text = _result_text()
 	if banner.text != text:

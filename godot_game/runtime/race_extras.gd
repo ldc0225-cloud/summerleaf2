@@ -2,6 +2,13 @@ extends RefCounted
 ## Author-authored track items, rival decisions, weather and drafting.
 const Rider := preload("res://runtime/race_drive.gd")
 const Track := preload("res://runtime/race_path.gd")
+const PUSH_TAPS := 4
+const PUSH_WINDOW := 1.25
+const PUSH_CONTACT := 32.0
+const PUSH_LOCK := 0.30
+const PUSH_GRACE := 1.25
+const AI_PUSH_WARNING := 0.80
+const AI_PUSH_GAP := 3.0
 var path: Track
 var cfg: Dictionary
 var settings: Dictionary
@@ -17,6 +24,16 @@ var secret: Dictionary = {}
 var message := ""
 var message_time := 0.0
 var active_weather := ""
+var push_notice := ""
+var push_notice_left := 0.0
+var player_push_taps := 0
+var player_push_left := 0.0
+var player_push_dir := 0
+var player_push_victim: Rider
+var ai_push_rider: Rider
+var ai_push_dir := 0
+var ai_push_left := 0.0
+var ai_push_gap_left := 0.0
 
 func configure(track: Track, spec: Dictionary, rules: Dictionary, racers: Array[Rider], laps: int, grade := "normal") -> void:
 	path = track
@@ -130,7 +147,123 @@ func _make_weather(laps: int) -> void:
 					"slow": float(details.get("slow_mul", 0.72)), "chance": float(details.get("strike_chance", 1.0)),
 					"freeze": float(details.get("freeze_sec", 1.15)), "struck": [], "flash": 0.0})
 
+func _clear_player_push() -> void:
+	player_push_taps = 0
+	player_push_left = 0.0
+	player_push_dir = 0
+	player_push_victim = null
+	if push_notice.begins_with("자리 밀기"):
+		push_notice_left = 0.0
+
+func _show_push(text: String, seconds: float) -> void:
+	push_notice = text
+	push_notice_left = seconds
+
+func _push_target(attacker: Rider, direction: int) -> Rider:
+	var want := attacker.lane_target + direction
+	var outward := want + direction
+	if absi(direction) != 1 or outward < -1 or outward > 1:
+		return null
+	if attacker.finish_time >= 0.0 or attacker.frozen_time > 0.0 or attacker.lane_push_guard > 0.0:
+		return null
+	if absf(attacker.lane - attacker.lane_target) > 0.22 or is_clean(attacker.s):
+		return null
+	var blockers := attacker.lane_blockers(want, riders)
+	if blockers.size() != 1:
+		return null
+	var victim: Rider = blockers[0]
+	if victim.lane_target != want or absf(victim.lane - want) > 0.22 or victim.frozen_time > 0.0 or victim.lane_push_guard > 0.0:
+		return null
+	if is_clean(victim.s) or distance(attacker.s, victim.s) > PUSH_CONTACT:
+		return null
+	if not victim.lane_blockers(outward, riders).is_empty():
+		return null
+	return victim
+
+func _perform_push(attacker: Rider, victim: Rider, direction: int) -> void:
+	victim.lane_target += direction
+	attacker.lane_target += direction
+	for racer in [attacker, victim]:
+		racer.lane_push_lock = PUSH_LOCK
+		racer.lane_push_guard = PUSH_GRACE
+	flash((attacker.world + victim.world) * 0.5, Color("#fff1b0"), 0.30)
+	_show_push("옆으로 밀려났어요!" if victim == riders[0] else "자리를 밀었어요!", 0.80)
+	if attacker == riders[0] or victim == riders[0]:
+		_clear_player_push()
+
+func player_lane_attempt(direction: int) -> bool:
+	var rider := riders[0]
+	direction = signi(direction)
+	var want := rider.lane_target + direction
+	if direction == 0 or want < -1 or want > 1 or rider.lane_push_lock > 0.0:
+		_clear_player_push()
+		return false
+	if rider.try_lane(want, riders):
+		_clear_player_push()
+		return true
+	var victim := _push_target(rider, direction)
+	if victim == null:
+		_clear_player_push()
+		# Don't overwrite a pending warning unless the rider actually escapes it.
+		if ai_push_rider == null:
+			_show_push("차선 사용 중", 0.55)
+		return false
+	if player_push_victim != victim or player_push_dir != direction or player_push_left <= 0.0:
+		_clear_player_push()
+		player_push_victim = victim
+		player_push_dir = direction
+		player_push_left = PUSH_WINDOW
+	player_push_taps += 1
+	if player_push_taps >= PUSH_TAPS:
+		_perform_push(rider, victim, direction)
+		return true
+	_show_push("자리 밀기 %d/%d" % [player_push_taps, PUSH_TAPS], player_push_left)
+	return false
+
+func _ai_push_prize(rider: Rider, want: int) -> bool:
+	var look := maxf(40.0, float(difficulty.get("ai_look_ahead_s", 150.0)))
+	for row in items:
+		var ds := ahead(rider.s, float(row["s"]))
+		if not row["taken"] and row["lane"] == want and ds >= 4.0 and ds <= look and _lane_item_value(rider, row) > 0.0:
+			return true
+	return false
+
+func _maybe_wind_up(rider: Rider, want: int) -> bool:
+	var probability := clampf(float(difficulty.get("ai_lane_push_chance", 0.0)), 0.0, 1.0)
+	var dir := want - rider.lane_target
+	if probability <= 0.0 or ai_push_rider != null or ai_push_gap_left > 0.0:
+		return false
+	if _push_target(rider, dir) != riders[0] or not _ai_push_prize(rider, want) or rng.randf() > probability:
+		return false
+	ai_push_rider = rider
+	ai_push_dir = dir
+	ai_push_left = AI_PUSH_WARNING
+	_show_push("옆에서 밀려고 해!", AI_PUSH_WARNING)
+	return true
+
+func _tick_push(dt: float) -> void:
+	push_notice_left = maxf(0.0, push_notice_left - dt)
+	player_push_left = maxf(0.0, player_push_left - dt)
+	ai_push_gap_left = maxf(0.0, ai_push_gap_left - dt)
+	if player_push_victim != null and (player_push_left == 0.0 or _push_target(riders[0], player_push_dir) != player_push_victim):
+		_clear_player_push()
+	if ai_push_rider == null:
+		return
+	var attacker := ai_push_rider
+	var victim := _push_target(attacker, ai_push_dir)
+	ai_push_left = maxf(0.0, ai_push_left - dt)
+	var valid := victim == riders[0] and _ai_push_prize(attacker, attacker.lane_target + ai_push_dir)
+	if valid and ai_push_left > 0.0:
+		return
+	ai_push_rider = null
+	ai_push_gap_left = AI_PUSH_GAP
+	if valid:
+		_perform_push(attacker, victim, ai_push_dir)
+	elif push_notice == "옆에서 밀려고 해!":
+		push_notice_left = 0.0
+
 func before_move(dt: float) -> void:
+	_tick_push(dt)
 	message_time = maxf(0.0, message_time - dt)
 	active_weather = ""
 	for row in items:
@@ -161,7 +294,7 @@ func before_move(dt: float) -> void:
 			flashes.remove_at(i)
 	_weather()
 	for i in range(1, riders.size()):
-		if riders[i].finish_time >= 0.0:
+		if riders[i].finish_time >= 0.0 or riders[i] == ai_push_rider:
 			continue
 		ai_times[i] -= dt
 		if ai_times[i] <= 0.0:
@@ -283,6 +416,20 @@ func _freeze(rider: Rider, duration: float) -> void:
 	rider.anim_fps = 0.0
 	rider.phase = Rider.Pose.FROZEN
 
+func _lane_item_value(rider: Rider, row: Dictionary) -> float:
+	var kind := str(row["kind"])
+	var type := str(row["inner"] if kind == "roulette" else row["type"])
+	var strength := float(row["strength"])
+	if type == "swap":
+		var to_player := ahead(rider.s, riders[0].s)
+		return 2.6 if to_player > 0.0 and to_player < path.length * 0.5 else -2.4
+	if kind == "normal" or kind == "roulette":
+		if strength > 1.05:
+			return 1.4 + (strength - 1.0) * 2.0
+		if strength < 0.95:
+			return -1.4 - (1.0 - strength) * 2.0
+	return 0.0
+
 func _choose_lane(rider: Rider) -> void:
 	var scores := PackedFloat32Array([0.0, 0.0, 0.0])
 	var current := rider.lane_target + 1
@@ -294,18 +441,7 @@ func _choose_lane(rider: Rider) -> void:
 		if row["taken"] or ds < 4.0 or ds > look:
 			continue
 		var weight := 0.30 + 0.70 * (1.0 - ds / look)
-		var type := str(row["inner"] if row["kind"] == "roulette" else row["type"])
-		var strength := float(row["strength"])
-		var value := 0.0
-		if type == "swap":
-			var to_player := ahead(rider.s, riders[0].s)
-			value = 2.6 if to_player > 0.0 and to_player < path.length * 0.5 else -2.4
-		elif row["kind"] == "normal" or row["kind"] == "roulette":
-			if strength > 1.05:
-				value = 1.4 + (strength - 1.0) * 2.0
-			elif strength < 0.95:
-				value = -1.4 - (1.0 - strength) * 2.0
-		scores[int(row["lane"]) + 1] += value * weight
+		scores[int(row["lane"]) + 1] += _lane_item_value(rider, row) * weight
 	for i in 3:
 		signal_strength = maxf(signal_strength, absf(scores[i] - (0.2 if i == current else 0.0)))
 	var lanes: Array[int] = [-1, 0, 1]
@@ -313,6 +449,8 @@ func _choose_lane(rider: Rider) -> void:
 		lanes.sort_custom(func(a: int, b: int) -> bool: return scores[a+1] > scores[b+1])
 		for lane in lanes:
 			if rider.try_lane(lane, riders):
+				break
+			if scores[lane + 1] > scores[current] + 0.15 and _maybe_wind_up(rider, lane):
 				break
 	elif rng.randf() <= float(difficulty.get("ai_idle_lane_chance", 0.12)):
 		var first := rng.randi_range(0, 2)

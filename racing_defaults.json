@@ -268,7 +268,8 @@
             "ai_lane_max": 0.9,
             "ai_look_ahead_s": 220.0,
             "ai_react_chance": 0.96,
-            "ai_idle_lane_chance": 0.04
+            "ai_idle_lane_chance": 0.04,
+            "ai_lane_push_chance": 0.35
         }
     },
     "item_types": {

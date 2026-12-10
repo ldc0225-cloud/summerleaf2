@@ -85,6 +85,29 @@ func run_competition() -> void:
 		return
 	need(race.race_view.ground_raster.size == Vector2i(160, 120) and not race.race_view.minimap_enabled,
 		"low quality reduces only GPU ground raster and hides minimap")
+	# Exercise the public touch entry in the original race, with the racers
+	# beside one another in the same controlled scenario on every run.
+	step(182)
+	for i in 3:
+		var rider = race.session.riders[i]
+		rider.s = [370.0, 372.0, 560.0][i]
+		rider.lane_target = [-1, 0, 1][i]
+		rider.lane = rider.lane_target
+		rider.refresh_position()
+		race.session.extras.ai_times[i] = 0.5
+	for attempt in 4:
+		for pressed in [true, false]:
+			var touch := InputEventMouseButton.new()
+			touch.position = Vector2(250, 182)
+			touch.button_index = MOUSE_BUTTON_LEFT
+			touch.pressed = pressed
+			game._unhandled_input(touch)
+		step(1)
+		if attempt < 3:
+			need(race.session.riders[0].lane_target == -1 and race.banner.text.contains("%d/4" % [attempt + 1]),
+				"one press/release increments pressure once and shows feedback")
+	need(race.session.riders[0].lane_target == 0 and race.session.riders[1].lane_target == 1 and race.banner.text.contains("자리를 밀었어요"),
+		"four one-touch inputs through the race move both riders and show the result")
 	var capture := OS.get_environment("JJANG_RACE_VERSUS_SCREENSHOT")
 	if not capture.is_empty():
 		step(300)

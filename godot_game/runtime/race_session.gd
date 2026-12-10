@@ -81,13 +81,9 @@ func tick(dt: float) -> void:
 func steer(direction: int) -> bool:
 	if state != State.RACING or riders.is_empty():
 		return false
-	var wanted := clampi(riders[0].lane_target + signi(direction), -1, 1)
-	if wanted == riders[0].lane_target:
-		return false
-	var moved := riders[0].request_lane(direction, riders)
-	if not moved and extras != null:
-		extras.announce("차선 사용 중", 0.7)
-	return moved
+	if extras != null:
+		return extras.player_lane_attempt(direction)
+	return riders[0].request_lane(direction, riders)
 
 func place(index: int) -> int:
 	var own := riders[index]

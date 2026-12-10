@@ -8,6 +8,8 @@ var s := 0.0
 var speed := 0.0
 var lane := 0.0
 var lane_target := 0
+var lane_push_lock := 0.0
+var lane_push_guard := 0.0
 var lap := 0
 var laps_to_finish := 3
 var finish_time := -1.0
@@ -44,6 +46,8 @@ func step(dt: float, time: float, racing := true, celebration := false) -> void:
 	if path == null or (finish_time >= 0.0 and not celebration):
 		return
 	dt = clampf(dt, 0.0, 0.10)
+	lane_push_lock = maxf(0.0, lane_push_lock - dt)
+	lane_push_guard = maxf(0.0, lane_push_guard - dt)
 	lane = lerpf(lane, lane_target, 1.0 - exp(-maxf(0.0, _n("lane_lerp", 4.2)) * dt))
 	if frozen_time > 0.0:
 		frozen_time = maxf(0.0, frozen_time - dt)
@@ -83,10 +87,17 @@ func request_lane(direction: int, other_riders: Array) -> bool:
 	return want != lane_target and try_lane(want, other_riders)
 
 func try_lane(want: int, other_riders: Array) -> bool:
-	if finish_time >= 0.0 or want < -1 or want > 1:
+	if finish_time >= 0.0 or lane_push_lock > 0.0 or want < -1 or want > 1:
 		return false
 	if want == lane_target:
 		return true
+	if not lane_blockers(want, other_riders).is_empty():
+		return false
+	lane_target = want
+	return true
+
+func lane_blockers(want: int, other_riders: Array) -> Array:
+	var occupied: Array = []
 	var separation := maxf(8.0, _n("lane_occupy_s", 40.0))
 	for other in other_riders:
 		if other == self or other.finish_time >= 0.0:
@@ -97,9 +108,8 @@ func try_lane(want: int, other_riders: Array) -> bool:
 		if path.closed:
 			distance = minf(distance, path.length - distance)
 		if distance < separation:
-			return false
-	lane_target = want
-	return true
+			occupied.append(other)
+	return occupied
 
 func _update_pose(target: float, dt: float) -> void:
 	var band := maxf(0.0, _n("inchworm_drive_band", 1.0))

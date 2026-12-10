@@ -221,6 +221,17 @@ func _draw_trail(rider: Drive) -> void:
 			draw_line(Vector2(previous.x, previous.y), Vector2(projected.x, projected.y), shade, maxf(1.0, projected.z * 9.0 * (1.0 - part)))
 		previous = projected
 
+func _draw_push_warning() -> void:
+	if extras == null or extras.ai_push_rider == null or font == null:
+		return
+	var pixel := camera.project(extras.ai_push_rider.world, 48.0)
+	if pixel.z <= 0.0 or not Rect2(8, 38, 304, 190).has_point(Vector2(pixel.x, pixel.y)):
+		return
+	var mark := "▶" if extras.ai_push_dir > 0 else "◀"
+	var pos := Vector2(pixel.x - 7.0, pixel.y).round()
+	draw_string_outline(font, pos, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color("#303142"))
+	draw_string(font, pos, mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#ffd573"))
+
 func _draw_weather() -> void:
 	if extras == null:
 		return
@@ -342,6 +353,7 @@ func _draw() -> void:
 		else:
 			_draw_racer(row["index"], row["pixel"])
 	_draw_weather()
+	_draw_push_warning()
 	if minimap_enabled and bool(config.get("minimap_enabled", true)):
 		var alpha := clampf(float(config.get("minimap_alpha", 215)) / 255.0, 0.0, 1.0)
 		draw_texture_rect(minimap_texture, minimap, false, Color(1, 1, 1, alpha))
