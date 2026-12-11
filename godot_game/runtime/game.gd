@@ -2046,9 +2046,84 @@ func _start_fishing(step: Dictionary) -> bool:
 	fishing = Fishing.new()
 	fishing.z_index = 1
 	world.add_child(fishing)
-	fishing.setup(data, player, pond, flag if not flag.is_empty() else "progress_fishing_win", on(step.get("await_tap", true)))
+	var arcade_pond := pond_id if on(step.get("standalone", false)) else ""
+	fishing.setup(data, player, pond, flag if not flag.is_empty() else "progress_fishing_win", on(step.get("await_tap", true)), arcade_pond)
+	if fishing.arcade:
+		var journal: Dictionary = save_data.get("fishing_journal", {})
+		fishing.journal = journal.duplicate(true)
+		fishing.copy_arcade_settings(save_data.get("fishing_setup", {}))
+		_refresh_fishing_board()
 	ui.show_fishing(fishing)
 	return true
+
+func _fishing_record_key() -> String:
+	return fishing.pond_id + ":" + fishing.difficulty
+
+func _refresh_fishing_board() -> void:
+	var records: Dictionary = save_data.get("fishing_records", {})
+	var rows: Array = records.get(_fishing_record_key(), [])
+	fishing.board = rows.duplicate(true)
+	fishing.best = int(rows[0].get("score", 0)) if not rows.is_empty() else 0
+
+func fishing_menu_action(action_id: String) -> void:
+	if not is_instance_valid(fishing) or not fishing.arcade or vm.active():
+		return
+	var round_play := fishing
+	match action_id:
+		"start":
+			if round_play.phase == Fishing.Phase.LOBBY:
+				save_data["fishing_setup"] = {"mode": round_play.mode, "difficulty": round_play.difficulty}
+				if not _save_preferences():
+					push_warning("Could not save fishing preferences.")
+				round_play.start_round()
+		"mode":
+			if round_play.phase == Fishing.Phase.LOBBY:
+				round_play.mode = "cup" if round_play.mode == "free" else "free"
+		"difficulty":
+			if round_play.phase == Fishing.Phase.LOBBY:
+				round_play.difficulty = "hard" if round_play.difficulty == "easy" else "easy"
+				_refresh_fishing_board()
+		"next":
+			if round_play.timer >= 0.40:
+				round_play.next_cast()
+		"lobby":
+			if round_play.phase == Fishing.Phase.SUMMARY:
+				round_play._enter(Fishing.Phase.LOBBY)
+		"log":
+			round_play.open_log()
+		"back":
+			round_play.close_log()
+		"exit":
+			finish_fishing(false)
+	if is_instance_valid(fishing):
+		ui.update_fishing(fishing)
+
+func _store_fishing_progress() -> void:
+	if not is_instance_valid(fishing) or not fishing.arcade:
+		return
+	var changed := false
+	if not fishing.pending_catch.is_empty():
+		save_data["fishing_journal"] = fishing.journal.duplicate(true)
+		fishing.pending_catch.clear()
+		changed = true
+	if fishing.mode == "cup" and not fishing.round_recorded and fishing.casts >= Fishing.CAST_LIMIT and fishing.phase in [Fishing.Phase.WON, Fishing.Phase.LOST]:
+		fishing.round_recorded = true
+		if fishing.points > 0:
+			var records: Dictionary = save_data.get("fishing_records", {})
+			var key := _fishing_record_key()
+			var rows: Array = records.get(key, [])
+			fishing.new_best = fishing.points > fishing.best
+			rows.append({"score": fishing.points, "fish": fishing.catches, "player": str(save_data.get("player_char", KIDS[0]))})
+			rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				return int(a["score"]) > int(b["score"]) or (int(a["score"]) == int(b["score"]) and int(a.get("fish", 0)) > int(b.get("fish", 0))))
+			if rows.size() > 5:
+				rows.resize(5)
+			records[key] = rows
+			save_data["fishing_records"] = records
+			_refresh_fishing_board()
+			changed = true
+	if changed and not _save_preferences():
+		push_warning("Could not save fishing journal or record.")
 
 func _close_fishing() -> void:
 	if not is_instance_valid(fishing):
@@ -2064,7 +2139,8 @@ func _close_fishing() -> void:
 func finish_fishing(won: bool) -> void:
 	if not is_instance_valid(fishing) or vm.active():
 		return
-	won = won or fishing.phase == Fishing.Phase.WON
+	_store_fishing_progress()
+	won = not fishing.arcade and (won or fishing.phase == Fishing.Phase.WON)
 	var flag := fishing.win_flag
 	var previous_field := fishing_checkpoint.duplicate(true)
 	_close_fishing()
@@ -2082,7 +2158,13 @@ func finish_fishing(won: bool) -> void:
 
 func _fishing_input(event: InputEvent) -> void:
 	if event.is_action_pressed("menu", false):
-		finish_fishing(false)
+		if fishing.arcade and fishing.phase == Fishing.Phase.LOG:
+			fishing_menu_action("back")
+		else:
+			finish_fishing(false)
+		return
+	if fishing.arcade and fishing.phase in [Fishing.Phase.LOBBY, Fishing.Phase.LOG, Fishing.Phase.SUMMARY, Fishing.Phase.WON, Fishing.Phase.LOST]:
+		fishing_source = ""
 		return
 	var source := ""
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -2224,6 +2306,7 @@ func _physics_process(dt: float) -> void:
 				finish_bullfrog()
 		if is_instance_valid(fishing):
 			fishing.tick(dt)
+			_store_fishing_progress()
 			ui.update_fishing(fishing)
 			if fishing.complete and not vm.active():
 				finish_fishing(fishing.phase == Fishing.Phase.WON)
@@ -2563,7 +2646,7 @@ func _load_save() -> void:
 			for key in PREFERENCE_KEYS:
 				if key == "weeding_best" and prefs.has(key):
 					save_data[key] = maxi(int(save_data.get(key, 0)), int(prefs[key]))
-				elif prefs.has(key) and (not save_data.has(key) or key in ["display_present_mode", "music_enabled"]):
+				elif prefs.has(key) and (not save_data.has(key) or key in ["display_present_mode", "music_enabled", "fishing_setup", "fishing_journal", "fishing_records"]):
 					save_data[key] = prefs[key]
 	_apply_display_present_mode(str(save_data.get("display_present_mode", "smooth" if bool(save_data.get("smooth", false)) else "fit")))
 	music.stream_paused = not bool(save_data.get("music_enabled", true))
@@ -2681,7 +2764,8 @@ func line_text(text: String) -> String:
 	return text.replace("\"player\"", display_name).replace("{player_call}", display_name)
 
 const PREFERENCE_KEYS := ["display_present_mode", "music_enabled", "racing_minimap_enabled",
-	"racing_mode7_quality", "baseball_records", "racing_records", "weeding_best"]
+	"racing_mode7_quality", "baseball_records", "racing_records", "weeding_best",
+	"fishing_journal", "fishing_records", "fishing_setup"]
 
 func _save_preferences() -> bool:
 	if preview_mode:

@@ -88,8 +88,13 @@ func run() -> void:
 	advance("BB_TITLE_1", 0.26)
 	check(not game.ui.overlay_active("BB_TITLE_1") and game.ui.overlay_active("BB_TITLE_2"), "only named title removed")
 	game.ui.clear_overlays()
-	var fishing := show(authored("ev_jjangpu_fishing", "FISHING_TITLE"))
-	check(fishing.font_size == 64 and fishing.font == upper.font and fishing.lines[0] == "낚시 해 볼까~", "real fishing title")
+	# Fishing now has its own setup UI; the old "test fishing" title is retired.
+	var fishing_step := false
+	var abandoned_title := false
+	for step: Dictionary in game.data.event("ev_jjangpu_fishing").get("steps", []):
+		fishing_step = fishing_step or (step.get("cmd") == "start_fishing" and step.get("standalone", false))
+		abandoned_title = abandoned_title or step.get("overlay_id") == "FISHING_TITLE"
+	check(fishing_step and not abandoned_title, "fishing setup replaces the legacy title")
 	var demo := show(authored("ev_gl_demo_02", "TITLE"))
 	check(demo.font_size == 50 and demo.modulate.a == 0.0, "intro title starts hidden")
 	advance("TITLE", 0.9)

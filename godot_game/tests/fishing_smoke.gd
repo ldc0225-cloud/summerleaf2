@@ -97,6 +97,11 @@ func run() -> void:
 	game = GameScene.instantiate()
 	root.add_child(game)
 	# Fresh isolated playing field instead of replaying the intro for each activity.
+	# The regular field event opens the new standalone minigame. Reuse the
+	# real zone here, but test the retained authored single-catch API.
+	for step in game.data.event("ev_jjangpu_fishing").get("steps", []):
+		if step.get("cmd") == "start_fishing":
+			step.erase("standalone")
 	game.startup_phase = 2
 	game.vm.abort()
 	game.session["gamestart"] = 2

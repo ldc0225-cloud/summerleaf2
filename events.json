@@ -848,18 +848,13 @@
         "ev_jjangpu_fishing": {
             "title": "GAME 호숫가 낚시",
             "steps": [
-                { "type": "SELECTBOX", "text": "낚시 하러 갈래?", "name": "기능 테스트용 낚시 게임이야.", "yes_text": "응!", "no_text": "나중에 갈래" },
+                { "type": "SELECTBOX", "text": "낚시 하러 갈래?", "name": "물가에서 물고기를 만나 볼까?", "yes_text": "낚시하러 가기", "no_text": "나중에 갈래" },
                 { "type": "OVERLAY_UI", "action": "remove", "content": "text", "text": "", "font": "dialog", "size": 12, "color": "255,255,255", "overlay_id": "progress_1", "anchor": "bottom", "mode": "fade", "hold_forever": true },
-                { "type": "FADEOUT", "val": 1.5 },
+                { "type": "FADEOUT", "val": 0.45 },
                 { "type": "MOVE", "target": "player", "pos": [464, 1088], "dir": "down", "instant": true, "wait": true },
-                { "type": "CAMERA", "mode": "fixed", "slot": "default", "x": 555.0, "y": 1104.0, "smooth": true, "duration_sec": 1.0 },
-                { "type": "WAIT", "val": 2.0 },
-                { "type": "FADEIN", "val": 1.5 },
-                { "type": "OVERLAY_UI", "action": "show", "content": "text", "text": "낚시 해 볼까~", "font": "logo", "size": 64, "color": "255,255,255", "overlay_id": "FISHING_TITLE", "anchor": "center", "margin_x": 0, "margin_y": 30, "mode": "scroll", "scroll_enter": "left", "appear": 0.8, "hold": 3.0, "disappear": 1.0, "hold_forever": true },
-                { "type": "WAIT", "val": 2.0 },
-                { "type": "OVERLAY_UI", "action": "remove", "overlay_id": "FISHING_TITLE", "disappear": 0.5 },
-                { "type": "INTERVAL", "val": 1.0 },
-                { "type": "DEV_CMD", "cmd": "start_fishing", "pond": "jjangpu_water1", "await_tap": true },
+                { "type": "CAMERA", "mode": "fixed", "slot": "default", "x": 555.0, "y": 1104.0, "smooth": true, "duration_sec": 0.4 },
+                { "type": "FADEIN", "val": 0.45 },
+                { "type": "DEV_CMD", "cmd": "start_fishing", "pond": "jjangpu_water1", "await_tap": true, "standalone": true },
                 { "type": "END_ROUTE_A" },
                 { "type": "END_ROUTE_B" }
             ],

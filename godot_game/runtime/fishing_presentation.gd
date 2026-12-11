@@ -76,6 +76,9 @@ func _draw() -> void:
 		var size := Vector2(floorf(14.0 * fish.size), maxf(4.0, floorf(5.0 * fish.size)))
 		_ellipse(at + Vector2(0.0, int(sin(fish.phase * 2.2) * 2.0)), size * 0.5,
 			Color8(shade.x, shade.y, shade.z, int(fish.alpha * 255.0)))
+	if activity.arcade:
+		_draw_arcade()
+		return
 	if phase not in [Phase.ARMED, Phase.CHARGE, Phase.WINDUP]:
 		var rod: Vector2 = activity.rod_point_in_view() * Vector2(game.HUD_SIZE) / Vector2(game.view.size)
 		var bobber := _screen(activity.bobber + shake)
@@ -91,3 +94,142 @@ func _draw() -> void:
 		var filled := gauge_fill(activity.power_now())
 		if filled.has_area():
 			draw_style_box(fill, filled)
+
+func _ripples(at: Vector2, t: float, tint: Color, maximum: float = 21.0) -> void:
+	for i in 3:
+		var k := fposmod(t * 1.45 + float(i) * 0.31, 1.0)
+		var radius := 3.0 + k * maximum
+		var coords := PackedVector2Array()
+		var color := Color(tint, tint.a * (1.0 - k) * 0.90)
+		for u in ring:
+			coords.append(at + u * Vector2(radius, radius * 0.39))
+		coords.append(coords[0])
+		draw_polyline(coords, color, 1.0, false)
+
+func _fish_icon(at: Vector2, art: Dictionary, size: float, tint_alpha: float, silhouette := false) -> void:
+	var hue := Color8(62, 100, 123, 210) if silhouette else Color(str(art.get("color", "#e2c07d")))
+	hue.a *= tint_alpha
+	var form := int(art.get("shape", 0))
+	var length := 12.0 if form == 2 else (10.0 if form == 1 else 8.0)
+	var breadth := 2.7 if form == 2 else (4.0 if form == 1 else 5.5)
+	var tail := 4.0 if form != 2 else 2.8
+	var outline := PackedVector2Array()
+	for p in [Vector2(-length + 2, -breadth * 0.55), Vector2(-length - 4, -tail),
+		Vector2(-length - 4, tail), Vector2(-length + 2, breadth * 0.55),
+		Vector2(-1, breadth), Vector2(length - 2, breadth * 0.65),
+		Vector2(length, 0), Vector2(length - 2, -breadth * 0.65), Vector2(0, -breadth)]:
+		outline.append((at + p * size).round())
+	draw_colored_polygon(outline, hue.darkened(0.25))
+	var inner := PackedVector2Array()
+	for p in [Vector2(-length + 2, 0), Vector2(-1, -breadth + 1.0),
+		Vector2(length - 1.6, -1.0), Vector2(length - 1.6, 1.0),
+		Vector2(0, breadth - 1.0)]:
+		inner.append(at + p * size)
+	draw_colored_polygon(inner, hue)
+	if not silhouette:
+		draw_rect(Rect2(at + Vector2(length * 0.53, -breadth * 0.32) * size, Vector2.ONE * maxf(1, size)), Color8(33, 50, 57, roundi(255.0 * tint_alpha)))
+		draw_line(at + Vector2(-length * 0.41, -0.7) * size, at + Vector2(0, -breadth * 0.24) * size, hue.lightened(0.34), size, false)
+
+func _badge(at: Vector2, stopping: bool) -> void:
+	# Do not rely on red/green discrimination or reading speed.
+	draw_circle(at, 10.0, Color8(25, 53, 66, 236))
+	draw_arc(at, 9.0, 0, TAU, 20, Color8(255, 192, 150) if stopping else Color8(255, 230, 147), 1.3)
+	if stopping:
+		for i in [-3, 2]:
+			draw_rect(Rect2(at + Vector2(i, -4), Vector2(2, 8)), Color8(255, 222, 180))
+	else:
+		draw_rect(Rect2(at + Vector2(-1, -5), Vector2(2, 6)), Color8(255, 242, 182))
+		draw_rect(Rect2(at + Vector2(-1, 3), Vector2(2, 2)), Color8(255, 242, 182))
+
+func _cast_gauge() -> void:
+	var r := Rect2(55, 192, 210, 12)
+	draw_style_box(track, r)
+	var value := activity.power_now()
+	var left := r.position.x + 3.0
+	var width := r.size.x - 6.0
+	var hues := [Color8(111, 223, 175), Color8(124, 204, 244), Color8(255, 218, 128)]
+	var markers := [0.0, 0.32, 0.70, 1.0]
+	for i in 3:
+		var start := left + width * float(markers[i])
+		var end := left + width * minf(value, markers[i + 1])
+		if end > start:
+			draw_rect(Rect2(start, r.position.y + 3, end - start, 6), hues[i])
+		if i > 0:
+			draw_rect(Rect2(start, r.position.y + 1, 1, 10), Color8(207, 227, 230))
+	draw_rect(Rect2(left + width * value - 1.0, r.position.y + 1, 2, 10), Color.WHITE)
+
+func _reel_meters(at: Vector2, stopping: bool) -> void:
+	var top := Vector2(clampf(at.x - 28, 8, 256), clampf(at.y - 29, 44, 178))
+	var track_rect := Rect2(top, Vector2(57, 6))
+	draw_rect(track_rect, Color8(29, 56, 68, 239))
+	var ratio := clampf((activity.original_distance - activity.stand.distance_to(activity.fish_point))
+		/ maxf(1.0, activity.original_distance - float(activity.cfg.get("success_dist", 24))), 0.0, 1.0)
+	draw_rect(Rect2(top + Vector2(1, 1), Vector2(55 * ratio, 4)), Color8(141, 241, 197))
+	if activity.tension > 0.13:
+		var strain := clampf(activity.tension / maxf(0.1, float(activity.cfg.get("tension_fail", 1.0))), 0.0, 1.0)
+		draw_rect(Rect2(top + Vector2(0, 8), Vector2(57, 3)), Color8(29, 56, 68, 239))
+		draw_rect(Rect2(top + Vector2(1, 9), Vector2(55 * strain, 1)), Color8(255, 157, 107))
+	if stopping:
+		_badge(top + Vector2(29, -13), true)
+
+func _result_fx(won: bool) -> void:
+	var ttl := activity.timer
+	var at := _screen(activity.fx_point)
+	if ttl < 0.94:
+		_ripples(at, ttl, Color(0.81, 0.97, 1.0, 1.0 - ttl), 25.0 if won else 19.0)
+		for i in (13 if won else 7):
+			var angle := float(i) * TAU / (13.0 if won else 7.0)
+			var step := (15.0 + float(i % 4) * 12.0) * ttl
+			var dot := (at + Vector2(cos(angle) * step, sin(angle) * step * 0.48 - 55.0 * ttl * (0.87 - ttl))).round()
+			var tint := Color(1, 0.92, 0.58, 1.0 - ttl) if won and i % 3 == 0 else Color(0.69, 0.91, 0.98, 1.0 - ttl)
+			draw_rect(Rect2(dot, Vector2(2, 2)), tint)
+			if won and i % 3 == 0:
+				draw_line(dot + Vector2(-2, 1), dot + Vector2(3, 1), tint, 1)
+				draw_line(dot + Vector2(1, -2), dot + Vector2(1, 3), tint, 1)
+	if won and activity.hooked != null and ttl < 1.43:
+		var k := clampf(ttl / 0.53, 0.0, 1.0)
+		var launch := at + Vector2(14.0 + 5.0 * k, -13.0 - sin(k * PI) * 26.0)
+		if ttl > 1.0:
+			launch += Vector2(26, 19) * ((ttl - 1.0) / 0.43)
+		_fish_icon(launch, activity.hooked.species, 1.25, 1.0 - smoothstep(1.0, 1.43, ttl))
+	elif not won and activity.hooked != null and ttl < 0.7:
+		_fish_icon(at + Vector2(36, 13) * ttl, activity.hooked.species, 0.65, 1.0 - ttl / 0.7, true)
+
+func _draw_arcade() -> void:
+	var phase := activity.phase
+	match phase:
+		Phase.LOBBY, Phase.LOG, Phase.SUMMARY:
+			return
+		Phase.WON, Phase.LOST:
+			_result_fx(phase == Phase.WON)
+			return
+		Phase.CHARGE:
+			if activity.charging:
+				_cast_gauge()
+			return
+		Phase.WINDUP:
+			return
+	var shake := activity.presentation_shake() * 0.55
+	var at := _screen(activity.bobber)
+	var point := _screen(activity.bobber + shake)
+	var rod: Vector2 = activity.rod_point_in_view() * Vector2(game.HUD_SIZE) / Vector2(game.view.size)
+	draw_line(rod.round(), point, line_color(), 2.0 if phase in [Phase.REEL, Phase.STRUGGLE] else 1.0)
+	draw_circle(point, 4.5, Color8(35, 59, 73))
+	draw_circle(point - Vector2(0, 1), 3.1, Color8(250, 251, 239) if phase != Phase.BITE else Color8(255, 125, 91))
+	draw_rect(Rect2(point - Vector2(1, 4), Vector2(2, 3)), Color8(248, 107, 80))
+	match phase:
+		Phase.WAIT:
+			if activity.timer < 0.38 or (activity.timer > activity.bite_at - 0.46 and activity.timer < activity.bite_at - 0.14):
+				_ripples(at, activity.timer, Color8(186, 226, 241, 210), 13.0)
+			if activity.arc_target != null:
+				_fish_icon(_screen(activity.arc_target.pos), activity.arc_target.species, 0.62, 1, true)
+		Phase.BITE:
+			_ripples(at, activity.timer, Color8(238, 249, 252), 19.0)
+			_badge(at - Vector2(0, 20), false)
+		Phase.REEL, Phase.STRUGGLE:
+			var stop := phase == Phase.STRUGGLE
+			var fish_at := _screen(activity.fish_point + shake)
+			_fish_icon(fish_at, activity.hooked.species, 0.62, 0.94)
+			_reel_meters(fish_at, stop)
+			if stop or activity.elapsed - activity.tap_flash_at < 0.16:
+				_ripples(fish_at, activity.timer, Color8(215, 245, 251), 14.0 if stop else 7.0)

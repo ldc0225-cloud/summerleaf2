@@ -73,6 +73,7 @@ var fishing_exit: Button
 var fishing_tip: Label
 var fishing_success := Label.new()
 var fishing_art := preload("res://runtime/fishing_presentation.gd").new()
+var fishing_hud := preload("res://runtime/fishing_hud.gd").new()
 
 
 func setup(target: Node, font: Font) -> void:
@@ -290,6 +291,9 @@ func _setup_fishing() -> void:
 	fishing_art.z_index = 8
 	add_child(fishing_art)
 	fishing_art.setup(game)
+	fishing_hud.z_index = 18
+	add_child(fishing_hud)
+	fishing_hud.setup(game)
 	fishing_tip = Label.new()
 	fishing_tip.position = Vector2(8, 224)
 	fishing_tip.add_theme_color_override("font_color", Color8(248, 252, 255))
@@ -314,17 +318,24 @@ func show_fishing(current) -> void:
 	update_fishing(current)
 
 func update_fishing(current) -> void:
+	fishing_exit.visible = not current.arcade or current.phase not in [current.Phase.LOBBY, current.Phase.LOG, current.Phase.SUMMARY]
+	fishing_tip.visible = not current.arcade
+	fishing_hud.update_for(current)
+	fishing_art.update_for(current)
+	if current.arcade:
+		fishing_success.hide()
+		return
 	var message: String = "던질 힘…" if current.charging else current.INSTRUCTIONS[current.phase]
 	if fishing_tip.text != message:
 		fishing_tip.text = message
 	fishing_success.visible = current.phase == current.Phase.WON
-	fishing_art.update_for(current)
 
 func hide_fishing() -> void:
 	fishing_exit.hide()
 	fishing_tip.hide()
 	fishing_success.hide()
 	fishing_art.update_for(null)
+	fishing_hud.update_for(null)
 
 func _button(text: String) -> Button:
 	var b := Button.new()
