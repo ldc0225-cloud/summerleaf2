@@ -6,6 +6,7 @@ const Actor := preload("res://runtime/actor.gd")
 const Events := preload("res://runtime/events.gd")
 const Ui := preload("res://runtime/game_ui.gd")
 const Perf := preload("res://runtime/perf_log.gd")
+const DebugPanel := preload("res://runtime/debug_panel.gd")
 const FieldScreenFx := preload("res://runtime/field_screen_fx.gd")
 const CloudShadows := preload("res://runtime/cloud_shadows.gd")
 const FieldRoute := preload("res://runtime/field_route.gd")
@@ -34,6 +35,7 @@ var vm := Events.new()
 var perf := Perf.new()
 var last_perf_path := ""
 var ui: Ui
+var debug_panel: DebugPanel
 var view := SubViewport.new()
 var output := TextureRect.new()
 var world := Node2D.new()
@@ -159,6 +161,9 @@ func _ready() -> void:
 	ui = Ui.new()
 	add_child(ui)
 	ui.setup(self, data.font())
+	debug_panel = DebugPanel.new()
+	ui.add_child(debug_panel)
+	debug_panel.setup(self)
 	last_perf_path = perf.latest_report()
 	ui.copy_log_button.disabled = last_perf_path.is_empty()
 	options_button = ui.options_button
@@ -329,6 +334,7 @@ func _use_inputs() -> void:
 	_bind("confirm", [KEY_ENTER, KEY_Z], [JOY_BUTTON_A])
 	_bind("jump", [KEY_SPACE, KEY_X], [JOY_BUTTON_B])
 	_bind("menu", [KEY_ESCAPE], [JOY_BUTTON_START])
+	_bind("debug_panel", [KEY_F3], [JOY_BUTTON_BACK])
 
 func _bind(action: String, keys: Array, buttons: Array) -> void:
 	if InputMap.has_action(action):
@@ -515,8 +521,8 @@ func _register_zoom_detail(actor: Actor) -> void:
 	elif zoom_detail_props.erase(actor):
 		actor.set_detail_alpha(1.0)
 
-func _update_zoom_detail() -> void:
-	var opacity := smoothstep(DETAIL_FADE_END, DETAIL_FADE_START, zoom)
+func _update_zoom_detail(camera_zoom: float) -> void:
+	var opacity := smoothstep(DETAIL_FADE_END, DETAIL_FADE_START, camera_zoom)
 	if opacity == zoom_detail_alpha:
 		return
 	zoom_detail_alpha = opacity
@@ -2229,6 +2235,14 @@ func action() -> void:
 			_interact_actor()
 
 func _input(event: InputEvent) -> void:
+	if debug_panel != null:
+		if event.is_action_pressed("debug_panel"):
+			debug_panel.toggle()
+			get_viewport().set_input_as_handled()
+			return
+		if debug_panel.consume_navigation(event):
+			get_viewport().set_input_as_handled()
+			return
 	if demo_exiting or selection_pending:
 		get_viewport().set_input_as_handled()
 		return
@@ -2244,7 +2258,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if demo_exiting or selection_pending:
+	if demo_exiting or selection_pending or (debug_panel != null and debug_panel.is_open()):
 		return
 	if is_instance_valid(weeding):
 		if event.is_action_pressed("menu", false):
@@ -2371,6 +2385,8 @@ func _physics_process(dt: float) -> void:
 		perf.add_physics(float(Time.get_ticks_usec() - t0) / 1000.0)
 
 func _process(_dt: float) -> void:
+	if debug_panel != null:
+		debug_panel.tick()
 	if not perf.active or ui == null:
 		return
 	var tag := "map=%s event=%s actors=%d smooth=%s" % [
@@ -2507,39 +2523,59 @@ func _update_camera(dt: float) -> void:
 func _project_world() -> void:
 	# At field zoom, 320×240 at render scale 1 matches 640×480 at zoom 2.
 	# Wider shots use the full raster without changing the HUD or input space.
-	var raster := CAMERA_REFERENCE if zoom < FIELD_ZOOM or zoom_target < FIELD_ZOOM else HUD_SIZE
+	var camera_zoom := zoom
+	var camera_zoom_target := zoom_target
+	var camera_shear := shear
+	var camera_tilt := tilt
+	var debug_camera := debug_panel != null and (debug_panel.zoom_mode != 0 or debug_panel.shear_mode != 0 or debug_panel.tilt_mode != 0) and debug_panel.camera_available()
+	if debug_camera:
+		match debug_panel.zoom_mode:
+			1: camera_zoom = 1.0
+			2: camera_zoom = FIELD_ZOOM
+		if debug_panel.zoom_mode != 0:
+			camera_zoom_target = camera_zoom
+		match debug_panel.shear_mode:
+			1: camera_shear = 0.0
+			2: camera_shear = FieldArt.DEFAULT_SHEAR
+		match debug_panel.tilt_mode:
+			1: camera_tilt = 1.0
+			2: camera_tilt = FieldArt.DEFAULT_TILT
+	var raster := CAMERA_REFERENCE if camera_zoom < FIELD_ZOOM or camera_zoom_target < FIELD_ZOOM else HUD_SIZE
 	if view.size != raster:
 		view.size = raster
 	var raster_scale := float(raster.x) / CAMERA_REFERENCE.x
-	var render_zoom := zoom * raster_scale
-	var skew := FieldArt.shear_basis(shear, tilt, render_zoom, raster.y, shear_reverse)
+	var render_zoom := camera_zoom * raster_scale
+	var skew := FieldArt.shear_basis(camera_shear, camera_tilt, render_zoom, raster.y, shear_reverse)
 	var x_basis := Vector2(render_zoom, 0.0)
-	var y_basis := Vector2(skew, tilt * render_zoom)
+	var y_basis := Vector2(skew, camera_tilt * render_zoom)
+	var frame_camera := camera_pos
 	if bg.texture != null:
 		var limits := bg.texture.get_size()
-		var half := Vector2(CAMERA_REFERENCE) * 0.5 / zoom
-		camera_pos.x = clampf(camera_pos.x, half.x, limits.x - half.x) if limits.x > half.x * 2.0 else limits.x * 0.5
-		camera_pos.y = clampf(camera_pos.y, half.y, limits.y - half.y) if limits.y > half.y * 2.0 else limits.y - half.y
-	var framing := Vector2(raster) * 0.5 - x_basis * camera_pos.x - y_basis * camera_pos.y
+		var half := Vector2(CAMERA_REFERENCE) * 0.5 / camera_zoom
+		frame_camera.x = clampf(frame_camera.x, half.x, limits.x - half.x) if limits.x > half.x * 2.0 else limits.x * 0.5
+		frame_camera.y = clampf(frame_camera.y, half.y, limits.y - half.y) if limits.y > half.y * 2.0 else limits.y - half.y
+	if not debug_camera or debug_panel.zoom_mode == 0:
+		camera_pos = frame_camera
+	var framing := Vector2(raster) * 0.5 - x_basis * frame_camera.x - y_basis * frame_camera.y
 	# Clamp the flat camera first, then compress around the player's flat foot.
 	# Fixed shots still use the player's last foot after PLACE removes the sprite.
-	framing.y = FieldArt.tilt_origin_y(float(raster.y), camera_pos.y, player.position.y, render_zoom, tilt,
+	framing.y = FieldArt.tilt_origin_y(float(raster.y), frame_camera.y, player.position.y, render_zoom, camera_tilt,
 		bg.texture.get_height() if bg.texture != null else 0.0)
 	world.transform = Transform2D(x_basis, y_basis, framing + ambient.shake * raster_scale)
-	if not is_equal_approx(last_skew, skew / render_zoom) or not is_equal_approx(last_tilt, tilt):
+	if not is_equal_approx(last_skew, skew / render_zoom) or not is_equal_approx(last_tilt, camera_tilt):
 		last_skew = skew / render_zoom
-		last_tilt = tilt
+		last_tilt = camera_tilt
 		# Background is affine; compensate sprite image basis so artwork remains upright.
 		# Physics and foot Y-sort stay in the original world coordinates.
 		for actor: Actor in actor_nodes:
 			actor.set_projection(last_skew, last_tilt)
 	if is_instance_valid(swing):
 		swing.set_projection(last_skew, last_tilt)
-	var tilted := tilt < 0.99
+	var tilted := camera_tilt < 0.99
 	for actor in field_art_watch:
 		if is_instance_valid(actor):
 			actor.update_art_visibility(player, tilted)
-	_update_zoom_detail()
+	_update_zoom_detail(camera_zoom)
 
 func checkpoint_event() -> Dictionary:
 	if startup_phase != 2 or player == null:
