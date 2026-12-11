@@ -16,6 +16,7 @@ var no := Button.new()
 var options := PanelContainer.new()
 var smooth_btn := CheckButton.new()
 var options_music: Button
+var options_sfx: Button
 var options_display: Button
 var options_restart: Button
 var restart_panel := PanelContainer.new()
@@ -386,12 +387,25 @@ func _setup_options() -> void:
 	title_label.text = "설정"
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	stack.add_child(title_label)
+	var audio_row := HBoxContainer.new()
+	stack.add_child(audio_row)
 	options_music = _button("음악 끄기")
 	options_music.pressed.connect(func() -> void:
 		game.set_music_enabled(not bool(game.save_data.get("music_enabled", true)))
 		_refresh_options()
 	)
-	stack.add_child(options_music)
+	options_music.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	audio_row.add_child(options_music)
+	options_sfx = _button("효과음 끄기")
+	options_sfx.pressed.connect(func() -> void:
+		var enabled: bool = not bool(game.save_data.get("sfx_enabled", true))
+		game.set_sfx_enabled(enabled)
+		if enabled:
+			game.play_sfx("ui_select")
+		_refresh_options()
+	)
+	options_sfx.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	audio_row.add_child(options_sfx)
 	options_display = _button(DISPLAY_MODE_LABELS[0])
 	options_display.pressed.connect(func() -> void:
 		var next := (DISPLAY_MODES.find(_options_display_mode()) + 1) % DISPLAY_MODES.size()
@@ -456,6 +470,7 @@ func _options_display_mode() -> String:
 	return saved if saved in DISPLAY_MODES else "fit"
 
 func _refresh_options() -> void:
+	options_sfx.text = "효과음 끄기" if bool(game.save_data.get("sfx_enabled", true)) else "효과음 켜기"
 	options_music.text = "음악 끄기" if bool(game.save_data.get("music_enabled", true)) else "음악 켜기"
 	var mode := _options_display_mode()
 	options_display.text = DISPLAY_MODE_LABELS[DISPLAY_MODES.find(mode)]
@@ -465,11 +480,13 @@ func _refresh_options() -> void:
 func _ask_restart() -> void:
 	if not options.visible or options_restart.disabled:
 		return
+	game.play_sfx("ui_select")
 	options.hide()
 	restart_panel.show()
 	game.paused = true
 
 func _cancel_restart() -> void:
+	game.play_sfx("ui_close")
 	restart_panel.hide()
 	options.show()
 	game.paused = true
@@ -536,6 +553,7 @@ func toggle_options() -> void:
 	if not options.visible and (game.startup_phase == 15 or (game.startup_phase == 2 and game.vm.active())):
 		return
 	options.visible = not options.visible
+	game.play_sfx("ui_select" if options.visible else "ui_close")
 	game.paused = options.visible
 	_refresh_options()
 	if not options.visible and game.startup_phase == 2:
@@ -811,6 +829,7 @@ func choose_character(kids: Array) -> void:
 	set_fade(0.5, 0.2)
 
 func _select(id: String) -> void:
+	game.play_sfx("ui_select")
 	game.select_starting_character(id)
 
 func cover_character_choice(covered: Callable) -> void:

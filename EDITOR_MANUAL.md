@@ -523,3 +523,18 @@ Studio에서 **1화 | 간식 시간**, **간식 | 아이 이름**, **1화 | 간�
 - 난이도는 **편하게**와 **짜릿하게**입니다. 후자는 입질 시간이 짧고 줄이 팽팽해지기 쉽습니다. 도전 점수에는 길이, 이번 판에서 처음 낚은 종류, 빠른 입질 반응과 연속 성공이 반영됩니다. 같은 난이도·같은 시도의 거리 구간은 같은 물고기와 길이로 겨룹니다. 자유 낚시는 임의입니다.
 - `fishing_ponds.json`의 `arcade_fish_types`에서 물고기를 관리합니다. `id`는 기존 도감 기록의 키라 이름만 바꿀 때는 유지하세요. `spots`의 0/1/2는 가까이/가운데/멀리, `cm`은 길이 범위, `fight`는 저항, `color`와 `shape`는 화면 표현입니다. 독립 낚시의 도감과 난이도별 기록은 이야기 저장과 별도로 유지됩니다.
 - 참고: [동물의 숲의 도감](https://animalcrossing.nintendo.com/new-horizons/explore/), [젤다 꿈꾸는 섬의 입질과 물고기 줄다리기](https://www.nintendo.com/en-gb/News/2019/October/The-Legend-of-Zelda-Link-s-Awakening-director-Mikiharu-Oiwa-explains-all-things-fishing--1661410.html), [FFXIV의 낚시 보너스 점수](https://na.finalfantasyxiv.com/shadowbringers/patch_5_4). 원작의 그래픽과 사운드는 가져오지 않았습니다.
+
+### Godot 효과음: 내 목소리로 바꾸기
+
+`assets/sounds/game_sfx` 폴더의 WAV를 **같은 이름으로 덮어쓰면** 다음 Godot 빌드와 Studio의 Godot 미리보기에서 그 소리가 납니다. 코드는 건드릴 필요 없어요. 이미 열어 둔 미리보기는 닫았다 다시 여세요. 휴대폰 원본은 따로 보관하고, 교체본은 **모노·22,050Hz·16비트 PCM WAV**로 내보내면 기본 파일과 비슷한 용량이 됩니다. 녹음 앞뒤의 빈 시간을 자르고 피크를 약 −6dB로 맞추면 기본 효과음과 크기가 비슷해요. 라이트판에도 이 짧은 WAV는 들어가고, MP3 배경음악은 여전히 빠집니다. 게임 **설정 → 효과음 끄기/켜기**는 음악과 별개로 저장됩니다.
+
+| 장면 | WAV 파일 이름 |
+|---|---|
+| 메뉴 선택 / 창 닫기 / 대화 넘기기 | `ui_select.wav` / `ui_close.wav` / `dialogue_next.wav` |
+| 아이템 획득·들기 / 물건 내려놓기·착지 / 부딪힘 | `item_pickup.wav` / `item_place.wav` / `bump.wav` |
+| 크게 첨벙 / 작은 물방울·찌 착수 / 물뿌리개 | `splash.wav` / `water_drop.wav` / `pour.wav` |
+| 낚싯줄 던지기·그네 점프 / 풀 뽑기 / 야구 타격 | `whoosh.wav` / `weed_pull.wav` / `bat_hit.wav` |
+| 낚시 입질 / 줄 당김 / 낚음 / 놓침 | `fish_bite.wav` / `fish_tug.wav` / `fish_catch.wav` / `fish_escape.wav` |
+| 게임 시작 / 완료 / 아쉬운 결과 | `game_start.wav` / `game_finish.wav` / `game_try_again.wav` |
+
+입질은 정해진 순간을 알려 주는 소리라 짧고 일정한 녹음이 좋습니다. 반대로 메뉴와 대화 넘기기는 자주 반복되니 녹음은 짧고 부드럽게 해 주세요.

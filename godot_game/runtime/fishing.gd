@@ -1,4 +1,5 @@
 extends Node2D
+signal sound_requested(cue: String)
 ## Shared field fishing and the standalone, repeated-cast pond game.
 enum Phase { ARMED, CHARGE, WINDUP, CAST, WAIT, BITE, RETRIEVE, REEL, STRUGGLE, WON, LOST, LOBBY, LOG, SUMMARY }
 
@@ -128,7 +129,23 @@ func _f(key: String, fallback: float) -> float:
 	return float(cfg.get(key, fallback))
 
 func _enter(next: Phase) -> void:
+	var previous := phase
 	phase = next
+	match next:
+		Phase.CAST: sound_requested.emit("whoosh")
+		Phase.WAIT:
+			if previous == Phase.CAST:
+				sound_requested.emit("water_drop")
+		Phase.BITE: sound_requested.emit("fish_bite")
+		Phase.REEL:
+			if previous == Phase.BITE:
+				sound_requested.emit("fish_tug")
+		Phase.STRUGGLE: sound_requested.emit("fish_tug")
+		Phase.WON: sound_requested.emit("fish_catch")
+		Phase.LOST: sound_requested.emit("fish_escape")
+		Phase.SUMMARY:
+			if previous != Phase.LOG:
+				sound_requested.emit("game_finish")
 	timer = 0.0
 	overlay_pose = "idle"
 	match phase:
@@ -170,6 +187,7 @@ func start_round() -> void:
 	round_recorded = false
 	pending_catch.clear()
 	last_catch.clear()
+	sound_requested.emit("game_start")
 	_prepare_cast()
 
 func _prepare_cast() -> void:
@@ -496,6 +514,7 @@ func tick(dt: float) -> void:
 				if arcade:
 					_lose_fish("입질을 놓쳤어요!")
 				else:
+					sound_requested.emit("fish_escape")
 					_leave(hooked)
 					hooked = null
 					_enter(Phase.WAIT)

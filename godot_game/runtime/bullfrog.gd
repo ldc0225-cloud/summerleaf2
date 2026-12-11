@@ -88,6 +88,7 @@ func tick(dt: float) -> void:
 		if clock - float(splashes[i]["start"]) >= float(splashes[i]["span"]):
 			splashes.remove_at(i)
 	var old_phase := battle.phase
+	var old_lives := battle.lives
 	var old_settled := battle.settled
 	var old_waves := battle.waves.duplicate()
 	var was_jumping := battle.jump_time >= 0.0
@@ -97,7 +98,17 @@ func tick(dt: float) -> void:
 			_spawn_splash(false)
 		elif battle.phase == P.SINK:
 			_spawn_splash(true)
+		elif battle.phase == P.TICKLE:
+			game.play_sfx("item_pickup")
+		elif battle.phase == P.WIN:
+			game.play_sfx("game_finish")
+		elif battle.phase == P.LOSE:
+			game.play_sfx("game_try_again")
+	if old_lives > battle.lives:
+		game.play_sfx("bump")
 	if old_phase == P.WAVES:
+		if battle.settled > old_settled and old_lives == battle.lives:
+			game.play_sfx("water_drop")
 		for index in range(old_settled, battle.settled):
 			for tile: Vector2i in old_waves[index].danger:
 				leaf_hits[tile] = clock
@@ -132,6 +143,7 @@ func _present_camera() -> void:
 		game.camera_fixed = arena.intro_center.lerp(arena.camera_center, smoothstep(0.0, 1.0, t))
 
 func _spawn_splash(counter: bool) -> void:
+	game.play_sfx("splash")
 	var frames := counter_splash_art if counter and not counter_splash_art.is_empty() else splash_art
 	if frames.is_empty():
 		frames = wave_art

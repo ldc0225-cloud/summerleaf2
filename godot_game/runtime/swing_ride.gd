@@ -103,6 +103,7 @@ func input_up() -> void:
 	jump_level = 1 + roundi(accuracy * float(levels - 1))
 	var distance := lerpf(val("SWING_JUMP_DIST_MIN_STEP_PX"), val("SWING_JUMP_DIST_MAX_STEP_PX"), float(jump_level - 1) / float(levels - 1))
 	state = State.JUMP
+	game.play_sfx("whoosh")
 	elapsed = 0.0
 	from = game.player.position
 	to = dry_bank
@@ -180,6 +181,7 @@ func tick(dt: float) -> void:
 			player.ground_jump = jump_height * (1.0 - t) + 34.0 * sin(t * PI)
 			if t >= 1.0:
 				landed_jump = true
+				game.play_sfx("item_place")
 				state = State.DONE
 	player.refresh_height()
 	player.select_animation(anim)

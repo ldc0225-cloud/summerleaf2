@@ -1,5 +1,6 @@
 extends Control
 ## One tap per clump. Story mode guarantees the clue; replay never gates the story.
+signal sound_requested(cue: String)
 signal finished(cleared: bool, score: int)
 
 const COLS := 4
@@ -108,6 +109,7 @@ func pull(i: int) -> void:
 	recent = i
 	fresh = 0.62
 	recent_prize = (story and pulled == STORY_CLUE_AT) or (not story and i in prizes)
+	sound_requested.emit("item_pickup" if recent_prize else "weed_pull")
 	if recent_prize:
 		treasures += 1
 	if story:
@@ -147,6 +149,8 @@ func tick(dt: float) -> void:
 func _finish() -> void:
 	done = true
 	running = false
+	if not story:
+		sound_requested.emit("game_finish")
 	for patch in plots:
 		patch.disabled = true
 	back.text = "돌아가기"
@@ -155,6 +159,7 @@ func leave() -> void:
 	if exiting:
 		return
 	exiting = true
+	sound_requested.emit("ui_close")
 	finished.emit(done and (clue_found if story else true), score)
 
 func _refresh() -> void:

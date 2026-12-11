@@ -1,4 +1,5 @@
 extends Node2D
+signal sound_requested(cue: String)
 ## The same leaves remain visible before, during and after crossing.
 const Legacy := preload("res://runtime/legacy_data.gd")
 enum State { IDLE, ENTER, PLAY, EXIT, FINISHED }
@@ -185,6 +186,7 @@ func tick_wave(dt: float) -> void:
 	var impact := warning_time() + time("drop_fall_sec")
 	if not wave_hit and wave_clock >= impact:
 		wave_hit = true
+		sound_requested.emit("splash" if occupied() in wave and stun <= 0.0 else "water_drop")
 		for at in wave:
 			leaf_taps[at] = clock
 		if occupied() in wave and stun <= 0.0:
@@ -220,6 +222,7 @@ func tick(dt: float) -> void:
 				state = State.FINISHED
 				return
 			state = State.PLAY
+			sound_requested.emit("water_drop")
 			leaf_taps[tile] = clock
 			bob = 0.0
 	elif state == State.PLAY and is_finite(bob):

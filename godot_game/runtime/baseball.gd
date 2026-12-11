@@ -170,6 +170,7 @@ func menu_back() -> void:
 		Menu.PICK_FIRST:
 			_open_menu(Menu.DUO if mode in [Mode.DUO_ALT, Mode.DUO_BATCH] else Menu.SOLO)
 		_: _open_menu(Menu.MAIN)
+	game.play_sfx("ui_close")
 
 func choose(index: int) -> void:
 	if state != State.MENU:
@@ -179,6 +180,7 @@ func choose(index: int) -> void:
 		return
 	if index < 0 or index >= menu_entries().size():
 		return
+	var previous := menu
 	match menu:
 		Menu.MAIN:
 			match index:
@@ -219,6 +221,9 @@ func choose(index: int) -> void:
 				_open_menu(Menu.PICK_FIRST)
 			else:
 				game.finish_baseball()
+	if is_instance_valid(game.baseball) and state == State.MENU and menu != previous:
+		game.play_sfx("ui_select")
+
 
 func _set_batter(id: String) -> void:
 	batter_art = game.data.actor_frames(id, "idle", true)
@@ -228,6 +233,7 @@ func _set_batter(id: String) -> void:
 	bat_swing = game.data.actor_frames(overlay, "swing_baseball", false)["frames"]
 
 func start_match() -> void:
+	game.play_sfx("game_start")
 	carries.clear()
 	second_carries.clear()
 	homers = 0
@@ -417,6 +423,10 @@ func _camera(at: Vector2, smoothing: float) -> void:
 func enter(next: State) -> void:
 	state = next
 	elapsed = 0.0
+	match next:
+		State.ARC: game.play_sfx("bat_hit")
+		State.MATCH_END: game.play_sfx("game_finish" if winner >= 0 else "game_try_again")
+		State.RECORD, State.DEMO_END: game.play_sfx("game_finish")
 	if next == State.SWING:
 		# Keep the dramatic compression during aim and the wind-up, then
 		# release at bat contact (also for a pop foul or NPC swing).
@@ -622,6 +632,7 @@ func _tick_fielders(dt: float) -> bool:
 	for actor in chasers:
 		if actor != catcher:
 			actor.motion(PackedVector2Array([fielders[actor]]), maxf(10.0, actor.path_speed * 0.65))
+	game.play_sfx("item_place")
 	enter(State.CATCH)
 	return true
 
@@ -653,6 +664,7 @@ func _try_ground_boundary(pos: Vector2, distance: float) -> bool:
 	ground_rebounded = true
 	plan["fence_hit"] = true
 	_ground_motion(maxf(8.0, distance), true)
+	game.play_sfx("bump")
 	enter(State.BOUNCE)
 	return true
 

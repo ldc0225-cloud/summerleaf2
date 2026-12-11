@@ -325,6 +325,7 @@ func choose(index: int) -> void:
 func back() -> void:
 	if closing:
 		return
+	game.play_sfx("ui_close")
 	match page:
 		Page.MAIN: game.finish_racing()
 		Page.CHARACTER:
@@ -386,6 +387,8 @@ func _start_run() -> void:
 		return
 	race_view = view
 	session = trial
+	if trial.extras != null:
+		trial.extras.sound_requested.connect(game.play_sfx)
 	_apply_display()
 	game.set_field_rendering(false)
 	stored = false
@@ -404,7 +407,13 @@ func _clear_run() -> void:
 func tick(dt: float) -> void:
 	if (page != Page.RUN and not (page == Page.OPTIONS and options_from_run)) or session == null or closing:
 		return
+	var old_state := session.state
 	session.tick(dt)
+	if old_state != session.state:
+		if session.state == Session.State.RACING:
+			game.play_sfx("game_start")
+		elif session.state == Session.State.CEREMONY:
+			game.play_sfx("game_finish" if session.winner == 0 else "game_try_again")
 	race_view.show_tick(dt, session.state in [Session.State.CEREMONY, Session.State.RESULTS])
 	_update_banner()
 	if not stored and not versus and session.winner >= 0:

@@ -42,6 +42,7 @@ var bg := Sprite2D.new()
 var clouds := CloudShadows.new()
 var ambient := FieldScreenFx.new()
 var music := AudioStreamPlayer.new()
+var sfx := preload("res://runtime/game_sfx.gd").new()
 var music_key := ""
 var music_loop := false
 var music_fx: Tween
@@ -315,6 +316,8 @@ func _make_graphics() -> void:
 			if n.length_squared() <= 1.0:
 				ellipse.set_pixel(x, y, Color.WHITE)
 	shade = ImageTexture.create_from_image(ellipse)
+	add_child(sfx)
+	sfx.setup(data)
 	add_child(music)
 	music.finished.connect(_music_finished)
 
@@ -426,6 +429,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		if bridge.setup(data, spec["lotus_cross"]):
 			bridge.z_index = -1
 			world.add_child(bridge)
+			bridge.sound_requested.connect(play_sfx)
 			lotus = bridge
 		else:
 			bridge.free()
@@ -907,11 +911,14 @@ func change_event_actor(step: Dictionary) -> float:
 		var ghost: Sprite2D
 		if seconds > 0.0 and actor.visual.texture != null:
 			ghost = actor.visual.duplicate() as Sprite2D
+		var pouring := actor.actor_id == "wateringcan2" and id == "wateringcan3"
 		if not _replace_actor_skin(actor, id):
 			if ghost != null:
 				ghost.free()
 			continue
 		changed = true
+		if pouring:
+			play_sfx("pour")
 		if actor != player and on(step.get("persist", false)) and startup_phase == 2:
 			actor.authored["_port_persist"] = true
 			_track_prop(actor, false)
@@ -980,7 +987,10 @@ func _update_carry(dt: float) -> void:
 				item.position = goal
 				carry_flights.erase(item)
 				if not picking:
+					play_sfx("item_place")
 					item.set_detail_alpha(zoom_detail_alpha if zoom_detail_props.has(item) else 1.0)
+				else:
+					play_sfx("item_pickup")
 			item.origin = item.position
 			item.previous = item.position
 			item.refresh_height()
@@ -1003,6 +1013,8 @@ func animation_step(step: Dictionary) -> float:
 			frames = data.frames_in("images/event/" + id)
 		if frames.is_empty():
 			return 0.0
+		if id == "splash01":
+			play_sfx("splash") # Once, regardless of how many sprites land.
 		var positions := waypoints(step.get("pos"))
 		if positions.is_empty():
 			positions.append(player.position)
@@ -1662,6 +1674,7 @@ func _close_racing() -> void:
 func finish_racing() -> void:
 	if not is_instance_valid(racing) or vm.active() or racing.closing:
 		return
+	play_sfx("ui_close")
 	var next := racing.return_map
 	var at := racing.return_at
 	racing.prepare_exit()
@@ -1745,6 +1758,7 @@ func _close_baseball() -> void:
 func finish_baseball() -> void:
 	if not is_instance_valid(baseball) or vm.active():
 		return
+	play_sfx("ui_close")
 	var at := baseball.exit_at
 	var next := baseball.exit_map
 	if baseball.state == Baseball.State.TURN_FADE:
@@ -1789,6 +1803,7 @@ func _start_swing(step: Dictionary = {}) -> bool:
 
 func cancel_swing() -> void:
 	if _swing_active() and not vm.active():
+		play_sfx("ui_close")
 		swing.cancel()
 		_finish_swing()
 
@@ -1851,6 +1866,7 @@ func _start_lotus(step: Dictionary) -> bool:
 
 func cancel_lotus() -> void:
 	if _lotus_active() and not vm.active():
+		play_sfx("ui_close")
 		lotus.cancel()
 		_finish_lotus(true)
 
@@ -1920,6 +1936,8 @@ func finish_bullfrog() -> void:
 		return
 	bullfrog_return = {"map": bullfrog.return_map, "position": bullfrog.return_pos}
 	var outcome := bullfrog.battle.result
+	if outcome == 0:
+		play_sfx("ui_close")
 	bullfrog_exit_outcome = outcome
 	var key := bullfrog.battle.arena.win_flag
 	if outcome != 0:
@@ -2003,6 +2021,7 @@ func _start_weeding(step: Dictionary) -> bool:
 	ui.add_child(weeding)
 	weeding.setup(data, step, int(save_data.get("weeding_best", 0)))
 	weeding.finished.connect(_finish_weeding)
+	weeding.sound_requested.connect(play_sfx)
 	if vm.active():
 		vm.prompt = "activity"
 	return true
@@ -2048,6 +2067,7 @@ func _start_fishing(step: Dictionary) -> bool:
 	world.add_child(fishing)
 	var arcade_pond := pond_id if on(step.get("standalone", false)) else ""
 	fishing.setup(data, player, pond, flag if not flag.is_empty() else "progress_fishing_win", on(step.get("await_tap", true)), arcade_pond)
+	fishing.sound_requested.connect(play_sfx)
 	if fishing.arcade:
 		var journal: Dictionary = save_data.get("fishing_journal", {})
 		fishing.journal = journal.duplicate(true)
@@ -2069,6 +2089,7 @@ func fishing_menu_action(action_id: String) -> void:
 	if not is_instance_valid(fishing) or not fishing.arcade or vm.active():
 		return
 	var round_play := fishing
+	var old_phase := fishing.phase
 	match action_id:
 		"start":
 			if round_play.phase == Fishing.Phase.LOBBY:
@@ -2096,6 +2117,12 @@ func fishing_menu_action(action_id: String) -> void:
 		"exit":
 			finish_fishing(false)
 	if is_instance_valid(fishing):
+		if action_id in ["mode", "difficulty"] and old_phase == Fishing.Phase.LOBBY:
+			play_sfx("ui_select")
+		elif action_id == "log" and fishing.phase != old_phase:
+			play_sfx("ui_select")
+		elif action_id in ["back", "lobby", "next"] and fishing.phase != old_phase and fishing.phase != Fishing.Phase.SUMMARY:
+			play_sfx("ui_close")
 		ui.update_fishing(fishing)
 
 func _store_fishing_progress() -> void:
@@ -2139,6 +2166,8 @@ func _close_fishing() -> void:
 func finish_fishing(won: bool) -> void:
 	if not is_instance_valid(fishing) or vm.active():
 		return
+	if not fishing.complete:
+		play_sfx("ui_close")
 	_store_fishing_progress()
 	won = not fishing.arcade and (won or fishing.phase == Fishing.Phase.WON)
 	var flag := fishing.win_flag
@@ -2646,10 +2675,11 @@ func _load_save() -> void:
 			for key in PREFERENCE_KEYS:
 				if key == "weeding_best" and prefs.has(key):
 					save_data[key] = maxi(int(save_data.get(key, 0)), int(prefs[key]))
-				elif prefs.has(key) and (not save_data.has(key) or key in ["display_present_mode", "music_enabled", "fishing_setup", "fishing_journal", "fishing_records"]):
+				elif prefs.has(key) and (not save_data.has(key) or key in ["display_present_mode", "music_enabled", "sfx_enabled", "fishing_setup", "fishing_journal", "fishing_records"]):
 					save_data[key] = prefs[key]
 	_apply_display_present_mode(str(save_data.get("display_present_mode", "smooth" if bool(save_data.get("smooth", false)) else "fit")))
 	music.stream_paused = not bool(save_data.get("music_enabled", true))
+	sfx.set_enabled(bool(save_data.get("sfx_enabled", true)))
 
 func _migrate_private_fairy_save() -> void:
 	# Old Chapter 1 saves may contain roaming clones from persistent PLACE
@@ -2763,7 +2793,7 @@ func line_text(text: String) -> String:
 	var display_name := str(character.get("name", "여름이"))
 	return text.replace("\"player\"", display_name).replace("{player_call}", display_name)
 
-const PREFERENCE_KEYS := ["display_present_mode", "music_enabled", "racing_minimap_enabled",
+const PREFERENCE_KEYS := ["display_present_mode", "music_enabled", "sfx_enabled", "racing_minimap_enabled",
 	"racing_mode7_quality", "baseball_records", "racing_records", "weeding_best",
 	"fishing_journal", "fishing_records", "fishing_setup"]
 
@@ -2796,6 +2826,15 @@ func set_display_present_mode(mode: String) -> void:
 
 func set_display_smooth(smooth: bool) -> void:
 	set_display_present_mode("smooth" if smooth else "fit")
+
+func play_sfx(cue: String) -> void:
+	sfx.play_cue(cue)
+
+func set_sfx_enabled(enabled: bool) -> void:
+	save_data["sfx_enabled"] = enabled
+	sfx.set_enabled(enabled)
+	if not _save_preferences():
+		push_warning("Could not save sound effects option.")
 
 func set_music_enabled(enabled: bool) -> void:
 	save_data["music_enabled"] = enabled

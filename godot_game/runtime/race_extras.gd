@@ -35,6 +35,8 @@ var ai_push_dir := 0
 var ai_push_left := 0.0
 var ai_push_gap_left := 0.0
 
+signal sound_requested(cue: String)
+
 func configure(track: Track, spec: Dictionary, rules: Dictionary, racers: Array[Rider], laps: int, grade := "normal") -> void:
 	path = track
 	cfg = spec
@@ -189,6 +191,7 @@ func _perform_push(attacker: Rider, victim: Rider, direction: int) -> void:
 	flash((attacker.world + victim.world) * 0.5, Color("#fff1b0"), 0.30)
 	_show_push("옆으로 밀려났어요!" if victim == riders[0] else "자리를 밀었어요!", 0.80)
 	if attacker == riders[0] or victim == riders[0]:
+		sound_requested.emit("bump")
 		_clear_player_push()
 
 func player_lane_attempt(direction: int) -> bool:
@@ -340,6 +343,8 @@ func after_move(dt: float) -> void:
 				continue
 			touching.append(i)
 			if not row["touching"].has(i) and _pickup(rider, row):
+				if i == 0:
+					sound_requested.emit("item_pickup")
 				row["taken"] = true
 				row["respawn"] = 0.0 if row["consume"] else maxf(0.1, _n("item_respawn_sec", 3.0))
 				break

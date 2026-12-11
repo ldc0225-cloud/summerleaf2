@@ -170,12 +170,14 @@ func confirm(accept := true) -> void:
 		game.ui.tap_picture()
 		return
 	if prompt == "choice":
+		game.play_sfx("ui_select" if accept else "ui_close")
 		var state := stack.back() as Dictionary
 		state["choice"] = 1 if accept else 2
 		if not accept:
 			next_marker(state, "", "END_ROUTE_A")
 	elif prompt.is_empty():
 		if can_skip():
+			game.play_sfx("ui_close")
 			var state := stack.back() as Dictionary
 			if int(state["loop_at"]) >= 0:
 				next_marker(state, "", "LOOP_END")
@@ -190,6 +192,8 @@ func confirm(accept := true) -> void:
 			escape_at = -1
 			escape_overlay = ""
 		return
+	elif prompt == "talk":
+		game.play_sfx("dialogue_next")
 	prompt = ""
 	pause = 0.0
 	game.clear_prompt()
