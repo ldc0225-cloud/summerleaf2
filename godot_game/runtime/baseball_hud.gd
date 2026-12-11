@@ -19,6 +19,9 @@ var panel := ""
 var portrait_key := ""
 var portraits: Array[Dictionary] = []
 var track := StyleBoxFlat.new()
+var hit_line := TextLine.new()
+var hit_line_key := ""
+var hit_ink := Rect2()
 
 func setup(host, body: Font) -> void:
 	game = host
@@ -108,6 +111,28 @@ func _power() -> void:
 	if not locked:
 		_timer(160, 159)
 
+func _ink_bounds(line: TextLine) -> Rect2:
+	# Match visible glyphs rather than the font's padded line box. TextLine
+	# draws from the top of that box, with the baseline at line ascent.
+	var ts := TextServerManager.get_primary_interface()
+	var ink := Rect2()
+	var cursor := Vector2(0, line.get_line_ascent())
+	for glyph: Dictionary in ts.shaped_text_get_glyphs(line.get_rid()):
+		var rid: RID = glyph["font_rid"]
+		var px := Vector2i(int(glyph["font_size"]), 0)
+		var index: int = glyph["index"]
+		var run := Rect2()
+		if rid.is_valid() and index > 0:
+			ts.font_render_glyph(rid, px, index)
+			run = Rect2(ts.font_get_glyph_offset(rid, px, index) + Vector2(glyph["offset"]),
+				ts.font_get_glyph_size(rid, px, index))
+		for _repeat in int(glyph["repeat"]):
+			if run.has_area():
+				var bounds := Rect2(run.position + cursor, run.size)
+				ink = ink.merge(bounds) if ink.has_area() else bounds
+			cursor.x += float(glyph["advance"])
+	return ink if ink.has_area() else Rect2(Vector2.ZERO, line.get_size())
+
 func _hit() -> void:
 	var last := activity.last
 	if last.is_empty():
@@ -118,14 +143,25 @@ func _hit() -> void:
 	var main := "홈런!!" if home else ("빗맞음!!" if pop else
 		("파울!!" if last.get("is_foul", false) else "%d 미터!!" % Rules.nearest_even(float(last["meters"]))))
 	var px := 72 if home else 24
-	var y := 120.0 - px * 0.58
-	var face := logo if home else font
-	_text(main, 162, y + 2, px, Color8(80, 40, 0) if home else Color8(20, 24, 40), face)
-	_text(main, 160, y, px, Color8(255, 210, 0) if home else TITLE, face)
+	var face := logo if home and logo != null else font
+	var key := "%d:%s" % [px, main]
+	if hit_line_key != key:
+		hit_line_key = key
+		hit_line.clear()
+		hit_line.add_string(main, face, px)
+		while hit_line.get_line_width() > FRAME.size.x - 14.0 and px > 8:
+			px -= 1
+			hit_line.clear()
+			hit_line.add_string(main, face, px)
+		hit_ink = _ink_bounds(hit_line)
+	var center := FRAME.get_center()
+	var origin := (center - hit_ink.get_center()).round()
+	hit_line.draw(get_canvas_item(), origin + Vector2(2, 2), Color8(80, 40, 0) if home else Color8(20, 24, 40))
+	hit_line.draw(get_canvas_item(), origin, Color8(255, 210, 0) if home else TITLE)
 	var detail := str(last.get("label", ""))
 	if not activity.round_message.is_empty():
 		detail += (" · " if not detail.is_empty() else "") + activity.round_message
-	_text(detail, 160, y + px + 12, 12, HINT)
+	_text(detail, center.x, origin.y + hit_ink.end.y + 12, 12, HINT)
 
 func _load_portraits() -> void:
 	var ids := [activity.first_char, activity.second_char]

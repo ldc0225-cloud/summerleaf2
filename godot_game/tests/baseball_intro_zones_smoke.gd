@@ -111,38 +111,50 @@ func run() -> void:
 	need(b.state == BB.State.AIM and is_equal_approx(game.zoom, 2.0) and game.camera_pos.distance_to(b.rules.camera) <= 1.0, "returns smoothly to the normal batting camera")
 	need(b.zone_draw.size() == 7, "seven authored zone paintings are present")
 
-	# An actual low catch near the right edge of the -50 m zone.
-	# The glove is already beyond the zone: it must not decide the score.
+	# A first bounce inside a trap still counts when a fielder catches it outside.
 	var defender: Kid = b.fielders.keys()[0]
-	var touch := Vector2(1085, 408)
-	b.first_landing = Vector2(1080,408)
-	b.plan = {"kind": Rules.Swing.NORMAL, "is_foul": false, "is_home_run": false, "land_xy": b.first_landing}
-	defender.position = touch + Vector2(12,0)
-	defender.right = true
-	b.enter(BB.State.ROLL)
-	b.ball_at = touch + Vector2(0,2)
-	b.ball_h = 2.0
+	var touchdown := Vector2(1080, 408)
+	var outside := Vector2(1130, 408)
+	begin_arc(b, touchdown)
+	step()
+	need(b.state == BB.State.BOUNCE and b.ball_at == touchdown and b.landing_flash > 0.0
+		and b.landing_result.get("zone_at") == touchdown, "red trap activates at first ground contact")
+	defender.position = outside + Vector2(8, 0)
+	b.ball_at = outside
+	b.ball_h = 0.0
 	b.chasers.assign([defender])
 	b.chase_elapsed = 2.0
-	need(b._tick_fielders(DT) and b.caught_at == touch, "catch records the ball position, not the glove")
+	need(b._tick_fielders(DT), "fielder picks up the ball outside the zone")
 	for _i in 45:
 		step()
 		if b.state == BB.State.RESULT:
 			break
-	need(b.state == BB.State.RESULT and b.last.get("zone_at") == touch and b.last.get("label") == "-50미터", "live result applies the red obstacle even though glove sits outside")
-	var unmodified := b.rules.plate.distance_to(b.first_landing) / b.rules.num("px_per_meter")
+	need(b.state == BB.State.RESULT and b.last.get("zone_at") == touchdown and b.last.get("label") == "-50미터", "catch cannot change the first landing penalty")
+	var unmodified := b.rules.plate.distance_to(touchdown) / b.rules.num("px_per_meter")
 	need(is_equal_approx(b.last.get("meters", -1.0), unmodified - 50.0), "exactly 50 meters are removed")
-	b.aim()
-	need(b.caught_at == null, "new hit clears old catch position")
+
+	begin_arc(b, outside)
+	step()
+	need(b.landing_flash == 0.0 and not b.landing_result.has("zone_at"), "a new ball starts with no stale marker or penalty")
+	b.ground_from = touchdown
+	b.ground_dir = Vector2.RIGHT
+	b.bounce_dist = 0.0
+	b.roll_dist = 0.0
+	b.chasers.clear()
+	b.chase_elapsed = 2.0
+	b.enter(BB.State.ROLL)
+	step()
+	need(b.state == BB.State.RESULT and not b.last.has("zone_at") and b.last["label"] == "", "a ball that rolls into the trap is not penalized")
+
 	for zone: Array in [[Vector2(640,248), "×2", 2.0], [Vector2(720,568), "+50미터", 1.0]]:
-		b.aim()
-		b.ball_at = zone[0]
-		b.first_landing = Vector2(500, 450)
-		b.plan = {"kind": Rules.Swing.NORMAL, "is_foul": false, "is_home_run": false, "land_xy": b.first_landing}
+		begin_arc(b, zone[0])
+		step()
+		var chosen: Dictionary = b.landing_result
+		b.ball_at = Vector2(500, 450)
 		b.tally()
-		var base: float = b.rules.plate.distance_to(b.first_landing) / b.rules.num("px_per_meter")
+		var base: float = b.rules.plate.distance_to(zone[0]) / b.rules.num("px_per_meter")
 		var expected: float = base * float(zone[2]) + (50.0 if zone[1] == "+50미터" else 0.0)
-		need(b.last["label"] == zone[1] and is_equal_approx(b.last["meters"], expected), "real result applies " + str(zone[1]))
+		need(b.last == chosen and b.last["label"] == zone[1] and is_equal_approx(b.last["meters"], expected), "first contact applies " + str(zone[1]))
 	b.aim()
 	b.input()
 	b.marker = 0.63
@@ -153,6 +165,12 @@ func run() -> void:
 		if b.state == BB.State.RESULT:
 			break
 	need(b.state == BB.State.RESULT and b.last["is_foul"] and b.last["meters"] == 0.0, "red band produces a live zero-point foul")
+	if not shots.is_empty():
+		await capture(shots.path_join("baseball-result-foul.png"))
+		b.last["is_foul"] = false
+		b.last["is_home_run"] = true
+		game.ui.baseball_hud.queue_redraw()
+		await capture(shots.path_join("baseball-result-homer.png"))
 	# Test an artist-supplied texture as well as the current ellipse markers.
 	var obj: Dictionary
 	for marker: Dictionary in game.data.maps["bg_baseball1"]["objects"]:
@@ -171,3 +189,10 @@ func run() -> void:
 	game.queue_free()
 	await process_frame
 	quit(0 if failures.is_empty() else 1)
+
+func begin_arc(b: BB, at: Vector2) -> void:
+	b.aim()
+	b.plan = {"kind": Rules.Swing.NORMAL, "is_foul": false, "is_home_run": false, "land_xy": at,
+		"ground_angle_deg": 0.0, "carry_px": 300.0, "fence_hit": false, "seconds": DT, "peak": 20.0}
+	b._ground_setup()
+	b.enter(BB.State.ARC)

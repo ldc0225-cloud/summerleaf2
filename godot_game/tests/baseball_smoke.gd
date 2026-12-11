@@ -152,14 +152,15 @@ func test_fielding(b: Ball) -> void:
 	var fielder = b.fielders.keys()[0]
 	var home: Vector2 = b.fielders[fielder]
 	b.aim()
-	b.plan = {"kind": Rules.Swing.NORMAL, "is_foul": false, "is_home_run": false, "fence_hit": false, "land_xy": home}
-	b.first_landing = home
+	b.plan = {"kind": Rules.Swing.NORMAL, "is_foul": false, "is_home_run": false, "fence_hit": false, "land_xy": home,
+		"seconds": 1.0 / 60.0, "peak": 10.0, "carry_px": 200.0, "ground_angle_deg": 0.0}
+	b._ground_setup()
 	b.ball_at = home + Vector2(38, 0)
 	b.ball_h = 2.0
 	b.enter(Ball.State.ARC)
 	need(not b._tick_fielders(1.0) and b.chasers.has(fielder), "fielder pursues but cannot catch a ball in its arc")
 	need(not fielder.path.is_empty(), "nearby original fielder actually moves toward the ball")
-	b.enter(Ball.State.BOUNCE)
+	step(1)
 	b.ball_at = home
 	b.ball_h = 12.0
 	need(not b._tick_fielders(1.0), "fielder cannot catch a high bounce")
@@ -178,6 +179,7 @@ func test_fielding(b: Ball) -> void:
 	var outside := Vector2(-10.0, home.y)
 	need(b._try_ground_boundary(outside, home.distance_to(outside)) and b.ground_rebounded and b.ground_dir == Vector2.RIGHT,
 		"ground contact reverses the ball instead of ending the play at first contact")
+	need(b.first_landing == home and b.plan["land_xy"] == home, "fence rebound never overwrites the first touchdown")
 
 func test_story_and_demo() -> void:
 	var b := authored_mode("story")

@@ -349,10 +349,10 @@ static func compare_scores(a: float, b: float) -> int:
 static func batch_winner(first_hr: int, first_m: float, second_hr: int, second_m: float) -> int:
 	return compare_scores(first_hr, second_hr) if first_hr != second_hr else compare_scores(first_m, second_m)
 
-func score(plan: Dictionary, resting_position: Vector2, physical_carry: float) -> Dictionary:
+func score(plan: Dictionary, touchdown: Vector2, physical_carry: float) -> Dictionary:
 	if plan["is_foul"]:
 		return {"meters": 0.0, "carry_px": 0.0, "is_foul": true, "is_home_run": false, "label": ""}
-	var adjusted := apply_zone(resting_position, physical_carry, false) if physical_carry > 0.0 else {"carry_px": 0.0, "is_foul": false, "label": ""}
+	var adjusted := apply_zone(touchdown, physical_carry, false) if physical_carry > 0.0 else {"carry_px": 0.0, "is_foul": false, "label": ""}
 	var foul: bool = adjusted["is_foul"]
 	var carry: float = adjusted["carry_px"]
 	return {"meters": 0.0 if foul else carry / maxf(0.1, num("px_per_meter", 7.2)), "carry_px": 0.0 if foul else carry,

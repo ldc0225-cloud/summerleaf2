@@ -33,6 +33,8 @@ var bounce_sec := 0.3
 var ground_from: Vector2
 var ground_dir: Vector2
 var first_landing: Vector2
+var landing_result: Dictionary = {}
+var landing_flash := 0.0
 var bounce_height := 0.0
 var carries: Array[float] = []
 var homers := 0
@@ -46,7 +48,6 @@ var chasers: Array[Actor] = []
 var chase_elapsed := 0.0
 var chase_last := Vector2.INF
 var catcher: Actor
-var caught_at: Variant = null
 var caught_total := 0
 var ground_rebounded := false
 
@@ -492,6 +493,8 @@ func _stop_power_shake() -> void:
 
 func aim() -> void:
 	_reset_fielders()
+	landing_result = {}
+	landing_flash = 0.0
 	ball_at = rules.tee
 	ball_h = rules.tee_height
 	_camera(rules.camera, 0.25)
@@ -582,6 +585,8 @@ func _finish_story() -> void:
 	enter(State.MATCH_END)
 
 func _ground_setup() -> void:
+	landing_result = {}
+	landing_flash = 0.0
 	first_landing = plan["land_xy"]
 	ground_from = first_landing
 	ground_dir = Vector2.from_angle(deg_to_rad(float(plan["ground_angle_deg"])))
@@ -616,7 +621,6 @@ func _reset_fielders() -> void:
 			actor.previous = actor.position
 	chasers.clear()
 	catcher = null
-	caught_at = null
 	chase_last = Vector2.INF
 	chase_elapsed = 0.0
 
@@ -669,9 +673,6 @@ func _tick_fielders(dt: float) -> bool:
 			catcher = actor
 	if catcher == null:
 		return false
-	# The hand sprite follows the catcher for presentation only. As in the
-	# original, score the actual ball position when the catch happened.
-	caught_at = raised
 	catcher.clear_motion()
 	caught_total += 1
 	for actor in chasers:
@@ -701,10 +702,8 @@ func _try_ground_boundary(pos: Vector2, distance: float) -> bool:
 			contact = sample
 			break
 		previous_dist -= stride
-	first_landing = contact
 	ground_from = contact
 	ball_at = contact
-	plan["land_xy"] = contact
 	ground_dir = -ground_dir
 	ground_rebounded = true
 	plan["fence_hit"] = true
@@ -713,12 +712,16 @@ func _try_ground_boundary(pos: Vector2, distance: float) -> bool:
 	enter(State.BOUNCE)
 	return true
 
+func _score_touchdown(at: Vector2) -> void:
+	# Only the first arc-to-ground contact can activate a field zone.
+	landing_result = rules.score(plan, at, rules.plate.distance_to(at))
+	if not str(landing_result["label"]).is_empty():
+		landing_result["zone_at"] = at
+		landing_flash = 0.55
+
 func tally() -> void:
 	ball_h = 0.0
-	var score_at: Vector2 = caught_at if caught_at is Vector2 else ball_at
-	last = rules.score(plan, score_at, rules.plate.distance_to(first_landing))
-	if not str(last["label"]).is_empty():
-		last["zone_at"] = score_at
+	last = landing_result
 	if batting_second:
 		second_carries.append(float(last["carry_px"]))
 		second_homers += int(last["is_home_run"])
@@ -730,6 +733,7 @@ func tally() -> void:
 	enter(State.RESULT)
 
 func tick(dt: float) -> void:
+	landing_flash = maxf(0.0, landing_flash - dt)
 	if power_shake_left > 0.0:
 		if power_shake_left <= dt:
 			_stop_power_shake()
@@ -797,6 +801,7 @@ func tick(dt: float) -> void:
 			ball_at = rules.tee.lerp(first_landing, ratio)
 			ball_h = rules.tee_height * (1.0 - ratio) + 4.0 * float(plan["peak"]) * ratio * (1.0 - ratio)
 			if ratio >= 1.0:
+				_score_touchdown(ball_at)
 				if plan["kind"] == S.POP_FOUL or (plan["is_foul"] and mode == Mode.NPC and batting_second) or (float(plan["carry_px"]) <= 8.0 and not plan["fence_hit"]):
 					tally()
 				else:
@@ -917,9 +922,9 @@ func _draw() -> void:
 		draw_colored_polygon(zone["vertices"], zone["color"])
 		if not str(zone["label"]).is_empty():
 			draw_string(font, zone["at"], zone["label"], HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, Color.WHITE)
-	if state == State.RESULT and last.has("zone_at"):
-		var at: Vector2 = last["zone_at"]
-		var radius := 7.0 + smoothstep(0.0, 0.45, elapsed) * 5.0
+	if landing_flash > 0.0 and landing_result.has("zone_at"):
+		var at: Vector2 = landing_result["zone_at"]
+		var radius := 7.0 + smoothstep(0.0, 0.55, 0.55 - landing_flash) * 5.0
 		draw_arc(at, radius + 1.0, 0.0, TAU, 24, Color("#382834"), 3.0, true)
 		draw_arc(at, radius, 0.0, TAU, 24, Color("#fff3bd"), 2.0, true)
 	if state in [State.AIM, State.POWER] and bool(rules.field.get("fan_half_guide_visible", true)):
