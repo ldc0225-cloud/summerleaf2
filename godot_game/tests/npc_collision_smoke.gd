@@ -19,6 +19,8 @@ func step() -> void:
 	game._physics_process(1.0 / 60.0)
 
 func click_world(at: Vector2) -> void:
+	# Each fixture is a fresh single click rather than a double-click.
+	game._clear_ground_feedback()
 	game._update_camera(1.0 / 60.0)
 	var e := InputEventMouseButton.new()
 	e.position = game._world_to_hud(at)

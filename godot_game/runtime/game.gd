@@ -26,6 +26,10 @@ const SwingRide := preload("res://runtime/swing_ride.gd")
 const HUD_SIZE := Vector2i(320, 240)
 const CAMERA_REFERENCE := Vector2i(640, 480)
 const FIELD_ZOOM := 2.0
+const DOUBLE_GROUND_PRESS_MS := 500
+const DOUBLE_GROUND_DISTANCE := 18.0
+const TAP_RUN_SPEED := Pace.DIRECT_SPEED * 1.8
+const GROUND_MARK_MS := 1000
 const KIDS := ["summer_k", "dani_k", "igyeong_k", "yuha_k", "hyeon_k", "rockie_k"]
 const PARENTS := {"summer_k": "carrot_a", "igyeong_k": "redtilefish_a", "dani_k": "jjanga_a", "yuha_k": "firefly_a", "hyeon_k": "travel_a", "rockie_k": "sugar_a"}
 const NEW_POS := Vector2(653, 1360)
@@ -131,6 +135,14 @@ var authored_shear: Dictionary = {}
 var authored_tilt: Dictionary = {}
 var field_npcs: Array[Actor] = []
 var walk_target: Variant = null
+var direct_run := false
+var last_ground_press := -1
+var last_ground_point := Vector2.ZERO
+var ground_marker := Node2D.new()
+var ground_marker_point := Vector2.ZERO
+var ground_marker_ms := -1
+var ground_marker_allowed := false
+var ground_marker_radius := 6.0
 var walk_route: FieldRoute
 var walk_points := PackedVector2Array()
 var walk_index := 0
@@ -161,6 +173,10 @@ func _ready() -> void:
 	ui = Ui.new()
 	add_child(ui)
 	ui.setup(self, data.font())
+	ground_marker.z_index = 8
+	ground_marker.draw.connect(_draw_ground_marker)
+	ui.add_child(ground_marker)
+	ground_marker.hide()
 	debug_panel = DebugPanel.new()
 	ui.add_child(debug_panel)
 	debug_panel.setup(self)
@@ -408,6 +424,7 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 	carried = null
 	carry_flights.clear()
 	_clear_walk_route()
+	_clear_ground_feedback()
 	map_id = id
 	world_map = spec
 	field_presence.load_zones(spec.get("presence_zones", []))
@@ -1200,6 +1217,7 @@ func _clear_walk_route(keep_approach := false) -> void:
 		approach_actor = null
 		approach_refreshes = 0
 	walk_target = null
+	direct_run = false
 	walk_route = null
 	walk_points.clear()
 	walk_index = 0
@@ -1224,6 +1242,9 @@ func _follow_walk_route(dt: float) -> void:
 	if walk_target == null:
 		return
 	if not field_npcs.is_empty() and _leave_npc_overlap(Pace.DIRECT_SPEED * dt):
+		return
+	if direct_run:
+		_follow_direct_run(dt)
 		return
 	if walk_route != null:
 		walk_route.tick()
@@ -1267,9 +1288,34 @@ func _follow_walk_route(dt: float) -> void:
 	if walk_index >= walk_points.size():
 		_clear_walk_route(true)
 
+func _follow_direct_run(dt: float) -> void:
+	var goal: Vector2 = walk_target
+	var from := player.position
+	var target := from.move_toward(goal, TAP_RUN_SPEED * dt)
+	if target.is_equal_approx(from):
+		_clear_walk_route()
+		return
+	# Never replan or slide around a wall; sweep in small steps so a fast run
+	# cannot skip a narrow forbidden stripe or collision.
+	var count := maxi(1, ceili(from.distance_to(target)))
+	var safe := from
+	for i in range(1, count + 1):
+		var sample := from.lerp(target, float(i) / count)
+		if not _ground_point_allowed(sample):
+			_clear_walk_route()
+			break
+		safe = sample
+	if safe != from:
+		last_dir = from.direction_to(goal)
+		_ground_player_at(safe)
+		player.manual_running = true
+	if safe.distance_to(goal) < 0.05:
+		_clear_walk_route()
+
 func _field_move(dt: float) -> void:
 	var axis := Input.get_vector("go_left", "go_right", "go_up", "go_down")
 	if axis.length_squared() > 0.01:
+		last_ground_press = -1
 		_clear_walk_route()
 		if player.scripted_path:
 			player.clear_motion()
@@ -1528,12 +1574,71 @@ func _sync_field_hints() -> void:
 					"set": choice["set"], "actor": choice["actor"]})
 	ui.set_field_hints(hints)
 
+func _ground_point_allowed(point: Vector2) -> bool:
+	return walk_mask != null and Rect2(Vector2.ZERO, Vector2(walk_mask.get_size())).has_point(point) and _field_walkable(point)
+
+func _clear_ground_feedback() -> void:
+	last_ground_press = -1
+	ground_marker_ms = -1
+	ground_marker.hide()
+
+func _draw_ground_marker() -> void:
+	var tint := Color("#57f679") if ground_marker_allowed else Color("#ff535e")
+	var stroke := Color("#20252b")
+	ground_marker.draw_arc(Vector2.ZERO, ground_marker_radius, 0.0, TAU, 24, stroke, 2.8, true)
+	ground_marker.draw_arc(Vector2.ZERO, ground_marker_radius, 0.0, TAU, 24, tint, 1.4, true)
+	if not ground_marker_allowed:
+		var r := ground_marker_radius * 0.36
+		for flip: float in [-1.0, 1.0]:
+			ground_marker.draw_line(Vector2(-r, -r * flip), Vector2(r, r * flip), tint, 1.4, true)
+
+func _update_ground_marker(now: int) -> void:
+	if paused or vm.active() or startup_phase != 2 or field_activity_active():
+		_clear_ground_feedback()
+		return
+	if last_ground_press >= 0 and now - last_ground_press > DOUBLE_GROUND_PRESS_MS:
+		last_ground_press = -1
+	if ground_marker_ms < 0:
+		return
+	var elapsed := now - ground_marker_ms
+	if elapsed >= GROUND_MARK_MS:
+		ground_marker_ms = -1
+		ground_marker.hide()
+		return
+	ground_marker.position = _world_to_hud(ground_marker_point).round()
+	var radius := maxf(3.0, 6.0 * absf(world.transform.x.x) * HUD_SIZE.x / view.size.x)
+	if not is_equal_approx(radius, ground_marker_radius):
+		ground_marker_radius = radius
+		ground_marker.queue_redraw()
+	ground_marker.visible = posmod(elapsed, 400) < 200
+
+func _tap_ground(point: Vector2, continuing_run: bool, now: int) -> void:
+	var allowed := _ground_point_allowed(point)
+	var twice := last_ground_press >= 0 and now - last_ground_press <= DOUBLE_GROUND_PRESS_MS and last_ground_point.distance_squared_to(point) <= DOUBLE_GROUND_DISTANCE * DOUBLE_GROUND_DISTANCE
+	last_ground_press = now if allowed else -1
+	last_ground_point = point
+	ground_marker_ms = now
+	ground_marker_point = point
+	ground_marker_allowed = allowed
+	ground_marker.queue_redraw()
+	_update_ground_marker(now)
+	if allowed and (twice or continuing_run):
+		if player.scripted_path:
+			player.clear_motion()
+		walk_target = point
+		direct_run = true
+	else:
+		# Keep ordinary walk routing and its nearest-walkable-point fallback.
+		_set_walk_target(point)
+
 func tap_field(at: Vector2) -> void:
 	if paused or vm.active() or startup_phase != 2 or field_activity_active():
 		return
+	var continuing_run := direct_run
 	_clear_walk_route()
 	var point := screen_to_world(at)
 	if _trigger_in_range(true, point):
+		_clear_ground_feedback()
 		return
 	# The icon extends beyond its anchor, but never bypasses live conditions.
 	for hint in ui.field_hints:
@@ -1544,12 +1649,15 @@ func tap_field(at: Vector2) -> void:
 					continue
 				if Rect2(candidate["at"] - Vector2(13, 13), Vector2(26, 26)).has_point(at):
 					if _start_field_interaction(candidate["event"], candidate.get("actor")):
+						_clear_ground_feedback()
 						return
 			# A stale icon is not a fresh tap on an actor or prop.
-			_set_walk_target(point)
+			_tap_ground(point, continuing_run, Time.get_ticks_msec())
 			return
-	if not _interact_actor(at) and not _tap_actor_body(at, point):
-		_set_walk_target(point)
+	if _interact_actor(at) or _tap_actor_body(at, point):
+		_clear_ground_feedback()
+	else:
+		_tap_ground(point, continuing_run, Time.get_ticks_msec())
 
 func _auto_event() -> void:
 	if startup_phase != 2 or preview_mode:
@@ -2309,6 +2417,7 @@ func _physics_process(dt: float) -> void:
 	var t0 := Time.get_ticks_usec() if perf.active else 0
 	if player == null:
 		return
+	player.manual_running = false
 	if not paused:
 		if not vm.active() and startup_phase == 2 and not field_activity_active():
 			_field_move(dt)
@@ -2380,6 +2489,8 @@ func _physics_process(dt: float) -> void:
 				write_save()
 		_update_camera(dt)
 	_sync_field_hints()
+	if ground_marker_ms >= 0 or last_ground_press >= 0:
+		_update_ground_marker(Time.get_ticks_msec())
 	ui.render_state(dt)
 	if t0 > 0 and not paused:
 		perf.add_physics(float(Time.get_ticks_usec() - t0) / 1000.0)

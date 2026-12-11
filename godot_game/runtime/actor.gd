@@ -75,6 +75,7 @@ var roam_mode := ""
 var roam_radius := 0.0
 var roam_interval := 3.0
 var roam_running := false
+var manual_running := false
 var ambient_path := false
 
 func set_ambient_behavior(raw: Variant) -> void:
@@ -663,7 +664,7 @@ func update_actor(dt: float, advance_motion := true) -> void:
 			forced_time -= dt
 			if forced_time <= 0.000001:
 				clear_forced_animation()
-		var next := ("run" if roam_running else "walk") if moved.length_squared() > 0.004 else authored_idle_pose
+		var next := ("run" if roam_running or manual_running else "walk") if moved.length_squared() > 0.004 else authored_idle_pose
 		if ground_jump > 0.0:
 			next = "jump"
 		# An authored move_anim is a pose, not a jump command. The original

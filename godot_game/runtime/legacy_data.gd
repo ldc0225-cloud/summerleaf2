@@ -168,6 +168,8 @@ func actor_frames(actor_id: String, anim: String, right: bool) -> Dictionary:
 		frames = _derived_pose_frames(base, anim)
 		if not frames.is_empty():
 			return {"frames": frames, "flip": right, "offset_y": 20.0 if anim == "falldown" else 0.0}
+	if frames.is_empty() and anim == "run":
+		return actor_frames(actor_id, "walk", right)
 	if frames.is_empty() and anim != "idle":
 		return actor_frames(actor_id, "idle", right)
 	return {"frames": frames, "flip": flip}

@@ -29,6 +29,8 @@ func run() -> void:
 	game.save_data["mainprogress"] = "010200"
 	need(game.load_map("bg_jjangpu", Vector2(720, 2000)), "uses the same original market terrain")
 	for physics_hz: int in [30, 60, 120]:
+		# Each simulated pace run is an independent single click.
+		game._clear_ground_feedback()
 		game.player.position = Vector2(720, 2000)
 		game.camera_damping = 0.0
 		game._update_camera(0.0)
