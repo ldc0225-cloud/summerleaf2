@@ -349,6 +349,16 @@ def _script_form_spec_core(node) -> list:
             ("behavior", "행동", "behavior"),
             ("zoom", "크기(배율)", "num"),
             ("hide_feet_shadow", "발밑 그림자 숨김", "check"),
+            ("draw_front", "장면 맨 앞 (UI 뒤)", "check"),
+        ]
+    if k == "ANIM_ONCE":
+        return [
+            ("name", "애니메이션 이름", "entity"),
+            ("pos", "좌표 또는 좌표 목록", "json"),
+            ("frame_ms", "프레임 간격(ms)", "num"),
+            ("speed", "재생 배율", "num"),
+            ("wait", "끝날 때까지 대기", "check"),
+            ("draw_front", "장면 맨 앞 (UI 뒤)", "check"),
         ]
     if k == "CHANGE":
         return [
@@ -439,6 +449,7 @@ def _script_form_spec_core(node) -> list:
             ("visible", "보이기", "check"),
             ("ysort", "정렬", "ysort"),
             ("hide_feet_shadow", "발밑 그림자 숨김", "check"),
+            ("draw_front", "장면 맨 앞 (UI 뒤)", "check"),
         ]
     if k == "BEHAVIOR":
         return [

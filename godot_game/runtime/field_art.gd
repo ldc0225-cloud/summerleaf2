@@ -5,6 +5,8 @@ const DEFAULT_TILT := 0.5
 const DEFAULT_SHEAR := 128.0
 const HIDE_ALPHA := 150.0 / 255.0
 const WALL_EPS := 0.05
+# Inside the world viewport, above scene art (and cloud shadows), below the HUD.
+const FOREGROUND_FX_Z := 1100
 
 static func on(value: Variant) -> bool:
 	if value is String:

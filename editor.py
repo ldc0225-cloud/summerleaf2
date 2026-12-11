@@ -3381,6 +3381,7 @@ def _step_field_rows(step_type, step_fields=None):
             ("hide_feet_shadow (true/false, 발밑 그림자 on/off)", "hide_feet_shadow"),
             ("이벤트 종료 후 유지 (persist) — remove 전까지 맵·세이브", "persist"),
             ("맵 이동 시 동행 (travel) — follow면 자동", "travel"),
+            ("장면 맨 앞 (UI 뒤, 비우면 기본/유지)", "draw_front"),
         ]
     if t == "BEHAVIOR":
         return [
@@ -3403,6 +3404,7 @@ def _step_field_rows(step_type, step_fields=None):
             ("visible (true/false, 비우면 유지)", "visible"),
             ("alpha (0~255, 비우면 유지)", "alpha"),
             ("hide_feet_shadow (true/false, 발밑 그림자 on/off)", "hide_feet_shadow"),
+            ("장면 맨 앞 (UI 뒤, 비우면 기본/유지)", "draw_front"),
         ]
     if t == "MAP":
         return [
@@ -3528,6 +3530,7 @@ def _step_field_rows(step_type, step_fields=None):
             ("frame_ms (프레임 간격 ms, 비우면 object_defs 기본)", "frame_ms"),
             ("speed (재생 배율, 2=2배 빠름 — frame_ms와 함께 쓰면 배율 적용)", "speed"),
             ("wait (끝날 때까지 대기, 기본 true. false면 즉시 다음)", "wait"),
+            ("장면 맨 앞 (UI 뒤, 비우면 기본/유지)", "draw_front"),
         ]
     if t == "CARRY":
         return [
@@ -4121,6 +4124,8 @@ def _step_dropdown_field_options(step_type, field_key, *, map_list, steps_ref, b
     if fk == "ysort" and t in ("PLACE", "TUNE"):
         return ["", "ground", "visual"]
     if fk == "visible" and t in ("TUNE", "PLACE"):
+        return ["", "true", "false"]
+    if fk == "draw_front" and t in ("PLACE", "TUNE", "ANIM_ONCE"):
         return ["", "true", "false"]
     if fk == "hide_feet_shadow" and t in ("TUNE", "PLACE"):
         return ["", "true", "false"]
@@ -9282,6 +9287,10 @@ def editor_main():
                                 return [int(x), int(y)]
 
                             new_step = {"type": t}
+                            if t in ("PLACE", "TUNE", "ANIM_ONCE"):
+                                draw_front = parse_bool(step_fields.get("draw_front"))
+                                if draw_front is not None:
+                                    new_step["draw_front"] = draw_front
                             if t in ("MOVE", "PLACE", "MAP"):
                                 if step_fields.get("target"):
                                     new_step["target"] = step_fields.get("target")
@@ -10971,6 +10980,7 @@ def editor_main():
                                             step_fields["visible"] = str(step.get("visible", "") or "")
                                             step_fields["zoom"] = str(step.get("zoom", "") or "")
                                             step_fields["alpha"] = str(step.get("alpha", "") or "")
+                                            step_fields["draw_front"] = str(step.get("draw_front", ""))
                                             step_fields["hide_feet_shadow"] = str(
                                                 step.get("hide_feet_shadow", "") or ""
                                             )

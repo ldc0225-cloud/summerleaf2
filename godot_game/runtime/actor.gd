@@ -63,6 +63,8 @@ var sprite_alpha := 1.0
 var art_alpha := 1.0
 var detail_alpha := 1.0
 var backdrop_art := false
+var draw_front := false
+var backdrop_visual_z := 0
 var backdrop_tilt_only := false
 var ground_jump := 0.0
 var event_hop_elapsed := 0.0
@@ -125,6 +127,7 @@ func setup(id: String, key: String, at: Vector2, entry: Dictionary, source: RefC
 		add_child(shadow)
 		_refresh_feet_shadow()
 	add_child(visual)
+	set_draw_front(FieldArt.on(entry.get("draw_front", false)))
 	set_sort_mode(entry.get("ysort", "ground"))
 	update_art_visibility(null, false)
 	set_base_zoom(FieldArt.number(entry.get("zoom"), 1.0))
@@ -550,13 +553,19 @@ func _update_sprite_basis() -> void:
 	basis.origin = FieldArt.visual_lift(height_offset + ground_jump, projection_tilt, projection_skew) - _sort_offset()
 	visual.transform = basis
 
+func set_draw_front(enabled: bool) -> void:
+	draw_front = enabled
+	visual.z_as_relative = not enabled
+	visual.z_index = FieldArt.FOREGROUND_FX_Z if enabled else backdrop_visual_z
+
 func set_art_zone(zone: Dictionary) -> void:
 	backdrop_art = not zone.is_empty()
 	backdrop_tilt_only = backdrop_art and FieldArt.on(zone.get("draw_only_when_tilt", true))
 	var draw_layer := clampi(int(FieldArt.number(zone.get("layer"), -50.0)), -2048, 100)
-	visual.z_index = draw_layer - z_index if backdrop_art else 0
+	backdrop_visual_z = draw_layer - z_index if backdrop_art else 0
+	set_draw_front(draw_front)
 	if is_instance_valid(shadow):
-		shadow.z_index = visual.z_index
+		shadow.z_index = backdrop_visual_z
 
 func update_art_visibility(focus: Node2D, tilted: bool) -> void:
 	var alpha := 0.0 if backdrop_tilt_only and not tilted else sprite_alpha

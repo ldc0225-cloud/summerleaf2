@@ -1,6 +1,7 @@
 extends Node2D
 const Arena := preload("res://runtime/bullfrog_arena.gd")
 const Legacy := preload("res://runtime/legacy_data.gd")
+const FieldArt := preload("res://runtime/field_art.gd")
 const Battle := preload("res://runtime/bullfrog_battle.gd")
 const P := Battle.Phase
 
@@ -10,6 +11,7 @@ var disturbed: Array = []
 var variants: Dictionary = {}
 var leaf_hits: Dictionary = {}
 var boss_art: Dictionary = {}
+var boss_sprite := Sprite2D.new()
 var ally_art: Array[Texture2D]
 var drop_art: Array[Texture2D]
 var impact_art: Array[Texture2D]
@@ -42,6 +44,9 @@ func setup(host, arena: Arena, params: Dictionary) -> void:
 		variants[tile] = art_rng.randi_range(0, maxi(0, land.size() - 1))
 	for anim: String in ["idle", "jump1", "jump2", "jump3", "jumpfly", "down", "sink", "emerge"]:
 		boss_art[anim] = game.data.actor_frames(str(arena.config["bullfrog_char"]), anim, false).frames
+	boss_sprite.centered = false
+	boss_sprite.hide()
+	add_child(boss_sprite)
 	ally_art = game.data.actor_frames(str(arena.config["ally_frog_char"]), "idle", false).frames
 	drop_art = _effects("waterdrop_fx_dir")
 	impact_art = _effects("waterdrop_impact_fx_dir")
@@ -69,6 +74,7 @@ func setup(host, arena: Arena, params: Dictionary) -> void:
 	game.player.hide()
 	field_player = game.player
 	field_player.set_activity_shadow_hidden(visible)
+	_present_boss()
 
 func _exit_tree() -> void:
 	if is_instance_valid(field_player):
@@ -310,6 +316,18 @@ func _draw() -> void:
 		if phase in [P.ALLY_READY, P.COUNTER]:
 			_ellipse(at, Vector2(1.0, 0.5) * a.tile_size, Color8(255, 230, 80, 140), false)
 		painted(ally_art, at, clock, fps, true, true)
+	# Refresh after the camera projection, so attack art aligns in the current view.
+func present_projection() -> void:
+	_present_boss()
+
+func _present_boss() -> void:
+	var phase := battle.phase
+	if phase in [P.SPLASH, P.SUBMERGED, P.DONE]:
+		boss_sprite.hide()
+		return
+	var t := battle.elapsed
+	var fps := battle.sec("anim_fps")
+	var a := battle.arena
 	var state := "idle"
 	var offset := 0.0
 	var j1 := maxf(0.001, battle.sec("boss_jump1_sec"))
@@ -333,10 +351,24 @@ func _draw() -> void:
 			state = "sink"
 		P.RISE:
 			state = "emerge"
-	var foot := _boss_foot()
-	if phase not in [P.SPLASH, P.SUBMERGED]:
-		painted(boss_art[state], foot, clock if state == "idle" else t, fps,
-			state in ["idle", "jumpfly"], true, offset, Vector2(a.boss.size) * a.tile_size)
+	var frames: Array = boss_art[state]
+	if frames.is_empty():
+		boss_sprite.hide()
+		return
+	var frame := maxi(0, int((clock if state == "idle" else t) * fps))
+	boss_sprite.texture = frames[frame % frames.size() if state in ["idle", "jumpfly"] else mini(frame, frames.size() - 1)]
+	var size := Vector2(a.boss.size) * a.tile_size
+	var ratio := size / boss_sprite.texture.get_size()
+	var upright := _upright_y()
+	var anchor := (-size * Vector2(0.5, 1.0)).round()
+	boss_sprite.transform = Transform2D(Vector2.RIGHT * ratio.x, upright * ratio.y,
+		_boss_foot() + Vector2(anchor.x, 0.0) + upright * (anchor.y - offset))
+	# Leave the pond surface, leaves and splash at their usual depth. Only
+	# lift the boss over foreground flowers during its attacking leap.
+	var airborne_attack := phase == P.BOSS_JUMP and offset > 0.01
+	boss_sprite.z_as_relative = not airborne_attack
+	boss_sprite.z_index = FieldArt.FOREGROUND_FX_Z if airborne_attack else 0
+	boss_sprite.show()
 
 func caption() -> String:
 	match battle.phase:

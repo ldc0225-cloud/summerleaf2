@@ -733,6 +733,8 @@ func place(step: Dictionary) -> float:
 	return fade_time if used_fade else 0.0
 
 func _apply_actor_art(actor: Actor, step: Dictionary) -> void:
+	if step.has("draw_front"):
+		actor.set_draw_front(FieldArt.on(step["draw_front"]))
 	if step.has("hide_feet_shadow"):
 		actor.set_feet_shadow_hidden(FieldArt.on(step["hide_feet_shadow"]))
 	if step.has("sprite_tilt") and step["sprite_tilt"] != null:
@@ -747,7 +749,7 @@ func _track_prop(actor: Actor, removed: bool) -> void:
 		"prop": actor.is_prop, "removed": removed, "layer": actor.z_index,
 		"height": actor.height_offset, "zoom": actor.base_zoom, "dir": "right" if actor.right else "left",
 		"ysort": "visual" if actor.y_sort_enabled else "ground",
-		"hide_feet_shadow": actor.hide_feet_shadow, "sprite_tilt": actor.sprite_upright, "entity_fx": actor.persisted_fx.duplicate(), "renamed_key": actor.authored.get("_renamed_key", "")}
+		"hide_feet_shadow": actor.hide_feet_shadow, "draw_front": actor.draw_front, "sprite_tilt": actor.sprite_upright, "entity_fx": actor.persisted_fx.duplicate(), "renamed_key": actor.authored.get("_renamed_key", "")}
 	save_data["placed_by_map"] = maps_saved
 
 func _restore_props(id: String) -> void:
@@ -1044,7 +1046,7 @@ func animation_step(step: Dictionary) -> float:
 		var interval := Pace.effect_anim_seconds(info, step)
 		var lifetime := interval * frames.size()
 		for at: Vector2 in positions:
-			var effect := _spawn(id, "__effect_%d_%d" % [Time.get_ticks_usec(), actor_nodes.size()], at, {}, true)
+			var effect := _spawn(id, "__effect_%d_%d" % [Time.get_ticks_usec(), actor_nodes.size()], at, {"draw_front": step.get("draw_front", false)}, true)
 			effect.frames = frames
 			effect.anim_interval = interval
 			effect.draw_frame(0)
@@ -2682,6 +2684,8 @@ func _project_world() -> void:
 			actor.set_projection(last_skew, last_tilt)
 	if is_instance_valid(swing):
 		swing.set_projection(last_skew, last_tilt)
+	if is_instance_valid(bullfrog):
+		bullfrog.present_projection()
 	var tilted := camera_tilt < 0.99
 	for actor in field_art_watch:
 		if is_instance_valid(actor):
