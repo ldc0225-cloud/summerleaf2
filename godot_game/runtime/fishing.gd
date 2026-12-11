@@ -1,7 +1,7 @@
 extends Node2D
 signal sound_requested(cue: String)
 ## Shared field fishing and the standalone, repeated-cast pond game.
-enum Phase { ARMED, CHARGE, WINDUP, CAST, WAIT, BITE, RETRIEVE, REEL, STRUGGLE, WON, LOST, LOBBY, LOG, SUMMARY }
+enum Phase { ARMED, CHARGE, WINDUP, CAST, WAIT, BITE, RETRIEVE, REEL, STRUGGLE, WON, LOST, LOBBY, LOG, SUMMARY, RANKS }
 
 class Fish:
 	var pos := Vector2.ZERO
@@ -42,6 +42,20 @@ var timer := 0.0
 var elapsed := 0.0
 var charge := 0.0
 const CAST_LIMIT := 5
+const CATCH_GOAL := 3
+const CAST_BONUS := 90
+const CAST_MAX_HOLD := 0.70
+const DEPTH_MARKS := [0.0, 0.30, 0.40, 0.70, 0.80, 1.0]
+const ZONES := ["small", "special", "big"]
+const ZONE_NAMES := {"small": "작은 물고기", "special": "스페셜 물고기", "big": "큰 물고기"}
+const SHALLOWS_SEC := 1.05
+var rank_back := Phase.LOBBY
+var log_page := 0
+var overcharged_last := false
+var reel_work := 0.0
+var hook_origin := Vector2.ZERO
+var hook_landing := Vector2.ZERO
+var fisher: Node2D
 var arcade := false
 var pond_id := ""
 var difficulty := "easy"
@@ -87,6 +101,7 @@ const ROD_OFFSETS := {
 
 func setup(data, player, config: Dictionary, flag: String, await_tap: bool, casual_pond := "") -> void:
 	cfg = config
+	fisher = player
 	win_flag = flag
 	pond_id = casual_pond
 	arcade = not pond_id.is_empty()
@@ -96,7 +111,7 @@ func setup(data, player, config: Dictionary, flag: String, await_tap: bool, casu
 	stand = Vector2(float(point[0]), float(point[1]))
 	cast_dir = {"left": Vector2.LEFT, "right": Vector2.RIGHT, "up": Vector2.UP, "down": Vector2.DOWN}.get(str(cfg.get("face", "down")), Vector2.DOWN)
 	rng.randomize()
-	for i in clampi(int(cfg.get("max_shadows", 4)), 2, 8):
+	for i in (0 if arcade else clampi(int(cfg.get("max_shadows", 4)), 2, 8)):
 		var fish := Fish.new()
 		fish.delay = rng.randf_range(0.3, 2.5) + i * 0.8
 		fish_pool.append(fish)
@@ -119,6 +134,7 @@ func setup(data, player, config: Dictionary, flag: String, await_tap: bool, casu
 	bobber = stand
 
 func close() -> void:
+	_set_cheer_height(0.0)
 	if is_instance_valid(overlay):
 		overlay.hide()
 		overlay.queue_free()
@@ -131,6 +147,8 @@ func _f(key: String, fallback: float) -> float:
 func _enter(next: Phase) -> void:
 	var previous := phase
 	phase = next
+	if previous == Phase.WON and next != Phase.WON:
+		_set_cheer_height(0.0)
 	match next:
 		Phase.CAST: sound_requested.emit("whoosh")
 		Phase.WAIT:
@@ -142,9 +160,11 @@ func _enter(next: Phase) -> void:
 				sound_requested.emit("fish_tug")
 		Phase.STRUGGLE: sound_requested.emit("fish_tug")
 		Phase.WON: sound_requested.emit("fish_catch")
-		Phase.LOST: sound_requested.emit("fish_escape")
+		Phase.LOST:
+			if hooked != null or not arcade:
+				sound_requested.emit("fish_escape")
 		Phase.SUMMARY:
-			if previous != Phase.LOG:
+			if previous not in [Phase.LOG, Phase.RANKS]:
 				sound_requested.emit("game_finish")
 	timer = 0.0
 	overlay_pose = "idle"
@@ -152,7 +172,8 @@ func _enter(next: Phase) -> void:
 		Phase.WINDUP: overlay_pose = "draw"
 		Phase.CAST, Phase.WAIT: overlay_pose = "idle2"
 		Phase.BITE, Phase.STRUGGLE: overlay_pose = "tension"
-		Phase.RETRIEVE, Phase.REEL, Phase.WON: overlay_pose = "pull"
+		Phase.RETRIEVE, Phase.REEL: overlay_pose = "pull"
+		Phase.WON: overlay_pose = "cheer" if arcade else "pull"
 	overlay_frame = 0
 	current_set.assign(overlay_sets.get(overlay_pose, []))
 	_update_overlay()
@@ -172,7 +193,73 @@ func _update_overlay() -> void:
 		overlay.offset.y = -tex.get_height() * 0.5
 
 func power_now() -> float:
-	return clampf((charge - 0.07) / 0.78, 0.0, 1.0) if charging else 0.0
+	if not charging:
+		return 0.0
+	if not arcade:
+		return clampf((charge - 0.07) / 0.78, 0.0, 1.0)
+	# Faster overall, but give the narrow 70–80% zone enough time on a touch screen.
+	if charge < 0.15:
+		return remap(charge, 0.0, 0.15, 0.0, 0.40)
+	if charge < 0.35:
+		return remap(charge, 0.15, 0.35, 0.40, 0.70)
+	if charge < 0.52:
+		return remap(charge, 0.35, 0.52, 0.70, 0.80)
+	return clampf(remap(charge, 0.52, CAST_MAX_HOLD, 0.80, 1.0), 0.80, 1.0)
+
+func charge_overflow() -> bool:
+	return arcade and charging and charge > CAST_MAX_HOLD + 0.000001
+
+static func depth_zone(depth: float) -> String:
+	if depth < DEPTH_MARKS[2] or depth > 1.0:
+		return ""
+	if depth < DEPTH_MARKS[3]:
+		return "small"
+	if depth < DEPTH_MARKS[4]:
+		return "special"
+	return "big"
+
+func round_ended() -> bool:
+	return arcade and mode == "cup" and (casts >= CAST_LIMIT or catches >= CATCH_GOAL)
+
+func cast_bonus() -> int:
+	return (CAST_LIMIT - casts) * CAST_BONUS if mode == "cup" and catches >= CATCH_GOAL else 0
+
+static func score_precedes(a: Dictionary, b: Dictionary) -> bool:
+	if int(a["score"]) != int(b["score"]):
+		return int(a["score"]) > int(b["score"])
+	if int(a.get("fish", 0)) != int(b.get("fish", 0)):
+		return int(a.get("fish", 0)) > int(b.get("fish", 0))
+	return int(a.get("casts", CAST_LIMIT)) < int(b.get("casts", CAST_LIMIT))
+
+func total_score() -> int:
+	return points + cast_bonus()
+
+func _set_cheer_height(height: float) -> void:
+	if arcade and is_instance_valid(fisher):
+		fisher.ground_jump = height
+		fisher.refresh_height()
+
+func cheer_height() -> float:
+	if phase != Phase.WON or not arcade:
+		return 0.0
+	var t := maxf(0.0, timer - 0.09)
+	if t < 0.40:
+		return sin(PI * t / 0.40) * 15.0
+	if t < 0.79:
+		return sin(PI * (t - 0.40) / 0.39) * 9.0
+	return 0.0
+
+static func fish_sprite_path(spec: Dictionary) -> String:
+	var id := str(spec.get("id", ""))
+	if not id.is_valid_identifier():
+		return ""
+	var custom := str(spec.get("sprite", "")).trim_prefix("assets/")
+	if custom.begins_with("images/") and ".." not in custom.split("/") and custom.get_extension().to_lower() == "png":
+		return custom
+	return "images/object/fishing_fish/%s.png" % id
+
+static func fish_texture(data, spec: Dictionary) -> Texture2D:
+	return data.texture(fish_sprite_path(spec))
 
 func fish_catalog() -> Array:
 	return cfg.get("arcade_fish_types", [])
@@ -196,6 +283,8 @@ func _prepare_cast() -> void:
 	tension = 0.0
 	perfect = false
 	result_reason = ""
+	overcharged_last = false
+	reel_work = 0.0
 	bobber = stand
 	charging = false
 	charge = 0.0
@@ -204,7 +293,7 @@ func _prepare_cast() -> void:
 func next_cast() -> void:
 	if phase not in [Phase.WON, Phase.LOST]:
 		return
-	if mode == "cup" and casts >= CAST_LIMIT:
+	if round_ended():
 		_enter(Phase.SUMMARY)
 	else:
 		_prepare_cast()
@@ -212,11 +301,21 @@ func next_cast() -> void:
 func open_log() -> void:
 	if phase in [Phase.LOBBY, Phase.SUMMARY]:
 		log_back = phase
+		log_page = 0
 		_enter(Phase.LOG)
 
 func close_log() -> void:
 	if phase == Phase.LOG:
 		_enter(log_back)
+
+func open_ranks() -> void:
+	if phase in [Phase.LOBBY, Phase.SUMMARY]:
+		rank_back = phase
+		_enter(Phase.RANKS)
+
+func close_ranks() -> void:
+	if phase == Phase.RANKS:
+		_enter(rank_back)
 
 func copy_arcade_settings(saved: Dictionary) -> void:
 	var stored_mode := str(saved.get("mode", "free"))
@@ -225,36 +324,66 @@ func copy_arcade_settings(saved: Dictionary) -> void:
 	difficulty = stored_difficulty if stored_difficulty in ["easy", "hard"] else "easy"
 
 func _arcade_wait() -> void:
-	# A fish always investigates a cast. Only the color/icon change is the bite.
+	var spec := pick_arcade_species(cast_power)
+	if spec.is_empty():
+		arc_target = null
+		return
 	arc_target = Fish.new()
-	arc_target.species = pick_arcade_species(cast_power)
-	arc_target.pos = _clamp_water(bobber + cast_dir * 18.0 + Vector2(0, 8), 5.0)
-	arc_target.size = float(arc_target.species.get("shape", 0.0)) * 0.12 + 1.05
+	arc_target.species = spec
+	arc_target.pos = bobber
+	arc_target.phase = rng.randf_range(0.0, TAU)
+	arc_target.size = fish_scale(spec)
 	arc_target.alpha = 1.0
 	bite_at = rng.randf_range(1.3, 2.7) if difficulty == "easy" else rng.randf_range(1.1, 2.6)
+	_update_arcade_swim()
 
-static func fishing_spots(spec: Dictionary) -> Array[int]:
-	var result: Array[int] = []
-	for raw in spec.get("spots", [0, 1, 2]):
-		result.append(int(raw))
-	return result
+func cast_axis(depth: float) -> float:
+	var near := _clamp_water(stand + cast_dir * _f("cast_near", 36.0), 6.0)
+	var far := _clamp_water(stand + cast_dir * _f("cast_far", 116.0), 6.0)
+	return lerpf(near.dot(cast_dir), far.dot(cast_dir), depth)
+
+func _update_arcade_swim() -> void:
+	var zone: String = arc_target.species["zone"]
+	var index := ZONES.find(zone) + 2
+	var spin := arc_target.phase + timer * 3.1
+	var glide := 1.0 - smoothstep(0.61, 1.0, timer / maxf(0.01, bite_at))
+	var sideways := cos(spin) * 12.0 * glide
+	var offset := cast_dir * (sin(spin) * 8.0 * glide) + cast_dir.orthogonal() * sideways
+	var pos := _clamp_water(bobber + offset, 6.0)
+	var axis := clampf(pos.dot(cast_dir), cast_axis(DEPTH_MARKS[index]), cast_axis(DEPTH_MARKS[index + 1]))
+	arc_target.pos = pos + cast_dir * (axis - pos.dot(cast_dir))
+
+func _tug_grade() -> int:
+	if hooked == null:
+		return 0
+	match str(hooked.species.get("zone", "")):
+		"big": return 1
+		"special": return 2
+	return 0
+
+static func fish_scale(spec: Dictionary) -> float:
+	match spec.get("zone", ""):
+		"small": return 0.80
+		"big": return 1.35
+	return 1.0
 
 func pick_arcade_species(power: float) -> Dictionary:
+	var zone := depth_zone(power)
+	if zone.is_empty():
+		return {}
 	var available: Array[Dictionary] = []
-	var spot := 0 if power < 0.32 else (1 if power < 0.70 else 2)
 	var source := rng
 	if mode == "cup":
-		# Everyone on this difficulty gets the same opportunities for the same
-		# cast number and distance. Animation and idle time cannot reroll it.
+		# Same attempt and zone yield the same fish; the tug rhythm still varies.
 		source = RandomNumberGenerator.new()
-		source.seed = 1729 + casts * 641 + spot * 137 + (3851 if difficulty == "hard" else 0)
+		source.seed = 1729 + casts * 641 + ZONES.find(zone) * 137 + (3851 if difficulty == "hard" else 0)
 	var total := 0.0
 	for spec in fish_catalog():
-		if fishing_spots(spec).has(spot):
+		if str(spec.get("zone", "")) == zone:
 			available.append(spec)
 			total += float(spec.get("weight", 1))
 	if available.is_empty():
-		return {"id": "crucian", "name": "붕어", "cm": [10, 21], "score": 90}
+		return {}
 	var pick := source.randf() * total
 	for spec in available:
 		pick -= float(spec.get("weight", 1))
@@ -284,7 +413,7 @@ func _land_fish() -> void:
 		var fresh := not distinct.has(id)
 		distinct[id] = true
 		streak += 1
-		var earned := int(spec.get("score", 90)) + cm * 2
+		var earned := int(spec.get("score", 90)) + cm
 		if mode == "cup":
 			earned += (40 if fresh else 0) + (25 if perfect else 0) + 15 * mini(streak - 1, 4)
 		var row: Dictionary = journal.get(id, {})
@@ -306,10 +435,15 @@ func _lose_fish(reason: String) -> void:
 
 func caption() -> String:
 	if charging:
-		return "가까이" if power_now() < 0.32 else ("가운데" if power_now() < 0.70 else "멀리")
+		if charge_overflow():
+			return "너무 오래 눌렀어요. 떼고 다시!"
+		var zone := depth_zone(power_now())
+		var label := "입질 없는 얕은 물" if zone.is_empty() else str(ZONE_NAMES[zone])
+		return "%d%%  ·  %s" % [floori(power_now() * 100.0 + 0.0001), label]
 	match phase:
-		Phase.CHARGE: return "톡: 가까이  ·  길게 눌렀다 떼기: 멀리"
-		Phase.WAIT: return "찌가 쏙! 들어갈 때 눌러요"
+		Phase.CHARGE:
+			return "던지지 않았어요. 다시 눌러요." if overcharged_last else "꾹 누르고, 물고기 구간에서 떼요"
+		Phase.WAIT: return "여긴 물고기가 없어요" if arc_target == null else "찌가 쏙! 들어갈 때 눌러요"
 		Phase.BITE: return "!  물었어요!  지금 톡"
 		Phase.REEL: return "톡, 톡!  줄을 감아요"
 		Phase.STRUGGLE: return "멈춰!  줄을 쉬게 해요"
@@ -323,6 +457,7 @@ func input_down() -> void:
 			if not charging:
 				charging = true
 				charge = 0.0
+				overcharged_last = false
 		Phase.WAIT:
 			if arcade:
 				return  # Teasing ripples never punish an early tap.
@@ -338,6 +473,10 @@ func input_down() -> void:
 			last_tap = -1.0
 			fish_point = hooked.pos
 			original_distance = maxf(24.0, stand.distance_to(fish_point))
+			if arcade:
+				hook_origin = fish_point
+				hook_landing = stand + stand.direction_to(hook_origin) * _f("success_dist", 24.0)
+				reel_work = 0.0
 			_set_cooldown()
 		Phase.REEL:
 			if elapsed - last_tap >= 0.042:
@@ -346,21 +485,29 @@ func input_down() -> void:
 				tension = maxf(0.0, tension - _f("tension_tap_relief", 0.035))
 				var step := _f("reel_tap_step_base", 5.5) + _f("reel_tap_step_pull", 11.0) * pull
 				if arcade:
-					step = (11.0 if difficulty == "easy" else 9.0) / maxf(0.72, float(hooked.species.get("fight", 1.0)))
-				fish_point = fish_point.move_toward(stand, step)
+					var resistance := maxf(0.70, float(hooked.species.get("fight", 1.0)))
+					reel_work = minf(1.0, reel_work + (0.073 if difficulty == "easy" else 0.062) / resistance)
+					fish_point = hook_origin.lerp(hook_landing, reel_work)
+				else:
+					fish_point = fish_point.move_toward(stand, step)
 				_sync_hook(0.4)
 				tap_flash_at = elapsed
-				if fish_point.distance_to(stand) <= _f("success_dist", 24.0):
+				if (reel_work >= 1.0 if arcade else fish_point.distance_to(stand) <= _f("success_dist", 24.0)):
 					_land_fish()
 		Phase.STRUGGLE:
 			if not arcade or elapsed - last_tap >= 0.13:
 				last_tap = elapsed
-				tension += (0.16 if difficulty == "easy" else 0.245) if arcade else _f("tension_tap_penalty_struggle", 0.2)
+				tension += ((0.16 if difficulty == "easy" else 0.245) + 0.035 * _tug_grade()) if arcade else _f("tension_tap_penalty_struggle", 0.2)
 				if tension >= _f("tension_fail", 1.0):
 					_lose_fish("줄이 팽팽해졌어요!")
 
 func input_up() -> void:
 	if phase != Phase.CHARGE or not charging:
+		return
+	if charge_overflow():
+		charging = false
+		charge = 0.0
+		overcharged_last = true
 		return
 	cast_power = power_now()
 	var distance := lerpf(_f("cast_near", 36.0), _f("cast_far", 116.0), cast_power)
@@ -371,6 +518,11 @@ func input_up() -> void:
 	line_to = _clamp_water(stand + cast_dir * distance + scatter, 6.0)
 	if not is_zero_approx(cast_dir.x):
 		line_to.y = clampf(line_to.y, maxf(water.position.y + 8.0, stand.y), maxf(water.end.y - 8.0, stand.y))
+	if arcade:
+		# Measure the actual longitudinal landing across the available water,
+		# not the requested range before clamping. Scatter is perpendicular.
+		var projected := cast_axis(cast_power)
+		line_to += cast_dir * (projected - line_to.dot(cast_dir))
 	_enter(Phase.WINDUP)
 
 func _clamp_water(at: Vector2, margin: float) -> Vector2:
@@ -469,7 +621,8 @@ var struggle_at := 0.0
 func _set_cooldown() -> void:
 	if arcade:
 		var fight := float(hooked.species.get("fight", 1.0))
-		struggle_at = clampf((1.23 if difficulty == "easy" else 0.91) / fight, 0.38, 1.6)
+		var interval := rng.randf_range(0.95, 2.15) if difficulty == "easy" else rng.randf_range(0.78, 1.78)
+		struggle_at = clampf(interval / fight, 0.56, 2.8)
 		return
 	struggle_at = rng.randf_range(_f("struggle_cooldown_min", 0.8), _f("struggle_cooldown_max", 1.4)) * maxf(0.22, 1.0 - _f("struggle_near_shore_freq", 0.55) * near_shore)
 
@@ -480,7 +633,7 @@ func _sync_hook(factor: float) -> void:
 func tick(dt: float) -> void:
 	timer += dt
 	elapsed += dt
-	if phase != Phase.CAST:
+	if not arcade and phase != Phase.CAST:
 		_tick_fish(dt)
 	match phase:
 		Phase.CHARGE:
@@ -500,7 +653,11 @@ func tick(dt: float) -> void:
 					_arcade_wait()
 		Phase.WAIT:
 			if arcade:
-				arc_target.pos = arc_target.pos.move_toward(bobber, dt * 9.0)
+				if arc_target == null:
+					if timer >= SHALLOWS_SEC:
+						_lose_fish("얕은 물엔 물고기가 없어요")
+					return
+				_update_arcade_swim()
 				if timer >= bite_at:
 					hooked = arc_target
 					hooked.pos = bobber + Vector2(0, 4)
@@ -519,22 +676,29 @@ func tick(dt: float) -> void:
 					hooked = null
 					_enter(Phase.WAIT)
 		Phase.REEL:
-			if arcade and elapsed - hook_at >= (23.0 if difficulty == "easy" else 17.0):
+			if arcade and elapsed - hook_at >= (32.0 if difficulty == "easy" else 27.0):
 				_lose_fish("물고기가 헤엄쳐 갔어요!")
 				return
 			tension = maxf(0.0, tension - dt * _f("tension_decay_reel", 0.07))
 			pull = maxf(0.0, pull - dt * _f("reel_pull_decay", 0.028))
-			var drift := dt * _f("reel_fish_drift_back", 0.012)
-			fish_point = Vector2(lerpf(fish_point.x, stand.x, drift), lerpf(fish_point.y, stand.y, drift * 0.85))
+			if not arcade:
+				var drift := dt * _f("reel_fish_drift_back", 0.012)
+				fish_point = Vector2(lerpf(fish_point.x, stand.x, drift), lerpf(fish_point.y, stand.y, drift * 0.85))
 			_sync_hook(0.35)
 			if timer >= struggle_at:
 				_enter(Phase.STRUGGLE)
-				struggle_at = (0.80 if difficulty == "easy" else 1.05) if arcade else rng.randf_range(_f("struggle_duration_min", 0.9), _f("struggle_duration_max", 1.6))
+				if arcade:
+					var duration := rng.randf_range(0.58, 0.92) if difficulty == "easy" else rng.randf_range(0.70, 1.16)
+					struggle_at = duration + 0.14 * _tug_grade()
+				else:
+					struggle_at = rng.randf_range(_f("struggle_duration_min", 0.9), _f("struggle_duration_max", 1.6))
 		Phase.STRUGGLE:
-			var drift_speed := (4.0 if difficulty == "easy" else 7.0) if arcade else _f("struggle_drift_speed", 14.0)
-			var retreat := fish_point + stand.direction_to(fish_point) * drift_speed * dt
-			# Do not snap a reeled fish back out to the pond boundary at every struggle.
-			fish_point = retreat if arcade and not water.has_point(fish_point) and stand.distance_to(retreat) < original_distance else _clamp_water(retreat, 4.0)
+			if arcade:
+				reel_work = maxf(0.0, reel_work - dt * ((0.018 if difficulty == "easy" else 0.028) + 0.009 * _tug_grade()))
+				fish_point = hook_origin.lerp(hook_landing, reel_work)
+			else:
+				var retreat := fish_point + stand.direction_to(fish_point) * _f("struggle_drift_speed", 14.0) * dt
+				fish_point = _clamp_water(retreat, 4.0)
 			_sync_hook(0.58)
 			if arcade:
 				tension = maxf(0.0, tension - dt * 0.40)
@@ -548,14 +712,16 @@ func tick(dt: float) -> void:
 				_set_cooldown()
 		Phase.WON, Phase.LOST:
 			complete = not arcade and timer >= (1.4 if phase == Phase.WON else 1.1)
+			_set_cheer_height(cheer_height())
 	_update_overlay()
 
 func presentation_shake() -> Vector2:
 	if phase == Phase.BITE:
 		return Vector2(sin(timer * 22.0) * 7.0, 0.0)
 	if phase == Phase.STRUGGLE:
+		var force := 1.0 + (0.23 * _tug_grade() if arcade else 0.0)
 		return Vector2(sin(timer * 41.0) * 4.5 + cos(timer * 53.0) * 2.5,
-			sin(timer * 37.0) * 4.0 + cos(timer * 49.0) * 2.0)
+			sin(timer * 37.0) * 4.0 + cos(timer * 49.0) * 2.0) * force
 	return Vector2.ZERO
 
 func rod_point_in_view() -> Vector2:

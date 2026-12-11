@@ -70,146 +70,38 @@
       }
     ],
     "arcade_fish_types": [
-      {
-        "id": "crucian",
-        "name": "붕어",
-        "rarity": "common",
-        "weight": 6,
-        "spots": [
-          0,
-          1
-        ],
-        "cm": [
-          12,
-          25
-        ],
-        "score": 65,
-        "fight": 0.76,
-        "shape": 0,
-        "color": "#ccb978"
-      },
-      {
-        "id": "minnow",
-        "name": "피라미",
-        "rarity": "common",
-        "weight": 5,
-        "spots": [
-          0,
-          1
-        ],
-        "cm": [
-          6,
-          16
-        ],
-        "score": 60,
-        "fight": 0.72,
-        "shape": 1,
-        "color": "#9de4bc"
-      },
-      {
-        "id": "loach",
-        "name": "미꾸라지",
-        "rarity": "common",
-        "weight": 3,
-        "spots": [
-          0
-        ],
-        "cm": [
-          11,
-          27
-        ],
-        "score": 75,
-        "fight": 0.93,
-        "shape": 2,
-        "color": "#a5ad78"
-      },
-      {
-        "id": "carp",
-        "name": "잉어",
-        "rarity": "common",
-        "weight": 6,
-        "spots": [
-          1,
-          2
-        ],
-        "cm": [
-          22,
-          59
-        ],
-        "score": 90,
-        "fight": 0.94,
-        "shape": 0,
-        "color": "#d6a073"
-      },
-      {
-        "id": "trout",
-        "name": "송어",
-        "rarity": "uncommon",
-        "weight": 4,
-        "spots": [
-          1,
-          2
-        ],
-        "cm": [
-          19,
-          49
-        ],
-        "score": 108,
-        "fight": 1.03,
-        "shape": 1,
-        "color": "#84c9e7"
-      },
-      {
-        "id": "amur_minnow",
-        "name": "버들치",
-        "rarity": "uncommon",
-        "weight": 3,
-        "spots": [
-          1
-        ],
-        "cm": [
-          8,
-          19
-        ],
-        "score": 95,
-        "fight": 0.82,
-        "shape": 1,
-        "color": "#c7b8f0"
-      },
-      {
-        "id": "goldfish",
-        "name": "금붕어",
-        "rarity": "rare",
-        "weight": 2,
-        "spots": [
-          2
-        ],
-        "cm": [
-          10,
-          23
-        ],
-        "score": 155,
-        "fight": 0.87,
-        "shape": 0,
-        "color": "#ff9d4e"
-      },
-      {
-        "id": "snakehead",
-        "name": "가물치",
-        "rarity": "rare",
-        "weight": 2,
-        "spots": [
-          2
-        ],
-        "cm": [
-          38,
-          79
-        ],
-        "score": 170,
-        "fight": 1.19,
-        "shape": 2,
-        "color": "#90c694"
-      }
+      {"id": "minnow", "name": "피라미", "zone": "small", "rarity": "common", "weight": 3, "cm": [6, 16], "score": 68, "fight": 0.76, "shape": 1, "color": "#9de4bc"},
+      {"id": "amur_minnow", "name": "버들치", "zone": "small", "rarity": "uncommon", "weight": 2, "cm": [8, 19], "score": 78, "fight": 0.8, "shape": 1, "color": "#c7b8f0"},
+      {"id": "loach", "name": "미꾸라지", "zone": "small", "rarity": "common", "weight": 2, "cm": [11, 27], "score": 88, "fight": 0.98, "shape": 2, "color": "#a5ad78"},
+      {"id": "crucian", "name": "붕어", "zone": "small", "rarity": "common", "weight": 2, "cm": [12, 25], "score": 84, "fight": 0.85, "shape": 0, "color": "#ccb978"},
+      {"id": "topmouth", "name": "참붕어", "zone": "small", "rarity": "common", "weight": 3, "cm": [5, 12], "score": 69, "fight": 0.76, "shape": 0, "color": "#d1d9af"},
+      {"id": "bitterling", "name": "각시붕어", "zone": "small", "rarity": "uncommon", "weight": 2, "cm": [4, 12], "score": 86, "fight": 0.83, "shape": 0, "color": "#efa8bc"},
+      {"id": "dace", "name": "참갈겨니", "zone": "small", "rarity": "common", "weight": 2, "cm": [9, 17], "score": 82, "fight": 0.91, "shape": 1, "color": "#e2c696"},
+      {"id": "goby", "name": "밀어", "zone": "small", "rarity": "common", "weight": 2, "cm": [7, 16], "score": 72, "fight": 0.9, "shape": 2, "color": "#ab9c85"},
+      {"id": "gudgeon", "name": "모래무지", "zone": "small", "rarity": "common", "weight": 3, "cm": [10, 19], "score": 90, "fight": 0.94, "shape": 1, "color": "#c4aa7a"},
+      {"id": "shiner", "name": "납자루", "zone": "small", "rarity": "uncommon", "weight": 2, "cm": [6, 14], "score": 76, "fight": 0.85, "shape": 0, "color": "#83c8b3"},
+      {"id": "stickleback", "name": "큰가시고기", "zone": "small", "rarity": "common", "weight": 2, "cm": [5, 11], "score": 79, "fight": 0.91, "shape": 1, "color": "#9aaede"},
+      {"id": "bagrid", "name": "대농갱이 치어", "zone": "small", "rarity": "common", "weight": 2, "cm": [9, 19], "score": 98, "fight": 1.0, "shape": 2, "color": "#c1a4ac"},
+      {"id": "pale_chub", "name": "갈겨니", "zone": "small", "rarity": "common", "weight": 3, "cm": [8, 18], "score": 81, "fight": 0.87, "shape": 1, "color": "#b8d598"},
+      {"id": "medaka", "name": "송사리", "zone": "small", "rarity": "uncommon", "weight": 2, "cm": [3, 8], "score": 62, "fight": 0.72, "shape": 2, "color": "#cbdeec"},
+      {"id": "spotted_goby", "name": "얼룩동사리", "zone": "small", "rarity": "common", "weight": 2, "cm": [9, 17], "score": 92, "fight": 0.96, "shape": 0, "color": "#b39c8b"},
+      {"id": "bullhead", "name": "퉁가리", "zone": "small", "rarity": "common", "weight": 2, "cm": [7, 15], "score": 85, "fight": 0.87, "shape": 0, "color": "#e9a994"},
+      {"id": "carp", "name": "잉어", "zone": "big", "rarity": "common", "weight": 3, "cm": [24, 59], "score": 155, "fight": 1.0, "shape": 0, "color": "#d6a073"},
+      {"id": "trout", "name": "송어", "zone": "big", "rarity": "uncommon", "weight": 2, "cm": [22, 49], "score": 170, "fight": 1.08, "shape": 1, "color": "#84c9e7"},
+      {"id": "snakehead", "name": "가물치", "zone": "big", "rarity": "common", "weight": 2, "cm": [38, 79], "score": 219, "fight": 1.25, "shape": 2, "color": "#90c694"},
+      {"id": "catfish", "name": "메기", "zone": "big", "rarity": "common", "weight": 2, "cm": [28, 66], "score": 196, "fight": 1.18, "shape": 2, "color": "#b1a1b9"},
+      {"id": "leather_carp", "name": "향어", "zone": "big", "rarity": "common", "weight": 3, "cm": [29, 65], "score": 183, "fight": 1.1, "shape": 0, "color": "#9cbd8a"},
+      {"id": "mandarin", "name": "쏘가리", "zone": "big", "rarity": "uncommon", "weight": 2, "cm": [23, 52], "score": 189, "fight": 1.12, "shape": 1, "color": "#edbf76"},
+      {"id": "black_carp", "name": "흑연", "zone": "big", "rarity": "common", "weight": 2, "cm": [35, 72], "score": 208, "fight": 1.18, "shape": 1, "color": "#9caeb8"},
+      {"id": "grass_carp", "name": "초어", "zone": "big", "rarity": "common", "weight": 2, "cm": [31, 68], "score": 186, "fight": 1.1, "shape": 2, "color": "#b7bc85"},
+      {"id": "salmon", "name": "연어", "zone": "big", "rarity": "common", "weight": 3, "cm": [32, 75], "score": 215, "fight": 1.19, "shape": 1, "color": "#eb9f94"},
+      {"id": "eel", "name": "뱀장어", "zone": "big", "rarity": "uncommon", "weight": 2, "cm": [42, 86], "score": 225, "fight": 1.24, "shape": 2, "color": "#c1ac95"},
+      {"id": "silver_carp", "name": "백련어", "zone": "big", "rarity": "common", "weight": 2, "cm": [32, 67], "score": 192, "fight": 1.08, "shape": 0, "color": "#c0d5de"},
+      {"id": "bighead", "name": "대두어", "zone": "big", "rarity": "common", "weight": 2, "cm": [35, 72], "score": 200, "fight": 1.13, "shape": 0, "color": "#a1c5bb"},
+      {"id": "goldfish", "name": "금붕어", "zone": "special", "rarity": "rare", "weight": 1, "cm": [10, 23], "score": 253, "fight": 1.34, "shape": 0, "color": "#ff9d4e"},
+      {"id": "moon_carp", "name": "달빛붕어", "zone": "special", "rarity": "rare", "weight": 1, "cm": [18, 34], "score": 276, "fight": 1.42, "shape": 0, "color": "#bdd4ff"},
+      {"id": "rainbow", "name": "무지개 송어", "zone": "special", "rarity": "rare", "weight": 1, "cm": [25, 46], "score": 292, "fight": 1.47, "shape": 1, "color": "#fbb1cf"},
+      {"id": "star_loach", "name": "별무늬 미꾸라지", "zone": "special", "rarity": "rare", "weight": 1, "cm": [17, 31], "score": 268, "fight": 1.39, "shape": 2, "color": "#f9d57d"}
     ]
   }
 }

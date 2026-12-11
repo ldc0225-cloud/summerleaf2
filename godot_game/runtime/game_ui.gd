@@ -319,7 +319,7 @@ func show_fishing(current) -> void:
 	update_fishing(current)
 
 func update_fishing(current) -> void:
-	fishing_exit.visible = not current.arcade or current.phase not in [current.Phase.LOBBY, current.Phase.LOG, current.Phase.SUMMARY]
+	fishing_exit.visible = not current.arcade or current.phase not in [current.Phase.LOBBY, current.Phase.LOG, current.Phase.RANKS, current.Phase.SUMMARY]
 	fishing_tip.visible = not current.arcade
 	fishing_hud.update_for(current)
 	fishing_art.update_for(current)

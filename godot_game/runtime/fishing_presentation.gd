@@ -10,9 +10,16 @@ var activity: Fishing
 var track := StyleBoxFlat.new()
 var fill := StyleBoxFlat.new()
 var ring := PackedVector2Array()
+var breath_bubble: Texture2D
+var smile_bubble: Texture2D
+var digits: Font
 
 func setup(host) -> void:
 	game = host
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	breath_bubble = game.data.texture("images/ui/speechbubble01/speechbubble01_0.png")
+	smile_bubble = game.data.texture("images/ui/speechbubble04/speechbubble04_0.png")
+	digits = game.data.font()
 	track.bg_color = Color8(38, 48, 62)
 	track.border_color = Color8(70, 88, 108)
 	track.set_border_width_all(1)
@@ -109,6 +116,13 @@ func _ripples(at: Vector2, t: float, tint: Color, maximum: float = 21.0) -> void
 func _fish_icon(at: Vector2, art: Dictionary, size: float, tint_alpha: float, silhouette := false) -> void:
 	var hue := Color8(62, 100, 123, 210) if silhouette else Color(str(art.get("color", "#e2c07d")))
 	hue.a *= tint_alpha
+	var supplied: Texture2D = Fishing.fish_texture(game.data, art)
+	if supplied != null:
+		var bounds := Vector2(supplied.get_size())
+		var drawn := (bounds * minf(24.0 / bounds.x, 15.0 / bounds.y) * size).round().max(Vector2.ONE)
+		var color := Color(0.32, 0.52, 0.65, tint_alpha * 0.85) if silhouette else Color(1.0, 1.0, 1.0, tint_alpha)
+		draw_texture_rect(supplied, Rect2((at - drawn * 0.5).round(), drawn), false, color)
+		return
 	var form := int(art.get("shape", 0))
 	var length := 12.0 if form == 2 else (10.0 if form == 1 else 8.0)
 	var breadth := 2.7 if form == 2 else (4.0 if form == 1 else 5.5)
@@ -142,28 +156,64 @@ func _badge(at: Vector2, stopping: bool) -> void:
 		draw_rect(Rect2(at + Vector2(-1, 3), Vector2(2, 2)), Color8(255, 242, 182))
 
 func _cast_gauge() -> void:
-	var r := Rect2(55, 192, 210, 12)
+	var r := Rect2(43, 176, 234, 36)
 	draw_style_box(track, r)
+	var left := r.position.x + 5.0
+	var width := r.size.x - 10.0
+	var hues := [Color8(102, 118, 134), Color8(102, 118, 134), Color8(111, 223, 175),
+		Color8(255, 218, 128), Color8(124, 204, 244)]
 	var value := activity.power_now()
-	var left := r.position.x + 3.0
-	var width := r.size.x - 6.0
-	var hues := [Color8(111, 223, 175), Color8(124, 204, 244), Color8(255, 218, 128)]
-	var markers := [0.0, 0.32, 0.70, 1.0]
-	for i in 3:
-		var start := left + width * float(markers[i])
-		var end := left + width * minf(value, markers[i + 1])
-		if end > start:
-			draw_rect(Rect2(start, r.position.y + 3, end - start, 6), hues[i])
-		if i > 0:
-			draw_rect(Rect2(start, r.position.y + 1, 1, 10), Color8(207, 227, 230))
-	draw_rect(Rect2(left + width * value - 1.0, r.position.y + 1, 2, 10), Color.WHITE)
+	var overflow := activity.charge_overflow()
+	for i in 5:
+		var start := left + width * float(Fishing.DEPTH_MARKS[i])
+		var finish := left + width * float(Fishing.DEPTH_MARKS[i + 1])
+		draw_rect(Rect2(start, 187, finish - start, 9), hues[i].darkened(0.42))
+		var filled_to := left + width * minf(value, Fishing.DEPTH_MARKS[i + 1])
+		if filled_to > start and not overflow:
+			draw_rect(Rect2(start, 187, filled_to - start, 9), hues[i])
+		if i > 1:
+			draw_rect(Rect2(start, 185, 1, 13), Color8(222, 236, 235))
+	for mark: int in [0, 40, 70, 80, 100]:
+		var x := left + width * mark / 100.0
+		var label := str(mark)
+		draw_string(digits, Vector2(x - label.length() * 2.5, 207), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color8(232, 240, 245))
+	# Mark the narrow special band with a star as well as its color.
+	var star := Vector2(left + width * 0.75, 182)
+	draw_line(star + Vector2(-3, 0), star + Vector2(3, 0), hues[3], 1.4)
+	draw_line(star + Vector2(0, -3), star + Vector2(0, 3), hues[3], 1.4)
+	if activity.charging:
+		var at := Vector2(left + width * value, 191.0)
+		if overflow:
+			draw_line(at - Vector2(4, 5), at + Vector2(4, 5), Color8(255, 144, 130), 2)
+			draw_line(at + Vector2(-4, 5), at + Vector2(4, -5), Color8(255, 144, 130), 2)
+		else:
+			draw_rect(Rect2(at - Vector2(1, 7), Vector2(2, 14)), Color.WHITE)
+
+func _expression(happy: bool) -> void:
+	var bubble := smile_bubble if happy else breath_bubble
+	if bubble == null:
+		return
+	var actor = activity.fisher
+	if not is_instance_valid(actor):
+		return
+	var base: Vector2 = actor.visual.to_global(Vector2.ZERO) * Vector2(game.HUD_SIZE) / Vector2(game.view.size)
+	var y := clampf(base.y - 42.0, 12.0, 213.0)
+	var at := Vector2(clampf(base.x - 30.0, 4.0, 292.0), y).round()
+	draw_texture_rect(bubble, Rect2(at, Vector2(25, 17)), false)
+	if not happy:
+		var a := at + Vector2(8, 4)
+		var b := at + Vector2(14, 5)
+		var blue := Color8(67, 140, 202)
+		draw_colored_polygon(PackedVector2Array([a + Vector2(2, 0), a + Vector2(4, 4),
+			a + Vector2(3, 6), a + Vector2(1, 6), a + Vector2(0, 4)]), blue)
+		draw_colored_polygon(PackedVector2Array([b + Vector2(2, 0), b + Vector2(4, 3),
+			b + Vector2(3, 5), b + Vector2(1, 5), b + Vector2(0, 3)]), blue.lightened(0.11))
 
 func _reel_meters(at: Vector2, stopping: bool) -> void:
 	var top := Vector2(clampf(at.x - 28, 8, 256), clampf(at.y - 29, 44, 178))
 	var track_rect := Rect2(top, Vector2(57, 6))
 	draw_rect(track_rect, Color8(29, 56, 68, 239))
-	var ratio := clampf((activity.original_distance - activity.stand.distance_to(activity.fish_point))
-		/ maxf(1.0, activity.original_distance - float(activity.cfg.get("success_dist", 24))), 0.0, 1.0)
+	var ratio := activity.reel_work
 	draw_rect(Rect2(top + Vector2(1, 1), Vector2(55 * ratio, 4)), Color8(141, 241, 197))
 	if activity.tension > 0.13:
 		var strain := clampf(activity.tension / maxf(0.1, float(activity.cfg.get("tension_fail", 1.0))), 0.0, 1.0)
@@ -191,21 +241,22 @@ func _result_fx(won: bool) -> void:
 		var launch := at + Vector2(14.0 + 5.0 * k, -13.0 - sin(k * PI) * 26.0)
 		if ttl > 1.0:
 			launch += Vector2(26, 19) * ((ttl - 1.0) / 0.43)
-		_fish_icon(launch, activity.hooked.species, 1.25, 1.0 - smoothstep(1.0, 1.43, ttl))
+		_fish_icon(launch, activity.hooked.species, Fishing.fish_scale(activity.hooked.species) * 1.20, 1.0 - smoothstep(1.0, 1.43, ttl))
 	elif not won and activity.hooked != null and ttl < 0.7:
 		_fish_icon(at + Vector2(36, 13) * ttl, activity.hooked.species, 0.65, 1.0 - ttl / 0.7, true)
 
 func _draw_arcade() -> void:
 	var phase := activity.phase
 	match phase:
-		Phase.LOBBY, Phase.LOG, Phase.SUMMARY:
+		Phase.LOBBY, Phase.LOG, Phase.RANKS, Phase.SUMMARY:
 			return
 		Phase.WON, Phase.LOST:
 			_result_fx(phase == Phase.WON)
+			if phase == Phase.WON:
+				_expression(true)
 			return
 		Phase.CHARGE:
-			if activity.charging:
-				_cast_gauge()
+			_cast_gauge()
 			return
 		Phase.WINDUP:
 			return
@@ -222,14 +273,15 @@ func _draw_arcade() -> void:
 			if activity.timer < 0.38 or (activity.timer > activity.bite_at - 0.46 and activity.timer < activity.bite_at - 0.14):
 				_ripples(at, activity.timer, Color8(186, 226, 241, 210), 13.0)
 			if activity.arc_target != null:
-				_fish_icon(_screen(activity.arc_target.pos), activity.arc_target.species, 0.62, 1, true)
+				_fish_icon(_screen(activity.arc_target.pos), activity.arc_target.species, activity.arc_target.size * 0.62, 1, true)
 		Phase.BITE:
 			_ripples(at, activity.timer, Color8(238, 249, 252), 19.0)
 			_badge(at - Vector2(0, 20), false)
 		Phase.REEL, Phase.STRUGGLE:
 			var stop := phase == Phase.STRUGGLE
 			var fish_at := _screen(activity.fish_point + shake)
-			_fish_icon(fish_at, activity.hooked.species, 0.62, 0.94)
+			_fish_icon(fish_at, activity.hooked.species, activity.hooked.size * 0.62, 0.94)
+			_expression(false)
 			_reel_meters(fish_at, stop)
 			if stop or activity.elapsed - activity.tap_flash_at < 0.16:
 				_ripples(fish_at, activity.timer, Color8(215, 245, 251), 14.0 if stop else 7.0)

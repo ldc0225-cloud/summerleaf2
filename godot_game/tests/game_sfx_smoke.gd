@@ -66,6 +66,7 @@ func run() -> void:
 		game.fishing._enter(Phase.REEL)
 		game.fishing._enter(Phase.STRUGGLE)
 		game.fishing._enter(Phase.WON)
+		game.fishing.hooked = Fishing.Fish.new()
 		game.fishing._enter(Phase.LOST)
 		game.fishing._enter(Phase.SUMMARY)
 		game.fishing.open_log()

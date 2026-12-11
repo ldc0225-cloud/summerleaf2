@@ -2077,7 +2077,7 @@ func _start_fishing(step: Dictionary) -> bool:
 	return true
 
 func _fishing_record_key() -> String:
-	return fishing.pond_id + ":" + fishing.difficulty
+	return fishing.pond_id + ":" + fishing.difficulty + ":v2" # Prior five-cast scores are not comparable.
 
 func _refresh_fishing_board() -> void:
 	var records: Dictionary = save_data.get("fishing_records", {})
@@ -2105,21 +2105,30 @@ func fishing_menu_action(action_id: String) -> void:
 				round_play.difficulty = "hard" if round_play.difficulty == "easy" else "easy"
 				_refresh_fishing_board()
 		"next":
-			if round_play.timer >= 0.40:
+			if round_play.timer >= (0.92 if round_play.phase == Fishing.Phase.WON else 0.54):
 				round_play.next_cast()
 		"lobby":
 			if round_play.phase == Fishing.Phase.SUMMARY:
 				round_play._enter(Fishing.Phase.LOBBY)
 		"log":
 			round_play.open_log()
+		"ranks":
+			round_play.open_ranks()
+		"log_prev", "log_next":
+			if round_play.phase == Fishing.Phase.LOG:
+				var last_page := maxi(0, ceili(round_play.fish_catalog().size() / 8.0) - 1)
+				round_play.log_page = clampi(round_play.log_page + (1 if action_id == "log_next" else -1), 0, last_page)
 		"back":
-			round_play.close_log()
+			if round_play.phase == Fishing.Phase.RANKS:
+				round_play.close_ranks()
+			else:
+				round_play.close_log()
 		"exit":
 			finish_fishing(false)
 	if is_instance_valid(fishing):
 		if action_id in ["mode", "difficulty"] and old_phase == Fishing.Phase.LOBBY:
 			play_sfx("ui_select")
-		elif action_id == "log" and fishing.phase != old_phase:
+		elif action_id in ["log", "ranks"] and fishing.phase != old_phase:
 			play_sfx("ui_select")
 		elif action_id in ["back", "lobby", "next"] and fishing.phase != old_phase and fishing.phase != Fishing.Phase.SUMMARY:
 			play_sfx("ui_close")
@@ -2133,16 +2142,16 @@ func _store_fishing_progress() -> void:
 		save_data["fishing_journal"] = fishing.journal.duplicate(true)
 		fishing.pending_catch.clear()
 		changed = true
-	if fishing.mode == "cup" and not fishing.round_recorded and fishing.casts >= Fishing.CAST_LIMIT and fishing.phase in [Fishing.Phase.WON, Fishing.Phase.LOST]:
+	if not fishing.round_recorded and fishing.round_ended() and fishing.phase in [Fishing.Phase.WON, Fishing.Phase.LOST]:
 		fishing.round_recorded = true
 		if fishing.points > 0:
 			var records: Dictionary = save_data.get("fishing_records", {})
 			var key := _fishing_record_key()
 			var rows: Array = records.get(key, [])
-			fishing.new_best = fishing.points > fishing.best
-			rows.append({"score": fishing.points, "fish": fishing.catches, "player": str(save_data.get("player_char", KIDS[0]))})
-			rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-				return int(a["score"]) > int(b["score"]) or (int(a["score"]) == int(b["score"]) and int(a.get("fish", 0)) > int(b.get("fish", 0))))
+			fishing.new_best = fishing.total_score() > fishing.best
+			rows.append({"score": fishing.total_score(), "fish": fishing.catches, "casts": fishing.casts,
+				"bonus": fishing.cast_bonus(), "player": str(save_data.get("player_char", KIDS[0]))})
+			rows.sort_custom(Fishing.score_precedes)
 			if rows.size() > 5:
 				rows.resize(5)
 			records[key] = rows
@@ -2187,12 +2196,12 @@ func finish_fishing(won: bool) -> void:
 
 func _fishing_input(event: InputEvent) -> void:
 	if event.is_action_pressed("menu", false):
-		if fishing.arcade and fishing.phase == Fishing.Phase.LOG:
+		if fishing.arcade and fishing.phase in [Fishing.Phase.LOG, Fishing.Phase.RANKS]:
 			fishing_menu_action("back")
 		else:
 			finish_fishing(false)
 		return
-	if fishing.arcade and fishing.phase in [Fishing.Phase.LOBBY, Fishing.Phase.LOG, Fishing.Phase.SUMMARY, Fishing.Phase.WON, Fishing.Phase.LOST]:
+	if fishing.arcade and fishing.phase in [Fishing.Phase.LOBBY, Fishing.Phase.LOG, Fishing.Phase.RANKS, Fishing.Phase.SUMMARY, Fishing.Phase.WON, Fishing.Phase.LOST]:
 		fishing_source = ""
 		return
 	var source := ""
