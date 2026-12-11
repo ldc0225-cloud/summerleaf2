@@ -144,7 +144,7 @@
     "intro_zoom_play": 2.0,
     "intro_zoom_dur_sec": 0.55,
     "intro_zoom_end_dur_sec": 0.12,
-    "intro_pan_dur_sec": 0.0,
+    "intro_pan_dur_sec": 0.9,
     "intro_hold_sec": 1.0,
     "bat_cam_return_sec": 0.3,
     "announce_wait_before_start_sec": 1.0,

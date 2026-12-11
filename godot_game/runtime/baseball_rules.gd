@@ -58,11 +58,14 @@ func configure(data, map_id: String, difficulty := "normal") -> bool:
 		if spec.is_empty():
 			continue
 		if spec["render"] in ["sprite", "image", "png"]:
-			var frames: Array[Texture2D] = data.object_frames(definition)
+			var art := definition.duplicate()
+			art.merge(obj, true)
+			var frames: Array[Texture2D] = data.object_frames(art)
 			if not frames.is_empty():
 				var dim := Vector2i(frames[0].get_size())
 				var foot := Vector2i((spec["foot"] as Vector2).round())
 				spec["rect"] = Rect2i(Vector2i(foot.x - (dim.x >> 1), foot.y - dim.y), dim)
+				spec["texture"] = frames[0]
 				spec["area"] = maxi(1, dim.x * dim.y)
 		zones.append(spec)
 	return true

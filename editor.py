@@ -3362,6 +3362,7 @@ def _step_field_rows(step_type, step_fields=None):
         return [
             ("PLACE: 새 오브젝트/NPC 등장 (기존 위치 바꿀 땐 MOVE+instant)", "_hint_place"),
             ("Target (여러명: a,b / all_npcs)", "target"),
+            ("별도 등장 이름 (Godot, 대상 하나일 때)", "instance_id"),
             ("Pos X", "pos_x"),
             ("Pos Y", "pos_y"),
             ("Appear", "appear"),
@@ -9320,6 +9321,9 @@ def editor_main():
                                 if t == "PLACE" and step_fields.get("action"):
                                     new_step["action"] = step_fields.get("action")
                                 if t == "PLACE":
+                                    clone_id = str(step_fields.get("instance_id") or "").strip()
+                                    if clone_id:
+                                        new_step["instance_id"] = clone_id
                                     stv = parse_float(step_fields.get("sprite_tilt"), None)
                                     if stv is not None:
                                         new_step["sprite_tilt"] = max(0.0, min(1.0, stv))
@@ -10970,6 +10974,7 @@ def editor_main():
                                             t = _editor_normalize_step_type(t_raw, step)
                                             step_fields = {"type": t}
                                             step_fields["target"] = str(step.get("target", "") or "")
+                                            step_fields["instance_id"] = str(step.get("instance_id", "") or "")
                                             step_fields["dir"] = str(step.get("dir", "") or "")
                                             step_fields["appear"] = str(step.get("appear", "") or "")
                                             step_fields["action"] = str(step.get("action", "") or "")

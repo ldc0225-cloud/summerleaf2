@@ -46,6 +46,7 @@ var chasers: Array[Actor] = []
 var chase_elapsed := 0.0
 var chase_last := Vector2.INF
 var catcher: Actor
+var caught_at: Variant = null
 var caught_total := 0
 var ground_rebounded := false
 
@@ -71,6 +72,10 @@ var story_reveal := 0
 var tour_points: Array[Vector2] = []
 var tour_index := 0
 var tour_wait := 0.0
+var tour_travel := 0.0
+var tour_from := Vector2.ZERO
+var tour_to := Vector2.ZERO
+var tour_returning := false
 var exit_map := ""
 var exit_at := Vector2.ZERO
 var use_exit_event := true
@@ -262,17 +267,52 @@ func _start_tour() -> void:
 		_finish_tour()
 		return
 	tour_index = 0
+	tour_returning = false
 	_set_tilt(rules.num("intro_tilt_flat", 1.0))
-	var zoom_time := maxf(0.0, rules.num("intro_zoom_dur_sec", 0.55))
+	var zoom_time := maxf(_tour_pan_time(), rules.num("intro_zoom_dur_sec", 0.55))
 	game._begin_world_zoom(clampf(rules.num("intro_zoom_wide", 0.75), 0.4, 2.0), zoom_time)
-	_camera(tour_points[0], 0.0)
-	tour_wait = zoom_time + maxf(0.0, rules.num("intro_hold_sec", 1.0))
 	enter(State.INTRO)
+	_tour_leg(tour_points[0], zoom_time, _tour_hold())
+
+func _tour_hold() -> float:
+	return maxf(0.0, rules.num("intro_hold_sec", 1.0))
+
+func _tour_pan_time() -> float:
+	return maxf(0.25, rules.num("intro_pan_dur_sec", 0.9))
+
+func _tour_leg(goal: Vector2, travel: float, hold: float) -> void:
+	tour_from = game.camera_pos
+	var half := Vector2(game.CAMERA_REFERENCE) * 0.5 / maxf(0.01, game.zoom_target)
+	var extent: Vector2 = game.bg.texture.get_size()
+	tour_to = Vector2(
+		clampf(goal.x, half.x, extent.x - half.x) if extent.x > 2.0 * half.x else extent.x * 0.5,
+		clampf(goal.y, half.y, extent.y - half.y) if extent.y > 2.0 * half.y else extent.y - half.y)
+	tour_travel = travel
+	tour_wait = travel + hold
+	elapsed = 0.0
+	_camera(tour_from, 0.0)
+
+func _tick_tour() -> void:
+	var t := clampf(elapsed / tour_travel, 0.0, 1.0)
+	_camera(tour_from.lerp(tour_to, smoothstep(0.0, 1.0, t)), 0.0)
+	if elapsed < tour_wait:
+		return
+	if tour_returning:
+		_finish_tour()
+		return
+	tour_index += 1
+	if tour_index >= tour_points.size():
+		tour_returning = true
+		var return_time := _tour_pan_time() * 1.25
+		game._begin_world_zoom(rules.num("intro_zoom_play", 2.0), return_time)
+		_tour_leg(rules.camera, return_time, 0.0)
+	else:
+		_tour_leg(tour_points[tour_index], _tour_pan_time(), _tour_hold())
 
 func _finish_tour() -> void:
 	game._begin_world_zoom(rules.num("intro_zoom_play", 2.0), maxf(0.0, rules.num("intro_zoom_end_dur_sec", 0.12)))
 	_begin_turn()
-	_camera(rules.camera, 0.0)
+	_camera(rules.camera, 0.25)
 
 func _start_turn_change() -> void:
 	_camera(rules.camera, 0.25)
@@ -355,7 +395,7 @@ func setup(host, configured: Rules, requested: Dictionary) -> void:
 			style.merge(actor.authored.get("scoreboard_style", {}), true)
 			scoreboards.append({"actor": actor, "style": style, "visible": actor.visual.visible})
 			actor.visual.hide() # Canvas scoreboard owns the image; collision parent remains active.
-		elif actor.actor_id in ["ball1", "baseballbat1"] or str(actor.actor_id).begins_with("bbzone_"):
+		elif actor.actor_id in ["ball1", "baseballbat1"] or not rules.create_zone(actor.actor_id, {}, actor.authored).is_empty():
 			hidden_props[actor] = actor.visible
 			actor.hide()
 		elif actor != game.player and not actor.is_prop and actor.visible and not is_instance_valid(actor.following):
@@ -371,6 +411,7 @@ func setup(host, configured: Rules, requested: Dictionary) -> void:
 	ball_h = rules.tee_height
 	for zone in rules.zones:
 		if zone.has("rect"):
+			zone_draw.append({"texture": zone["texture"], "rect": Rect2(zone["rect"])})
 			continue
 		var vertices := PackedVector2Array()
 		for i in 24:
@@ -575,6 +616,7 @@ func _reset_fielders() -> void:
 			actor.previous = actor.position
 	chasers.clear()
 	catcher = null
+	caught_at = null
 	chase_last = Vector2.INF
 	chase_elapsed = 0.0
 
@@ -627,6 +669,9 @@ func _tick_fielders(dt: float) -> bool:
 			catcher = actor
 	if catcher == null:
 		return false
+	# The hand sprite follows the catcher for presentation only. As in the
+	# original, score the actual ball position when the catch happened.
+	caught_at = raised
 	catcher.clear_motion()
 	caught_total += 1
 	for actor in chasers:
@@ -670,7 +715,10 @@ func _try_ground_boundary(pos: Vector2, distance: float) -> bool:
 
 func tally() -> void:
 	ball_h = 0.0
-	last = rules.score(plan, ball_at, rules.plate.distance_to(first_landing))
+	var score_at: Vector2 = caught_at if caught_at is Vector2 else ball_at
+	last = rules.score(plan, score_at, rules.plate.distance_to(first_landing))
+	if not str(last["label"]).is_empty():
+		last["zone_at"] = score_at
 	if batting_second:
 		second_carries.append(float(last["carry_px"]))
 		second_homers += int(last["is_home_run"])
@@ -693,15 +741,7 @@ func tick(dt: float) -> void:
 		return
 	match state:
 		State.INTRO:
-			if elapsed >= tour_wait:
-				tour_index += 1
-				if tour_index == tour_points.size():
-					_finish_tour()
-				else:
-					var pan := maxf(0.0, rules.num("intro_pan_dur_sec", 0.9))
-					_camera(tour_points[tour_index], pan)
-					tour_wait = pan + maxf(0.05, rules.num("intro_hold_sec", 1.0))
-					elapsed = 0.0
+			_tick_tour()
 		State.TURN_FADE:
 			var fade_out := maxf(0.01, rules.num("p2_switch_fade_out_sec", 0.25))
 			var hold := maxf(0.0, rules.num("p2_switch_fade_hold_sec", 0.08))
@@ -871,9 +911,17 @@ func _draw() -> void:
 	if rules == null:
 		return
 	for zone in zone_draw:
+		if zone.has("texture"):
+			draw_texture_rect(zone["texture"], zone["rect"], false)
+			continue
 		draw_colored_polygon(zone["vertices"], zone["color"])
 		if not str(zone["label"]).is_empty():
 			draw_string(font, zone["at"], zone["label"], HORIZONTAL_ALIGNMENT_LEFT, -1.0, 14, Color.WHITE)
+	if state == State.RESULT and last.has("zone_at"):
+		var at: Vector2 = last["zone_at"]
+		var radius := 7.0 + smoothstep(0.0, 0.45, elapsed) * 5.0
+		draw_arc(at, radius + 1.0, 0.0, TAU, 24, Color("#382834"), 3.0, true)
+		draw_arc(at, radius, 0.0, TAU, 24, Color("#fff3bd"), 2.0, true)
 	if state in [State.AIM, State.POWER] and bool(rules.field.get("fan_half_guide_visible", true)):
 		var half_angle := deg_to_rad(rules.num("fan_half_deg", 22.0))
 		var length := clampf(rules.num("max_carry_px", 720.0), 120.0, 1800.0)

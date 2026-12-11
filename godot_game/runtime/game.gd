@@ -684,9 +684,18 @@ func place(step: Dictionary) -> float:
 				_remove_actor(actor)
 		return fade_time if used_fade else 0.0
 	var slot := 0
+	# A scripted extra can reuse an existing character's art without
+	# repositioning or deleting a real actor that uses the same definition.
+	var alias := str(step.get("instance_id", "")).strip_edges() if entries.size() == 1 else ""
+	if alias == "player":
+		alias = ""
 	for raw: String in entries:
 		var key := _resolve(raw.strip_edges())
-		var matches := actor_list(key)
+		var matches: Array[Actor] = []
+		if alias.is_empty():
+			matches = actor_list(key)
+		elif actors_by_key.has(alias):
+			matches.append(actors_by_key[alias])
 		var at: Vector2 = Legacy.vec(step.get("pos"), player.position) + Events.formation_offset(step, slot, entries.size())
 		slot += 1
 		var actor: Actor
@@ -695,7 +704,7 @@ func place(step: Dictionary) -> float:
 		elif data.characters.has(key) or data.objects.has(key):
 			var prop := not data.characters.has(key)
 			var source: Dictionary = (data.objects if prop else data.characters).get(key, {}).duplicate(true)
-			actor = _spawn(key, key, at, source, prop)
+			actor = _spawn(key, key if alias.is_empty() else alias, at, source, prop)
 			if prop and source.get("collision", false):
 				blockers.append(actor)
 		if actor == null:

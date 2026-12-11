@@ -341,6 +341,7 @@ def _script_form_spec_core(node) -> list:
     if k == "PLACE":
         return [
             ("target", "대상", "entity"),
+            ("instance_id", "별도 등장 이름 (Godot)", "line"),
             ("pos", "좌표", "json"),
             ("dir", "방향", "dir"),
             ("action", "동작", "place_action"),
