@@ -118,6 +118,9 @@ var camera_pos := Vector2.ZERO
 var camera_target := ""
 var camera_fixed := Vector2.ZERO
 var camera_damping := 0.0
+var swing_camera_release := 0.0
+var swing_camera_foot_y := 0.0
+var debug_camera_weight := 1.0
 var zoom := FIELD_ZOOM
 var zoom_origin := FIELD_ZOOM
 var zoom_target := FIELD_ZOOM
@@ -445,6 +448,8 @@ func load_map(id: String, at: Variant = null, direction: String = "") -> bool:
 		_map_entity(entry, false)
 	camera_target = "player"
 	camera_pos = pos
+	swing_camera_release = 0.0
+	swing_camera_foot_y = pos.y
 	_restore_props(id)
 	_restore_followers(startup_phase == 2)
 	if spec.get("lotus_cross") is Dictionary:
@@ -1922,15 +1927,15 @@ func _start_swing(step: Dictionary = {}) -> bool:
 	swing_options_were_visible = options_button.visible
 	_suspend_activity_field()
 	swing_source = ""
+	swing_camera_foot_y = player.position.y
 	swing.begin()
 	ui.set_swing(true, "")
 	return true
 
 func cancel_swing() -> void:
-	if _swing_active() and not vm.active():
+	if _swing_active() and not vm.active() and swing.state not in [SwingRide.State.DISMOUNT, SwingRide.State.DONE]:
 		play_sfx("ui_close")
 		swing.cancel()
-		_finish_swing()
 
 func _finish_swing() -> void:
 	if swing.landed_jump and swing_win_flag.begins_with("progress_"):
@@ -1938,6 +1943,7 @@ func _finish_swing() -> void:
 		session.erase(swing_win_flag)
 	swing_win_flag = ""
 	swing.end()
+	swing_camera_release = 0.5
 	swing_source = ""
 	player.previous = player.position
 	player.trail.clear()
@@ -2623,7 +2629,15 @@ func _update_camera(dt: float) -> void:
 	if not camera_target.is_empty():
 		var candidates := actor_list(camera_target)
 		target = candidates[0].position if not candidates.is_empty() else player.position
-	camera_pos = target if camera_damping <= 0.0 else camera_pos.lerp(target, clampf(dt * 4.0 / camera_damping, 0, 1))
+	var damping := camera_damping
+	if _swing_active() or swing_camera_release > 0.0:
+		damping = maxf(damping, 0.5)
+		swing_camera_foot_y = lerpf(swing_camera_foot_y, player.position.y, clampf(dt * 12.0, 0.0, 1.0))
+		swing_camera_release = maxf(0.0, swing_camera_release - dt)
+	camera_pos = target if damping <= 0.0 else camera_pos.lerp(target, clampf(dt * 4.0 / damping, 0, 1))
+	# Field-only debug options must not cut back in on the first frame after an event.
+	if debug_panel != null:
+		debug_camera_weight = move_toward(debug_camera_weight, 1.0, dt / 0.4) if debug_panel.camera_available() else 0.0
 	if zoom_seconds > 0.0:
 		zoom_elapsed = minf(zoom_elapsed + dt, zoom_seconds)
 		zoom = lerpf(zoom_origin, zoom_target, zoom_elapsed / zoom_seconds)
@@ -2652,16 +2666,16 @@ func _project_world() -> void:
 	var debug_camera := debug_panel != null and (debug_panel.zoom_mode != 0 or debug_panel.shear_mode != 0 or debug_panel.tilt_mode != 0) and debug_panel.camera_available()
 	if debug_camera:
 		match debug_panel.zoom_mode:
-			1: camera_zoom = 1.0
-			2: camera_zoom = FIELD_ZOOM
+			1: camera_zoom = lerpf(zoom, 1.0, debug_camera_weight)
+			2: camera_zoom = lerpf(zoom, FIELD_ZOOM, debug_camera_weight)
 		if debug_panel.zoom_mode != 0:
 			camera_zoom_target = camera_zoom
 		match debug_panel.shear_mode:
-			1: camera_shear = 0.0
-			2: camera_shear = FieldArt.DEFAULT_SHEAR
+			1: camera_shear = lerpf(shear, 0.0, debug_camera_weight)
+			2: camera_shear = lerpf(shear, FieldArt.DEFAULT_SHEAR, debug_camera_weight)
 		match debug_panel.tilt_mode:
-			1: camera_tilt = 1.0
-			2: camera_tilt = FieldArt.DEFAULT_TILT
+			1: camera_tilt = lerpf(tilt, 1.0, debug_camera_weight)
+			2: camera_tilt = lerpf(tilt, FieldArt.DEFAULT_TILT, debug_camera_weight)
 	var raster := CAMERA_REFERENCE if camera_zoom < FIELD_ZOOM or camera_zoom_target < FIELD_ZOOM else HUD_SIZE
 	if view.size != raster:
 		view.size = raster
@@ -2676,12 +2690,13 @@ func _project_world() -> void:
 		var half := Vector2(CAMERA_REFERENCE) * 0.5 / camera_zoom
 		frame_camera.x = clampf(frame_camera.x, half.x, limits.x - half.x) if limits.x > half.x * 2.0 else limits.x * 0.5
 		frame_camera.y = clampf(frame_camera.y, half.y, limits.y - half.y) if limits.y > half.y * 2.0 else limits.y - half.y
-	if not debug_camera or debug_panel.zoom_mode == 0:
+	if not debug_camera or debug_panel.zoom_mode == 0 or is_zero_approx(debug_camera_weight):
 		camera_pos = frame_camera
 	var framing := Vector2(raster) * 0.5 - x_basis * frame_camera.x - y_basis * frame_camera.y
 	# Clamp the flat camera first, then compress around the player's flat foot.
 	# Fixed shots still use the player's last foot after PLACE removes the sprite.
-	framing.y = FieldArt.tilt_origin_y(float(raster.y), frame_camera.y, player.position.y, render_zoom, camera_tilt,
+	var foot_y: float = swing_camera_foot_y if _swing_active() or swing_camera_release > 0.0 else player.position.y
+	framing.y = FieldArt.tilt_origin_y(float(raster.y), frame_camera.y, foot_y, render_zoom, camera_tilt,
 		bg.texture.get_height() if bg.texture != null else 0.0)
 	world.transform = Transform2D(x_basis, y_basis, framing + ambient.shake * raster_scale)
 	if not is_equal_approx(last_skew, skew / render_zoom) or not is_equal_approx(last_tilt, camera_tilt):

@@ -1,7 +1,7 @@
 extends Node2D
 const Legacy := preload("res://runtime/legacy_data.gd")
 const FieldArt := preload("res://runtime/field_art.gd")
-enum State { IDLE, APPROACH, MOUNT, RIDE, JUMP, DONE }
+enum State { IDLE, APPROACH, MOUNT, RIDE, JUMP, DISMOUNT, DONE }
 var state := State.IDLE
 var game
 var cfg: Dictionary
@@ -22,6 +22,7 @@ var press_ratio := 0.0
 var from := Vector2.ZERO
 var dry_bank := Vector2.ZERO
 var to := Vector2.ZERO
+var dismount_height := 0.0
 var jump_height := 0.0
 var base_height := 0.0
 var jump_length := 0.0
@@ -117,8 +118,16 @@ func input_up() -> void:
 	game.player.height_offset = base_height
 
 func cancel() -> void:
-	game.player.position = dry_bank
-	state = State.DONE
+	_dismount(dry_bank)
+
+func _dismount(destination: Vector2) -> void:
+	from = game.player.position
+	to = destination
+	dismount_height = game.player.height_offset + game.player.ground_jump
+	game.player.ground_jump = 0.0
+	state = State.DISMOUNT
+	elapsed = 0.0
+	press_at = -1.0
 
 func end() -> void:
 	state = State.IDLE
@@ -171,9 +180,8 @@ func tick(dt: float) -> void:
 			player.position = seat
 			player.height_offset = height
 			if elapsed >= val("SWING_RIDE_MIN_RIDE_SEC") and stop_elapsed >= val("SWING_RIDE_STOP_HOLD_SEC"):
-				if not game._walkable(player.position):
-					player.position = dry_bank
-				state = State.DONE
+				var landing: Vector2 = player.position if game._walkable(player.position) else dry_bank
+				_dismount(landing)
 		State.JUMP:
 			anim = "jump"
 			var t := clampf(elapsed / jump_length, 0.0, 1.0)
@@ -182,6 +190,14 @@ func tick(dt: float) -> void:
 			if t >= 1.0:
 				landed_jump = true
 				game.play_sfx("item_place")
+				state = State.DONE
+		State.DISMOUNT:
+			anim = "walk"
+			var t := smoothstep(0.0, 1.0, elapsed / 0.32)
+			player.position = from.lerp(to, t)
+			player.height_offset = lerpf(dismount_height, base_height, t)
+			power = move_toward(power, 0.0, dt * 3.5)
+			if t >= 1.0:
 				state = State.DONE
 	player.refresh_height()
 	player.select_animation(anim)

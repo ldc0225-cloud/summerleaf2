@@ -143,7 +143,7 @@ func run() -> void:
 		return
 	need(not game.actor_list("dani_k")[0].visible and not game.write_save(), "riding suppresses followers and saves")
 	need(game.player.height_offset >= 10.0, "mounted character uses the seat height")
-	step(215)
+	step(235)
 	need(game.lookup("progress_swing_story", 0) == 0, "ordinary dismount does not advance the story")
 	need(not game.swing.active() and game.player.height_offset == 0.0, "without pumping, automatically dismounts")
 	if not enter_ride():
@@ -197,9 +197,29 @@ func run() -> void:
 		var frame := root.get_texture().get_image()
 		need(frame != null and frame.save_png(shot) == OK, "rendered original swing and HUD")
 	game.save_data.erase("progress_swing_story")
+	# Debug tilt/shear take effect only in free roam, but should ease back in
+	# instead of replacing the riding view in a single frame.
+	game.debug_panel.tilt_mode = 2
+	game.debug_panel.shear_mode = 1
+	game.swing.power = 0.9
+	step(12)
+	var seat_start: Vector2 = game.player.position
 	game.ui.swing_exit.pressed.emit()
+	need(game.swing.state == Ride.State.DISMOUNT and game.player.position == seat_start, "cancel begins a dismount instead of teleporting to the bank")
+	step(1)
+	need(game.player.position.distance_to(seat_start) < 5.0, "the first dismount frame is continuous")
+	for _i in 30:
+		if not game.swing.active():
+			break
+		step(1)
 	need(game.lookup("progress_swing_story", 0) == 0, "cancelling does not advance the story")
 	need(not game.swing.active() and not game.ui.swing_exit.visible and game.player.position == Vector2(810,1908), "cancel restores the field entry position")
+	need(game.last_tilt > 0.95 and game.debug_camera_weight < 0.1, "field debug override starts from the riding projection")
+	step(10)
+	need(game.last_tilt < 0.9 and game.last_tilt > 0.55, "field debug tilt blends during the return")
+	step(20)
+	need(is_equal_approx(game.last_tilt, 0.5) and is_zero_approx(game.world.transform.y.x),
+		"both requested debug axes resume without changing authored goals")
 	print("SWING_SMOKE checks=", checks, " failures=", failed)
 	game.queue_free()
 	await process_frame
