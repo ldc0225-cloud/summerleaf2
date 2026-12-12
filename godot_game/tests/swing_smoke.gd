@@ -154,9 +154,24 @@ func run() -> void:
 	game.follow({"follower":"dani_k","leader":"player"},true)
 	var ride_step: Dictionary = game.data.event("ev_jjangpu_swing")["steps"][0]
 	ride_step["win_flag"] = "progress_swing_story"
+	# Use an actual carryable object and the authored swing interaction.
+	game.place({"target":"wateringcan2", "pos":[828,1908]})
+	var can = game.carry({"target":"wateringcan2", "action":"pick"})
+	need(is_instance_valid(can) and game.carried == can, "the player picks up a real watering can")
+	step(25)
+	game.prior_zones.clear()
+	var before: Vector2 = game.player.position
+	game.action()
+	step(1)
+	need(not game.vm.active() and not game.swing.active() and game.carried == can and game.player.position == before,
+		"confirming the swing with a watering can does not mount, move or drop it")
+	need(game.ui.tip.text == "물건을 먼저 내려놓자!", "a short hint explains what to do")
+	need(game.carry({"action":"put", "pos":[860,1880]}) == can, "the usual put-down action still works")
+	step(25)
 	if not enter_ride():
 		quit(1)
 		return
+	need(game.ui.tip.text.is_empty(), "the carry warning clears on a successful retry")
 	need(not game.actor_list("dani_k")[0].visible and not game.write_save(), "riding suppresses followers and saves")
 	need(game.player.height_offset >= 10.0, "mounted character uses the seat height")
 	check_cue(Ride.Cue.PUMP, "rapid taps")

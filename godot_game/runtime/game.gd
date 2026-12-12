@@ -22,6 +22,7 @@ const Bullfrog := preload("res://runtime/bullfrog.gd")
 const BullfrogArena := preload("res://runtime/bullfrog_arena.gd")
 const LotusCross := preload("res://runtime/lotus_cross.gd")
 const SwingRide := preload("res://runtime/swing_ride.gd")
+const SWING_EMPTY_HANDS_HINT := "물건을 먼저 내려놓자!"
 # Authored ZOOM values describe a 640×480 camera; the HUD uses 320×240.
 const HUD_SIZE := Vector2i(320, 240)
 const CAMERA_REFERENCE := Vector2i(640, 480)
@@ -1923,6 +1924,13 @@ func _swing_active() -> bool:
 func _start_swing(step: Dictionary = {}) -> bool:
 	if not is_instance_valid(swing) or field_activity_active():
 		return false
+	if is_instance_valid(carried):
+		# Handled interaction, not a failed event: leave the item in the
+		# player's hand and let them choose where to put it down.
+		notify(SWING_EMPTY_HANDS_HINT)
+		return true
+	if ui.tip.text == SWING_EMPTY_HANDS_HINT:
+		notify("")
 	swing_win_flag = str(step.get("win_flag", "")).strip_edges()
 	swing_options_were_visible = options_button.visible
 	_suspend_activity_field()

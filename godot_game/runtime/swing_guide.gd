@@ -74,7 +74,7 @@ func update_for(current: Ride) -> void:
 func _hand(at: Vector2, size_: float, fill: Color, alpha: float) -> void:
 	var contour := PackedVector2Array()
 	for v: Vector2 in HAND:
-		contour.append((at + v * size_).round())
+		contour.append((at - v * size_).round())
 	draw_colored_polygon(contour, Color(fill, alpha))
 	contour.append(contour[0])
 	draw_polyline(contour, Color(INK, alpha), 2.0, true)
