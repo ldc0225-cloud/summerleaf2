@@ -259,6 +259,8 @@ func _setup_swing() -> void:
 
 func set_swing(on_screen: bool, caption: String) -> void:
 	swing_guide.update_for(game.swing if on_screen else null)
+	if is_instance_valid(swing_guide.ride) and swing_guide.ride.state == swing_guide.Ride.State.RIDE:
+		caption = ""
 	swing_exit.visible = on_screen
 	swing_caption.visible = on_screen
 	if swing_caption.text != caption:

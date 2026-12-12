@@ -179,7 +179,7 @@ func run() -> void:
 		if game.swing.jump_ready():
 			break
 		step(1)
-	need(game.swing.jump_ready(), "back peak opens the half-second hold window")
+	need(game.swing.jump_ready(), "back peak opens the existing hold window")
 	check_cue(Ride.Cue.PRESS, "back peak press")
 	await guide_shot("press")
 	press(true, true)
@@ -233,35 +233,44 @@ func run() -> void:
 	var ride: Ride = game.swing
 	var guide = game.ui.swing_guide
 	var period := 1.0 / ride.val("SWING_HZ")
-	# Feed the actual event/input loop with a charged seat, then intentionally
-	# skip the rear prompt and miss the forward release on the following cycle.
+	# The hints must never expand the original press/release windows or
+	# reset a held input. Only the drawing disappears after a missed peak.
 	ride.power = 1.0
-	ride.clock = period * 0.5 - 0.26
+	ride.clock = period * 0.5 - 0.24
 	step(1)
-	need(guide.stage == Ride.Cue.PRESS, "rear prompt starts within 0.25s of the rear peak")
-	step(30)
+	need(not ride.jump_ready() and guide.stage == Ride.Cue.WAIT_BACK, "no hold cue outside the original rear window")
+	for _i in 32:
+		step(1)
+		if guide.stage == Ride.Cue.PRESS:
+			break
+	need(guide.stage == Ride.Cue.PRESS and ride.jump_ready(), "rear cue uses the actual ready signal")
+	for _i in 32:
+		step(1)
+		if not ride.jump_ready():
+			break
 	need(not ride.jump_ready() and guide.fading_stage == Ride.Cue.PRESS and guide.fade_alpha > 0.9,
-		"rear prompt starts fading when no press arrives in the half-second window")
+		"rear prompt starts fading when no press arrives")
 	step(20)
 	need(guide.fade_alpha == 0.0, "unused rear guide fades out completely")
 	ride.power = 1.0
 	ride.clock = period * 1.5
 	step(1)
 	press(true, true)
+	var original_press: float = ride.press_at
 	for _i in 65:
 		step(1)
-		if ride.hold_expired:
+		if guide.fading_stage == Ride.Cue.RELEASE:
 			break
-	need(ride.hold_expired and guide.fading_stage == Ride.Cue.RELEASE and guide.fade_alpha > 0.0,
-		"a missed forward peak fades the entire release guide")
+	need(original_press >= 0.0 and ride.press_at == original_press and guide.fading_stage == Ride.Cue.RELEASE,
+		"a missed forward peak fades the guide without touching the held press")
 	step(9)
 	need(guide.fade_alpha > 0.0 and guide.fade_alpha < 1.0, "missed hint fades rather than blinking out")
 	await guide_shot("missed")
 	step(12)
-	need(not guide.visible and guide.fade_alpha == 0.0 and ride.press_at < 0,
-		"all timing marks disappear even if the finger is still down")
+	need(not guide.visible and guide.fade_alpha == 0.0 and ride.press_at == original_press,
+		"all timing marks disappear but the original hold is still tracked")
 	press(false, true)
-	need(ride.state == Ride.State.RIDE and not ride.landed_jump, "a late release cannot jump")
+	need(ride.state == Ride.State.RIDE and not ride.landed_jump, "the original release rules still reject the missed timing")
 	# Debug tilt/shear take effect only in free roam, but should ease back in
 	# instead of replacing the riding view in a single frame.
 	game.debug_panel.tilt_mode = 2

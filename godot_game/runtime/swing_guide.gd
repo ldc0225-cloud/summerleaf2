@@ -29,6 +29,21 @@ func _ready() -> void:
 func _timed(value: int) -> bool:
 	return value in [Cue.PRESS, Cue.HOLD, Cue.RELEASE]
 
+func _front_peak() -> float:
+	var hz := ride.val("SWING_HZ")
+	return ceilf(ride.press_at * hz) / hz
+
+func _arrow_progress() -> float:
+	if ride.press_at < 0.0:
+		return 0.0
+	if ride._at_front():
+		return 1.0
+	var amp := ride.val("SWING_THETA0_RAD") * ride.power
+	var ratio := ride.val("SWING_JUMP_RELEASE_FRAC")
+	var gate := asin(clampf(ratio * sin(amp), -1.0, 1.0)) / amp if amp > 0.0001 else ratio
+	var opens_at := _front_peak() - acos(clampf(gate, -1.0, 1.0)) / (TAU * ride.val("SWING_HZ"))
+	return clampf((ride.clock - ride.press_at) / maxf(0.01, opens_at - ride.press_at), 0.0, 1.0)
+
 func update_for(current: Ride) -> void:
 	ride = current
 	if not is_instance_valid(ride) or ride.state != Ride.State.RIDE:
@@ -38,6 +53,11 @@ func update_for(current: Ride) -> void:
 		hide()
 		return
 	var next := ride.cue()
+	# Missing the next front peak only dismisses the hint. Never invalidate
+	# an input or change any of the original swing game's rules.
+	var peak := _front_peak() if ride.press_at >= 0.0 else INF
+	if ride.press_at >= 0.0 and ride.clock > peak and (not ride._at_front() or ride.clock > peak + 0.25 / ride.val("SWING_HZ")):
+		next = Cue.WAIT_BACK
 	if _timed(stage) and not _timed(next):
 		fading_stage = stage
 		fading_progress = progress
@@ -46,7 +66,7 @@ func update_for(current: Ride) -> void:
 		fading_stage = Cue.NONE
 	fade_alpha = 1.0 - smoothstep(0.0, FADE_SEC, ride.clock - faded_at) if _timed(fading_stage) else 0.0
 	stage = next
-	progress = ride.hold_progress()
+	progress = _arrow_progress()
 	visible = stage == Cue.PUMP or _timed(stage) or fade_alpha > 0.0
 	if visible:
 		queue_redraw()
