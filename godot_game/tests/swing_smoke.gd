@@ -160,6 +160,7 @@ func run() -> void:
 	need(not game.actor_list("dani_k")[0].visible and not game.write_save(), "riding suppresses followers and saves")
 	need(game.player.height_offset >= 10.0, "mounted character uses the seat height")
 	check_cue(Ride.Cue.PUMP, "rapid taps")
+	need(game.ui.swing_caption.text.is_empty(), "there is no instruction text or power gauge while riding")
 	await guide_shot("pump")
 	step(235)
 	need(game.lookup("progress_swing_story", 0) == 0, "ordinary dismount does not advance the story")
@@ -178,7 +179,7 @@ func run() -> void:
 		if game.swing.jump_ready():
 			break
 		step(1)
-	need(game.swing.jump_ready(), "back peak opens original hold window")
+	need(game.swing.jump_ready(), "back peak opens the half-second hold window")
 	check_cue(Ride.Cue.PRESS, "back peak press")
 	await guide_shot("press")
 	press(true, true)
@@ -196,12 +197,17 @@ func run() -> void:
 	need(game.swing.press_at >= 0.0, "hold at back peak starts timed jump")
 	step(1)
 	check_cue(Ride.Cue.HOLD, "keep holding")
+	var initial_progress: float = game.ui.swing_guide.progress
+	step(7)
+	need(game.ui.swing_guide.progress > initial_progress and game.ui.swing_guide.progress < 1.0,
+		"arrow extends while holding, before the front peak")
 	await guide_shot("hold")
 	for _i in 110:
 		if game.swing.depth_ratio >= 0.98:
 			break
 		step(1)
 	check_cue(Ride.Cue.RELEASE, "front peak release")
+	need(is_equal_approx(game.ui.swing_guide.progress, 1.0), "release appears at the full arrow tip")
 	await guide_shot("release")
 	press(false)
 	need(game.swing.state == Ride.State.JUMP and game.swing.jump_level >= 1 and game.swing.jump_level <= 10, "front release sends the rider into a graded jump")
@@ -224,6 +230,38 @@ func run() -> void:
 		var frame := root.get_texture().get_image()
 		need(frame != null and frame.save_png(shot) == OK, "rendered original swing and HUD")
 	game.save_data.erase("progress_swing_story")
+	var ride: Ride = game.swing
+	var guide = game.ui.swing_guide
+	var period := 1.0 / ride.val("SWING_HZ")
+	# Feed the actual event/input loop with a charged seat, then intentionally
+	# skip the rear prompt and miss the forward release on the following cycle.
+	ride.power = 1.0
+	ride.clock = period * 0.5 - 0.26
+	step(1)
+	need(guide.stage == Ride.Cue.PRESS, "rear prompt starts within 0.25s of the rear peak")
+	step(30)
+	need(not ride.jump_ready() and guide.fading_stage == Ride.Cue.PRESS and guide.fade_alpha > 0.9,
+		"rear prompt starts fading when no press arrives in the half-second window")
+	step(20)
+	need(guide.fade_alpha == 0.0, "unused rear guide fades out completely")
+	ride.power = 1.0
+	ride.clock = period * 1.5
+	step(1)
+	press(true, true)
+	for _i in 65:
+		step(1)
+		if ride.hold_expired:
+			break
+	need(ride.hold_expired and guide.fading_stage == Ride.Cue.RELEASE and guide.fade_alpha > 0.0,
+		"a missed forward peak fades the entire release guide")
+	step(9)
+	need(guide.fade_alpha > 0.0 and guide.fade_alpha < 1.0, "missed hint fades rather than blinking out")
+	await guide_shot("missed")
+	step(12)
+	need(not guide.visible and guide.fade_alpha == 0.0 and ride.press_at < 0,
+		"all timing marks disappear even if the finger is still down")
+	press(false, true)
+	need(ride.state == Ride.State.RIDE and not ride.landed_jump, "a late release cannot jump")
 	# Debug tilt/shear take effect only in free roam, but should ease back in
 	# instead of replacing the riding view in a single frame.
 	game.debug_panel.tilt_mode = 2

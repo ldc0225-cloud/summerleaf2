@@ -19,6 +19,9 @@ var stop_elapsed := 0.0
 var taps: Array[float] = []
 var press_at := -1.0
 var press_ratio := 0.0
+var front_peak := 0.0
+var hold_expired := false
+const BACK_HOLD_SEC := 0.5
 var from := Vector2.ZERO
 var dry_bank := Vector2.ZERO
 var to := Vector2.ZERO
@@ -69,6 +72,7 @@ func begin() -> void:
 	stop_elapsed = 0.0
 	taps.clear()
 	press_at = -1.0
+	hold_expired = false
 	power = 0.0
 	jump_level = 0
 	dry_bank = game.player.position
@@ -76,7 +80,22 @@ func begin() -> void:
 	update_seat()
 
 func jump_ready() -> bool:
-	return state == State.RIDE and power >= val("SWING_JUMP_POWER_THRESH") and depth_ratio <= -val("SWING_JUMP_BACK_PEAK_FRAC")
+	if state != State.RIDE or hold_expired or power < val("SWING_JUMP_POWER_THRESH"):
+		return false
+	var period := 1.0 / val("SWING_HZ")
+	# The prompt and input share one half-second window around the rear peak.
+	return absf(fposmod(clock, period) - period * 0.5) <= minf(BACK_HOLD_SEC * 0.5, period * 0.24)
+
+func hold_progress() -> float:
+	if press_at < 0.0:
+		return 0.0
+	if _at_front():
+		return 1.0
+	var amp := val("SWING_THETA0_RAD") * power
+	var ratio := val("SWING_JUMP_RELEASE_FRAC")
+	var gate := asin(clampf(ratio * sin(amp), -1.0, 1.0)) / amp if amp > 0.0001 else ratio
+	var opens_at := front_peak - acos(clampf(gate, -1.0, 1.0)) / (TAU * val("SWING_HZ"))
+	return clampf((clock - press_at) / maxf(0.01, opens_at - press_at), 0.0, 1.0)
 
 func input_down() -> void:
 	if state != State.RIDE:
@@ -84,10 +103,14 @@ func input_down() -> void:
 	if jump_ready():
 		press_at = clock
 		press_ratio = depth_ratio
+		front_peak = ceilf(clock * val("SWING_HZ")) / val("SWING_HZ")
 	else:
 		taps.append(clock)
 
 func input_up() -> void:
+	if hold_expired:
+		hold_expired = false
+		return
 	if state != State.RIDE or press_at < 0.0:
 		return
 	var held := clock - press_at
@@ -178,6 +201,10 @@ func tick(dt: float) -> void:
 			stop_elapsed = stop_elapsed + dt if power <= val("SWING_RIDE_STOP_POWER_EPS") and not pumping else 0.0
 			player.position = seat
 			player.height_offset = height
+			# A held press belongs only to this forward peak, not a later swing.
+			if press_at >= 0.0 and clock >= front_peak and not _at_front():
+				press_at = -1.0
+				hold_expired = true
 			if elapsed >= val("SWING_RIDE_MIN_RIDE_SEC") and stop_elapsed >= val("SWING_RIDE_STOP_HOLD_SEC"):
 				var landing: Vector2 = player.position if game._walkable(player.position) else dry_bank
 				_dismount(landing)
@@ -213,20 +240,14 @@ func cue() -> Cue:
 		return Cue.NONE
 	if press_at >= 0.0:
 		return Cue.RELEASE if _hold_is_long_enough(clock - press_at) and _at_front() else Cue.HOLD
+	if hold_expired:
+		return Cue.WAIT_BACK
 	if jump_ready():
 		return Cue.PRESS
 	return Cue.WAIT_BACK if power >= val("SWING_JUMP_POWER_THRESH") else Cue.PUMP
 
 func caption() -> String:
-	if state == State.JUMP:
-		return "점프!"
-	match cue():
-		Cue.PUMP: return "톡톡톡! 빠르게 눌러!"
-		Cue.WAIT_BACK: return "뒤쪽까지 기다려!"
-		Cue.PRESS: return "지금 꾹 눌러!"
-		Cue.HOLD: return "그대로 누르고 있어!"
-		Cue.RELEASE: return "지금 떼!"
-	return ""
+	return "점프!" if state == State.JUMP else ""
 
 func set_projection(skew: float, tilt: float) -> void:
 	if not is_equal_approx(projection_skew, skew) or not is_equal_approx(projection_tilt, tilt):
