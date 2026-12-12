@@ -116,6 +116,22 @@ func rendered_rope_is_vertical(frame: Image) -> bool:
 			return false
 	return true
 
+func check_cue(expected: Ride.Cue, key: String) -> void:
+	var guide = game.ui.swing_guide
+	need(guide.stage == expected and guide.visible and guide.get_parent() == game.ui, key + " uses a screen-space guide")
+	need(guide.z_index < game.ui.swing_caption.z_index and guide.z_index < game.ui.swing_exit.z_index,
+		"caption and exit stay above " + key)
+
+func guide_shot(stage_name: String) -> void:
+	var directory := OS.get_environment("JJANG_SWING_GUIDE_SHOTS")
+	if directory.is_empty():
+		return
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var frame := root.get_texture().get_image()
+	need(frame != null and frame.save_png(directory.path_join("swing-" + stage_name + ".png")) == OK,
+		"renders " + stage_name + " over the map")
+
 func run() -> void:
 	var save := OS.get_environment("JJANG_GODOT_TEST_SAVE")
 	if save.is_empty() or not save.get_file().begins_with("jjang-smoke-"):
@@ -143,6 +159,8 @@ func run() -> void:
 		return
 	need(not game.actor_list("dani_k")[0].visible and not game.write_save(), "riding suppresses followers and saves")
 	need(game.player.height_offset >= 10.0, "mounted character uses the seat height")
+	check_cue(Ride.Cue.PUMP, "rapid taps")
+	await guide_shot("pump")
 	step(235)
 	need(game.lookup("progress_swing_story", 0) == 0, "ordinary dismount does not advance the story")
 	need(not game.swing.active() and game.player.height_offset == 0.0, "without pumping, automatically dismounts")
@@ -161,6 +179,8 @@ func run() -> void:
 			break
 		step(1)
 	need(game.swing.jump_ready(), "back peak opens original hold window")
+	check_cue(Ride.Cue.PRESS, "back peak press")
+	await guide_shot("press")
 	press(true, true)
 	step(4)
 	press(false, true)
@@ -174,12 +194,19 @@ func run() -> void:
 		step(1)
 	press(true)
 	need(game.swing.press_at >= 0.0, "hold at back peak starts timed jump")
+	step(1)
+	check_cue(Ride.Cue.HOLD, "keep holding")
+	await guide_shot("hold")
 	for _i in 110:
 		if game.swing.depth_ratio >= 0.98:
 			break
 		step(1)
+	check_cue(Ride.Cue.RELEASE, "front peak release")
+	await guide_shot("release")
 	press(false)
 	need(game.swing.state == Ride.State.JUMP and game.swing.jump_level >= 1 and game.swing.jump_level <= 10, "front release sends the rider into a graded jump")
+	step(1)
+	need(not game.ui.swing_guide.visible and game.ui.swing_caption.text == "점프!", "guide disappears when the released swing becomes a jump")
 	var destination: Vector2 = game.swing.to
 	need(game.lookup("progress_swing_story", 0) == 0, "jump has not completed in midair")
 	step(35)

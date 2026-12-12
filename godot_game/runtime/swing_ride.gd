@@ -2,11 +2,11 @@ extends Node2D
 const Legacy := preload("res://runtime/legacy_data.gd")
 const FieldArt := preload("res://runtime/field_art.gd")
 enum State { IDLE, APPROACH, MOUNT, RIDE, JUMP, DISMOUNT, DONE }
+enum Cue { NONE, PUMP, WAIT_BACK, PRESS, HOLD, RELEASE }
 var state := State.IDLE
 var game
 var cfg: Dictionary
 var poses: Array[Texture2D] = []
-var arrows: Array[Texture2D]
 var anchor: Vector2
 var seat: Vector2
 var seat_height := 0.0
@@ -38,7 +38,6 @@ func setup(host) -> bool:
 	anchor = Legacy.vec(cfg["SWING_BASE_XY"])
 	for key: String in ["SWING_IMG_IDLE", "SWING_IMG_FORWARD", "SWING_IMG_BACK"]:
 		poses.append(game.data.texture(str(cfg[key]).trim_prefix("assets/")))
-	arrows = game.data.frames_in(str(cfg["SWING_JUMP_ARROW_FX_DIR"]).trim_prefix("assets/"))
 	update_seat()
 	return true
 
@@ -93,10 +92,10 @@ func input_up() -> void:
 		return
 	var held := clock - press_at
 	press_at = -1.0
-	if held < val("SWING_JUMP_MIN_HOLD_MS") * 0.001:
+	if not _hold_is_long_enough(held):
 		taps.append(clock)
 		return
-	if depth_ratio < val("SWING_JUMP_RELEASE_FRAC"):
+	if not _at_front():
 		return
 	var threshold := clampf(val("SWING_JUMP_PRESS_FRAC"), 0.1, 0.999)
 	var accuracy := clampf((minf(-press_ratio, depth_ratio) - threshold) / (1.0 - threshold), 0.0, 1.0)
@@ -203,16 +202,31 @@ func tick(dt: float) -> void:
 	player.select_animation(anim)
 	player.draw_frame(int(clock * 8.0))
 
+func _hold_is_long_enough(seconds: float) -> bool:
+	return seconds >= val("SWING_JUMP_MIN_HOLD_MS") * 0.001
+
+func _at_front() -> bool:
+	return depth_ratio >= val("SWING_JUMP_RELEASE_FRAC")
+
+func cue() -> Cue:
+	if state != State.RIDE:
+		return Cue.NONE
+	if press_at >= 0.0:
+		return Cue.RELEASE if _hold_is_long_enough(clock - press_at) and _at_front() else Cue.HOLD
+	if jump_ready():
+		return Cue.PRESS
+	return Cue.WAIT_BACK if power >= val("SWING_JUMP_POWER_THRESH") else Cue.PUMP
+
 func caption() -> String:
 	if state == State.JUMP:
 		return "점프!"
-	if state != State.RIDE:
-		return ""
-	if press_at >= 0.0:
-		return "앞쪽 정점에서 떼기!"
-	if jump_ready():
-		return "지금 눌러서 유지!"
-	return "빠르게 눌러 그네 흔들기"
+	match cue():
+		Cue.PUMP: return "톡톡톡! 빠르게 눌러!"
+		Cue.WAIT_BACK: return "뒤쪽까지 기다려!"
+		Cue.PRESS: return "지금 꾹 눌러!"
+		Cue.HOLD: return "그대로 누르고 있어!"
+		Cue.RELEASE: return "지금 떼!"
+	return ""
 
 func set_projection(skew: float, tilt: float) -> void:
 	if not is_equal_approx(projection_skew, skew) or not is_equal_approx(projection_tilt, tilt):
@@ -244,12 +258,3 @@ func _draw() -> void:
 		draw_set_transform_matrix(basis)
 		draw_texture_rect(poses[pose], Rect2(-size * 0.5, size), false)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
-	if state == State.RIDE and power >= val("SWING_JUMP_POWER_THRESH") and (absf(depth_ratio) >= val("SWING_JUMP_ARROW_SHOW_PEAK_FRAC") or press_at >= 0.0):
-		var p := anchor + Vector2(val("SWING_JUMP_ARROW_OFFSET_X_PX"), -40)
-		if not arrows.is_empty():
-			var tex := arrows[int(clock * 10.0) % arrows.size()]
-			var factor := val("SWING_JUMP_ARROW_HEIGHT_PX") / float(tex.get_height())
-			var dim := tex.get_size() * factor
-			draw_texture_rect(tex, Rect2(p - dim * 0.5, dim), false)
-		else:
-			draw_colored_polygon(PackedVector2Array([p + Vector2(-6,-4), p + Vector2(6,-4), p + Vector2(0,7)]), Color.YELLOW)

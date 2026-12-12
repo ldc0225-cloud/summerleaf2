@@ -67,6 +67,7 @@ var baseball_menu_title := Label.new()
 var baseball_choices: Array[Button] = []
 var swing_exit: Button
 var swing_caption: Label
+var swing_guide := preload("res://runtime/swing_guide.gd").new()
 var lotus_exit: Button
 var bullfrog_exit: Button
 var bullfrog_caption: Label
@@ -237,6 +238,9 @@ func set_baseball_menu(title: String, labels: Array, selected: int) -> void:
 	baseball_menu.reset_size()
 
 func _setup_swing() -> void:
+	# This guide is in screen space: above the entire map, below text and menus.
+	swing_guide.z_index = 8
+	add_child(swing_guide)
 	swing_exit = _button("그네 그만두기")
 	swing_exit.position = Vector2(8, 8)
 	swing_exit.z_index = 17
@@ -254,6 +258,7 @@ func _setup_swing() -> void:
 	set_swing(false, "")
 
 func set_swing(on_screen: bool, caption: String) -> void:
+	swing_guide.update_for(game.swing if on_screen else null)
 	swing_exit.visible = on_screen
 	swing_caption.visible = on_screen
 	if swing_caption.text != caption:
